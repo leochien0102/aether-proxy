@@ -386,12 +386,15 @@ var ap = baseclass.extend({
 			show: _('Show password', 'aether-proxy'), hide: _('Hide password', 'aether-proxy')
 		};
 		const password = input.type === 'password' || input.classList.contains('cbi-input-password');
+		let eye;
 		if (password) {
 			// Replace only the SDK reveal button, not an arbitrary sibling.
 			if (input.nextElementSibling?.matches('button.cbi-button'))
 				input.nextElementSibling.remove();
 			input.type = 'password';
-			const eye = this.input_action(input, 'hidden', labels.show, () => {
+			eye = this.input_action(input, 'hidden', labels.show, () => {
+				if (!input.value)
+					return;
 				const reveal = input.type === 'password';
 				input.type = reveal ? 'text' : 'password';
 				eye.setIcon(reveal ? 'eye' : 'hidden', reveal ? labels.hide : labels.show);
@@ -413,8 +416,22 @@ var ap = baseclass.extend({
 		input.apClearAction = clear;
 		const host = input.parentElement;
 		const sync = (focus = document.activeElement) => {
-			const visible = !!input.value && !input.readOnly && !input.disabled
-				&& !input.closest('[disabled]') && host.contains(focus);
+			const hasValue = !!input.value;
+			const editableValue = hasValue && !input.readOnly && !input.disabled && !input.closest('[disabled]');
+			if (eye) {
+				// Emptying a revealed draft must not expose the next credential typed.
+				if (!input.value) {
+					input.type = 'password';
+					eye.setIcon('hidden', labels.show);
+				}
+				// Viewing a value does not edit it; readonly/disabled only gate clear.
+				eye.hidden = !hasValue;
+				eye.disabled = !hasValue;
+				eye.tabIndex = hasValue ? 0 : -1;
+				// Themes can override [hidden]; suppress painting and hit testing too.
+				eye.style.setProperty('display', hasValue ? 'inline-flex' : 'none', 'important');
+			}
+			const visible = editableValue && host.contains(focus);
 			clear.hidden = !visible;
 			clear.disabled = !visible;
 			clear.tabIndex = visible ? 0 : -1;

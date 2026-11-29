@@ -262,7 +262,10 @@ test('T16.122 layout: zero button intersection and real coordinate clicks', asyn
   assert.equal(await field.evaluate(el=>el===document.activeElement),true);
   assert.equal(h.writes(),writes,'pointer actions submitted data');
   const emptyEye = await eye().boundingBox(); record.emptyEye = emptyEye;
-  assert.deepEqual(emptyEye,b,'eye moves when clear disappears');
+  assert.equal(emptyEye,null,'empty mask must hide its eye (T16.127)');
+  assert.equal(await field.getAttribute('type'),'password','clearing remasks the next draft');
+  await field.fill(before);
+  assert.deepEqual(await eye().boundingBox(),b,'eye slot moves after empty/refill');
   await h.reset(); assert.equal(await field.getAttribute('type'),'password'); assert.equal(await field.inputValue(),before);
   await field.fill('fictional-replacement'); await h.save(); await h.open();
   assert.equal(await field.inputValue(),'fictional-replacement','save/reopen regression');
