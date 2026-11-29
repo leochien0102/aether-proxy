@@ -53,4 +53,7 @@ git diff -- aether-proxy/src/lib/apply.uc luci-app-aether-proxy/htdocs/luci-stat
 - 未改 DNS/LKG、日志等级或其他事件模板；不迁移或重写历史事件文件。
 - 旧版已安装 LuCI 仍使用旧模板；本修复针对更新后的 LuCI 读取新旧事件，前后端应配套更新。
 - `TODO(design)`：无新增。
-- 尚待有执行能力的环境运行上述验证，并用本地真实 LuCI 页面回放历史/新事件；本次不声称测试或页面验证通过。
+
+## Lead 独立复审
+
+初审发现既有 LuCI 名称及概览用例仍要求按节点显示，退回同一 CLI agent 修订。复用已构建的宿主 ucode 后，`bash tests/luci/run.sh` 1208 通过、0 失败，含历史事件页面控制器回放。`tests/host/ucode tests/run.uc` 成功；`CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools bash tests/review.sh` 为 0 FAIL、1 WARN（同步日志字段契约必须修改 docs/09-logging.md，设计负责人复核接受）；unit 1798、CLI 225 通过。`git diff --check` 通过。额外 daemon 集成运行超出调用时限，未取得结论，串行排在其后的 monitor/reload 未取得结果。未做真实 Chromium/LuCI 点击验证，未改设备或发布。
