@@ -656,10 +656,10 @@ function resolve_node(ctx, address) {
 	}
 	let lkg = read_lkg(ctx)[address];
 	if (lkg != null) {
-		log.event('warn', 'NODE_RESOLVE_FALLBACK', { node: address, domain: address, lkg_ip: lkg });
+		log.event('warn', 'NODE_RESOLVE_FALLBACK', { domain: address, lkg_ip: lkg });
 		return evidence(result('last-known-good address used', { ip: lkg, source: 'lkg' }));
 	}
-	log.event('error', 'NODE_RESOLVE_FAILED', { node: address, domain: address, lkg_ip: '' });
+	log.event('error', 'NODE_RESOLVE_FAILED', { domain: address, lkg_ip: '' });
 	return evidence({ ok: false, detail: `cannot resolve ${address}` });
 };
 
@@ -669,10 +669,10 @@ function resolve_node_failed(ctx, address) {
 	setup_log(ctx);
 	let lkg = read_lkg(ctx)[address];
 	if (lkg != null) {
-		log.event('warn', 'NODE_RESOLVE_FALLBACK', { node: address, domain: address, lkg_ip: lkg });
+		log.event('warn', 'NODE_RESOLVE_FALLBACK', { domain: address, lkg_ip: lkg });
 		return result('last-known-good address used', { ip: lkg, source: 'lkg' });
 	}
-	log.event('error', 'NODE_RESOLVE_FAILED', { node: address, domain: address, lkg_ip: '' });
+	log.event('error', 'NODE_RESOLVE_FAILED', { domain: address, lkg_ip: '' });
 	return { ok: false, detail: `cannot resolve ${address}` };
 };
 

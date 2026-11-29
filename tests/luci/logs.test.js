@@ -54,6 +54,43 @@ test('T8.10 scenario 1: every catalog event has a template using only documented
 	assert.equal(model.templates.CMD_RUN, undefined);
 });
 
+test('resolution outcomes use domains for old and new events, never node ID lookup', () => {
+	globalThis._ = s => s;
+	const english = loadLogsModel();
+	globalThis._ = s => po[s] ?? s;
+	const domain = 'gallant-jpe.aetherhub.cc', lkg_ip = '20.243.152.198';
+	const names = { nodes: { n_real: '真实节点', [domain]: '错误的查表结果' } };
+	for (const legacy of [false, true]) {
+		for (const fallback of [false, true]) {
+			const args = { ...(legacy ? { node: domain } : {}), domain, lkg_ip: fallback ? lkg_ip : '' };
+			const code = fallback ? 'NODE_RESOLVE_FALLBACK' : 'NODE_RESOLVE_FAILED';
+			const entry = event(code, fallback ? 'warn' : 'error', 1, args);
+			const expected = fallback ? `无法解析 ${domain}，使用最近可用地址 ${lkg_ip}`
+				: `无法解析 ${domain}，且无最近可用地址`;
+			for (const maps of [undefined, { nodes: {} }, names]) {
+				assert.equal(model.message(entry, maps), expected);
+				assert.equal(english.message(entry, maps), fallback
+					? `Could not resolve ${domain}; using last-known-good address ${lkg_ip}`
+					: `Could not resolve ${domain}; no last-known-good address available`);
+			}
+			const h = load_view(), v = h.page;
+			const root = v.render();
+			v.names = names;
+			v.showEvents(payload([entry]));
+			const row = descendants(root).find(n => n.tag === 'tr' && n.attrs.title);
+			assert.equal(text(row.children[3]), expected);
+			assert.equal(row.attrs.title, JSON.stringify(args));
+			assert.equal(row.children[1].children[0].class, fallback ? 'label warning' : 'label danger');
+			assert.deepEqual(entry.args, args);
+		}
+	}
+	assert.equal(model.message(event('NODE_STALE', 'warn', 1, { node: 'n_missing' }), names),
+		'节点 已删除的节点 已失效');
+	assert.equal(model.message(event('NODE_IP_CHANGED', 'notice', 1,
+		{ node: 'n_real', old: '1', new: '2', source: 'dns', raw: '' }), names),
+		'节点 真实节点 的 IP 已从 1 变为 2（来源：dns，原始输出：）');
+});
+
 test('T16.12: unreachable candidate shows warning, node name and all original fields', () => {
 	const args = {
 		node: 'n_guard', address: 'node.example.com', ip: '127.0.0.1', port: 443, source: 'dns', raw: '127.0.0.1\n'
