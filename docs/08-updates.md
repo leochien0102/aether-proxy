@@ -64,7 +64,7 @@
 
 ### 硬依赖闭包与支持窗口
 
-正式发布窗口为**当前正式版 + 上一个正式版**；当前仍为 **1.3.1-r7 + 1.3.1-r6**。**1.3.1-r8 尚为发版草案**，正式发布后才滚动为 **1.3.1-r8 + 1.3.1-r7**。
+正式发布窗口为**当前正式版 + 上一个正式版**；当前为 **1.3.1-r8 + 1.3.1-r7**（[r8 发布验收](validation/1.3.1-r8-release-20261129.md)）。
 核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗（测试直接与 Makefile 的 `PKG_VERSION` 比较），当前为 **1.3.1 + 1.3.0**。同一 1.3.1 的 release 修复不新增客户端条目、不滚动该窗口；1.3.0 仍为 direct，1.2.2 及更早版本为 **manual-only**，不承诺通道直升。
 页面/RPC 的兼容与包安装的兼容是两件事：T9.39 中旧页面调用新后端成功，
 不代表旧更新器有能力安装新后端的硬依赖。
@@ -237,11 +237,11 @@ luci-app-aether-proxy 是 `-r<PKG_RELEASE>`（如 `0.6.3-r1`）；翻译包带�
 2. **组装正式 Release，保持同版本字节不可变**：`stage.py` 读取 `channel-stable/manifest.json`。
    与 `current` 版本相同的包复用已发布字节，校验 SHA-256 和清单给出的大小；版本不同或尚未
    发布的包才用门禁构建字节。清单不可读、下载失败或同版本资产缺失/不符均停止，不回退到新字节。
-   正式 Release 有 **18 件包**：三份架构无关包每格式各一件（选 `aarch64_generic` 的门禁构建槽位），
-   三份架构相关包每架构、每格式各一件。组装后校验 `SHA256SUMS`，将绑定 commit、版本与哈希的
+   正式 Release 有 **20 件包资产**：两份架构无关包（LuCI 与中文包）每格式各一件（选 `aarch64_generic` 的门禁构建槽位），
+   四份架构相关包（`aether-proxy`、`aether-xray`、`aether-dns`、`chinadns-ng`）每架构、每格式各一件，即 `2 × 2 + 4 × 2 × 2 = 20`。组装后校验 `SHA256SUMS`，将绑定 commit、版本与哈希的
    inventory 写进 Release 正文；不得覆盖已有同版本资产或手工改哈希绕过冲突。
 3. **正式 Release 成功后写通道**：`release.sh` 派发 channel 仓的 `publish-channel.yml`，
-   输入已发布的正式 tag。工作流下载并验证 18 件包，预览 `current/previous` 后签名并写入
+   输入已发布的正式 tag。工作流下载并验证 20 件包资产，预览 `current/previous` 后签名并写入
    `channel-stable`；不 checkout 应用、不运行 SDK、不重新编包。最后核对 Release 与通道的下载字节。
 
 **保留期与失败处理**：门禁上传名固定为 `packages-<SDK>-<package_arch>`，`retention-days: 90`
