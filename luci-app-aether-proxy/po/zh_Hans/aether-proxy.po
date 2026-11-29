@@ -421,12 +421,12 @@ msgid "Component {component} version {version} requires {min}"
 msgstr "组件 {component} 版本 {version} 低于要求 {min}"
 
 msgctxt "aether-proxy"
-msgid "Node {node}: using {lkg_ip} for {domain}"
-msgstr "节点 {node}：为 {domain} 使用最近可用地址 {lkg_ip}"
+msgid "Could not resolve {domain}; using last-known-good address {lkg_ip}"
+msgstr "无法解析 {domain}，使用最近可用地址 {lkg_ip}"
 
 msgctxt "aether-proxy"
-msgid "Node {node}: could not resolve {domain}"
-msgstr "节点 {node}：无法解析 {domain}"
+msgid "Could not resolve {domain}; no last-known-good address available"
+msgstr "无法解析 {domain}，且无最近可用地址"
 
 msgctxt "aether-proxy"
 msgid "Node {node} IP changed from {old} to {new} (source: {source}, raw: {raw})"

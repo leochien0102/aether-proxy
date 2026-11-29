@@ -1706,7 +1706,7 @@ test('T10.11 scenario 1: active-state node mismatch matrix, inactive states and 
    errors may determine the explanation of an incomplete switch. */
 function switchEvents() {
 	return [
-		{ ts: NOW - 30, code: 'NODE_RESOLVE_FAILED', args: { node: 'n_b', domain: 'new.example' } },
+		{ ts: NOW - 30, code: 'NODE_RESOLVE_FAILED', args: { domain: 'new.example', lkg_ip: '' } },
 		{ ts: NOW - 20, code: 'START_FAILED', args: { step: 'precheck', detail: 'ignore startup' } },
 		{ ts: NOW - 5, code: 'CMD_FAILED', args: { cmd: 'unrelated' } },
 		{ ts: NOW - 90, code: 'CONFIG_INVALID', args: { field: 'main.node', reason: 'old failure' } }
@@ -1728,7 +1728,7 @@ function logText(event, labels = { n_a: 'Alpha', n_b: 'Beta' }) {
 }
 
 const SWITCH_REASON_CASES = [
-	[ 'NODE_RESOLVE_FAILED', { node: 'n_b', domain: 'new.example', lkg_ip: null } ],
+	[ 'NODE_RESOLVE_FAILED', { domain: 'new.example', lkg_ip: '' } ],
 	[ 'CONFIG_INVALID', { field: 'main.node', reason: 'missing' } ],
 	[ 'PRECHECK_FAILED', { missing: [ 'xray', 'chinadns-ng' ] } ],
 	[ 'RENDER_INVALID', { artifact: 'xray.json', detail: 'invalid' } ],

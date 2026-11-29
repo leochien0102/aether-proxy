@@ -368,8 +368,24 @@ function run_retry_end() {
 		return fail('fallback reused wrong address or ignored matching LKG');
 	if (length(resolve_calls(t)) != 7 || length(events) != 2)
 		return fail(`retry/event count mismatch: ${length(resolve_calls(t))} calls, ${length(events)} events`);
-	return index(events[0], 'NODE_RESOLVE_FALLBACK') >= 0 && index(events[1], 'NODE_RESOLVE_FAILED') >= 0
-		? 'PASS' : fail('final event codes mismatch');
+	let explicit_fallback = apply.resolve_node_failed(t.ctx, 'first.example');
+	let explicit_missing = apply.resolve_node_failed(t.ctx, 'missing.example');
+	if (!explicit_fallback.ok || explicit_fallback.source != 'lkg' || explicit_fallback.ip != first.ip ||
+		explicit_missing.ok || length(resolve_calls(t)) != 7)
+		return fail('bootstrap failure outcome changed LKG or retried resolution');
+	events = resolve_events(t);
+	if (length(events) != 4)
+		return fail('both resolution paths must emit one event per final outcome');
+	for (let i = 0; i < length(events); i++) {
+		let event = json(events[i]), fallback_event = i % 2 == 0;
+		let expected = fallback_event ? { domain: 'first.example', lkg_ip: first.ip }
+			: { domain: 'missing.example', lkg_ip: '' };
+		if (event.code != (fallback_event ? 'NODE_RESOLVE_FALLBACK' : 'NODE_RESOLVE_FAILED') ||
+			event.level != (fallback_event ? 'warn' : 'error') ||
+			sprintf('%.J', event.args) != sprintf('%.J', expected))
+			return fail(`resolution event must contain domain/LKG, not a fabricated node ID: ${events[i]}`);
+	}
+	return 'PASS';
 };
 
 function run_lkg_read() {

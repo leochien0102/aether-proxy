@@ -28,9 +28,6 @@ const CASES = [
 	['RELOAD_APPLIED', { from_node: 'n_a', to_node: 'n_b', elapsed_ms: 123 },
 		'已从节点 $from_node 重载到 $to_node，耗时 123 毫秒'],
 	['SERVICE_STOPPED', { mode: 'gfw', node: 'n_a' }, '服务已停止（模式 仅代理被墙网站（GFW），节点 $node）'],
-	['NODE_RESOLVE_FALLBACK', { node: 'n_a', domain: 'node.example', lkg_ip: '203.0.113.1' },
-		'节点 $node：为 node.example 使用最近可用地址 203.0.113.1'],
-	['NODE_RESOLVE_FAILED', { node: 'n_a', domain: 'node.example' }, '节点 $node：无法解析 node.example'],
 	['NODE_IP_CHANGED', { node: 'n_a', old: '203.0.113.1', new: '203.0.113.2', source: 'dns', raw: 'answer' },
 		'节点 $node 的 IP 已从 203.0.113.1 变为 203.0.113.2（来源：dns，原始输出：answer）'],
 	['NODE_IP_UNREACHABLE', {
@@ -83,6 +80,29 @@ for (const [code, args, expected] of CASES) {
 		assert.deepEqual(original.args, args, 'resolving names never rewrites stored args');
 	});
 }
+
+test('resolution events are outside name-aware catalog and keep domain wording with or without names', () => {
+	const domain = 'gallant-jpe.aetherhub.cc', lkg_ip = '20.243.152.198';
+	for (const [code, ip, expected] of [
+		['NODE_RESOLVE_FALLBACK', lkg_ip, `无法解析 ${domain}，使用最近可用地址 ${lkg_ip}`],
+		['NODE_RESOLVE_FAILED', '', `无法解析 ${domain}，且无最近可用地址`]
+	]) {
+		assert.doesNotMatch(model.templates[code], /\{node\}/);
+		for (const historical of [{}, { node: domain }, { node: 'n_a', label: '历史名称' }]) {
+			const args = Object.freeze({ ...historical, domain, lkg_ip: ip });
+			const original = event(code, args), json = JSON.stringify(args);
+			for (const maps of [undefined, {}, names, { nodes: { [domain]: '不能展示的名称' } }]) {
+				assert.equal(model.message(original, maps), expected);
+				const vm = model.events({ ok: true, events: [original] }, null, '', '', maps);
+				assert.equal(vm.rows[0].text, expected);
+				assert.equal(vm.rows[0].title, json);
+				assert.deepEqual(model.events({ ok: false, code: 'TIMEOUT' }, vm.data, 'warn', code, maps).rows,
+					vm.rows, 'failed refresh and filters preserve domain outcomes');
+			}
+			assert.equal(JSON.stringify(original.args), json);
+		}
+	}
+});
 
 test('T10.39 scenario 1: affected catalog coverage and own-property lookup', () => {
 	const affected = Object.entries(model.templates).filter(([, template]) =>
@@ -159,7 +179,8 @@ async () => {
 	const nodes = [{ '.name': 'n_a', label: unsafe }, { '.name': 'n_b', label: '' }];
 	const subs = [{ '.name': 's_a', name: '订阅名称' }, { '.name': 's_b' }];
 	const events = [
-		event('NODE_RESOLVE_FAILED', { node: 'n_a', domain: 'node.example' }),
+		event('NODE_STALE', { node: 'n_a' }),
+		event('NODE_RESOLVE_FAILED', { node: 'node.example', domain: 'node.example', lkg_ip: '' }),
 		event('RELOAD_APPLIED', { from_node: 'n_a', to_node: 'n_b', elapsed_ms: 5 }),
 		event('SUB_FETCH_FAILED', { sub: 's_a', detail: 'offline' }),
 		event('SUB_FETCH_FAILED', { sub: 's_b', detail: 'offline' })
@@ -201,24 +222,31 @@ async () => {
 	assert.ok(!descendants(root).some(node => node.tag === 'img'));
 	assert.deepEqual(htmlWritesSince(writeMark).filter(text => text.includes(unsafe)), [],
 		'event parameters never take the innerHTML path');
+	page.code.value = 'NODE_STALE';
+	page.code.attrs.change();
+	assert.ok(page.eventContent.textContent.includes(unsafe), 'refilter keeps name maps for node ID events');
 	page.code.value = 'NODE_RESOLVE_FAILED';
 	page.code.attrs.change();
-	assert.ok(page.eventContent.textContent.includes(unsafe), 'refilter keeps name maps');
+	assert.ok(page.eventContent.textContent.includes('无法解析 node.example，且无最近可用地址'));
+	assert.ok(!page.eventContent.textContent.includes(unsafe), 'domain outcomes do not use node names');
 	await page.switchTab('raw');
 	assert.equal(page.rawContent.textContent, 'raw n_a s_a', 'raw syslog is never name-resolved');
 	page.stopPolling();
 });
 
-test('T10.39 scenario 5: overview failure reason resolves node names and shares event-label and deletion fallbacks',
+test('resolution overview reason uses domain for new and historical events, ignoring node names and labels',
 () => {
 	const overview = loadModule(path.join(RES, 'aether-proxy/model/overview.js'), {
 		baseclass: { extend: o => o }, 'aether-proxy.model.logs': model,
 		'aether-proxy.model.conflicts': conflicts
 	}, {});
-	for (const [args, reason] of [
-		[{ node: 'n_b', domain: 'node.example' }, '节点 节点乙：无法解析 node.example'],
-		[{ node: 'n_b', label: '事件旧名', domain: 'node.example' }, '节点 事件旧名：无法解析 node.example'],
-		[{ node: 'n_deleted', domain: 'node.example' }, '节点 已删除的节点：无法解析 node.example']
+	const reason = '无法解析 node.example，且无最近可用地址';
+	for (const args of [
+		{ domain: 'node.example', lkg_ip: '' },
+		{ node: 'node.example', domain: 'node.example', lkg_ip: '' },
+		{ node: 'n_b', domain: 'node.example' },
+		{ node: 'n_b', label: '事件旧名', domain: 'node.example' },
+		{ node: 'n_deleted', domain: 'node.example' }
 	]) {
 		const vm = overview.build({ ok: true, state: 'running', node_id: 'n_a' }, null,
 			names.nodes, 130, true, 'n_b', null,

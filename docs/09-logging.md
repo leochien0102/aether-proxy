@@ -146,7 +146,7 @@ aether-proxy: CMD_FAILED external command failed [cmd="nft -f /var/run/aether-pr
 | `NET_WAIT_TIMEOUT` | warn | `waited` |
 | `COMPONENT_MISSING` | error | `component` |
 | `COMPONENT_TOO_OLD` | error | `component`、`version`、`min` |
-| `NODE_RESOLVE_FALLBACK` / `NODE_RESOLVE_FAILED` | warn / error | `node`、`domain`、`lkg_ip` |
+| `NODE_RESOLVE_FALLBACK` / `NODE_RESOLVE_FAILED` | warn / error | `domain`（解析的节点域名）、`lkg_ip`（FALLBACK 为本次使用的 LKG，FAILED 为空字符串）；不携带节点 ID |
 | `NODE_IP_CHANGED` | notice | `node`、`old`、`new`、`source`（dns/lkg/literal）、`raw`（最后一次 resolveip 原始 stdout，最多 512 字节） |
 | `NODE_IP_UNREACHABLE` | warn | `node`（节点 ID）、`address`（配置的节点地址）、`ip`（候选新 IPv4）、`port`（节点端口）、`source`（dns/lkg/literal）、`raw`（最后一次 resolveip 原始 stdout，最多 512 字节）；新 IP 的 3 秒 TCP 探测失败，保留当前 IP，不产生 `NODE_IP_CHANGED` |
 | `NODE_FAILOVER` | notice | `from`、`to`（节点 ID）、`ip`、`reason`（`node_tcp_failed_3`）；运行时故障切换成功，不写 UCI |
@@ -188,6 +188,9 @@ M4-03a：事件码、级别、字段形状不变，不新增 `engine` 事件字�
 `aether-dns` 为 `1.0.0`，`chinadns-ng` 为 `2025.08.09`；未知引擎不设下限。`check` 同源判断，仅给 warning。
 反向过渡（已知、非缺陷）：≤0.6.3-r7 的 LuCI 不认识 `dns`，会把这两类事件与通知显示成原始 id，并丢掉 chinadns-ng 包下载引导；
 前后端随更新页一起升级（B17）时不会出现，只有单独用 CLI 更新后端、前端仍是旧版时短暂出现。
+
+`NODE_RESOLVE_FALLBACK` / `NODE_RESOLVE_FAILED` 的历史记录可能带 `node`，其值实际为地址而非节点 ID；
+LuCI 对新旧记录均只按 `domain` 描述本次解析结果，不查节点名称、不推断节点已删除或后续恢复，原始 args 保留供悬浮查看。
 
 新增事件码时同步修改本表、LuCI 的翻译模板和 po 文件。
 
