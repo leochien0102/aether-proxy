@@ -71,8 +71,13 @@ test('T16.123 shared field assembly preserves SDK identity and uses the cloned s
   clear.click(); assert.equal(input.value,''); assert.equal(document.activeElement,input);
   assert.deepEqual(validated,['node-one'],'validate current cloned section, not main');
   assert.equal(clear.hidden,true);
+  assert.equal(input.type,'password','clearing a revealed value resets the mask');
+  assert.equal(eye.hidden,true,'empty mask has no eye');
   input.value='Fictional value'; input.focus(); input.readOnly=true; observed[0].callback();
   assert.equal(clear.hidden,true);
+  assert.equal(eye.hidden,false,'readonly value can still be viewed');
+  eye.click(); assert.equal(input.type,'text'); assert.equal(input.value,'Fictional value');
+  clear.click(); assert.equal(input.value,'Fictional value','readonly value cannot be cleared');
   input.readOnly=false; input.disabled=true; observed[0].callback(); assert.equal(clear.hidden,true);
   input.disabled=false; input.focus(); listeners['host:focusout']({relatedTarget:null});
   assert.equal(clear.hidden,true,'blur hides clear');
