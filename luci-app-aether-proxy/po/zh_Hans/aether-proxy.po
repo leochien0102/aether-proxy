@@ -5,6 +5,14 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgctxt "aether-proxy"
+msgid "Actively close transparent TCP connections"
+msgstr "主动关闭透明代理 TCP 连接"
+
+msgctxt "aether-proxy"
+msgid "After a successful reload, close existing transparent IPv4 TCP connections only if the new policy no longer proxies them. On normal shutdown, close remaining transparent TCP connections before removing interception rules."
+msgstr "成功重载后，仅关闭新策略不再代理的既有透明代理 IPv4 TCP 连接。正常停服时，在移除拦截规则前关闭剩余的透明代理 TCP 连接。"
+
+msgctxt "aether-proxy"
 msgid "Clear input"
 msgstr "清空输入"
 

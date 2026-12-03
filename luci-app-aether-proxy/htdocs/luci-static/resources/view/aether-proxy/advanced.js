@@ -120,6 +120,8 @@ return view.extend({
 			_('Proxy only blocked sites when the node is unavailable', 'aether-proxy'));
 		option(s, 'intercept', form.Flag, 'sniffing', _('Sniffing', 'aether-proxy'));
 
+		option(s, 'intercept', form.Flag, 'revoke_transparent_tcp', _('Actively close transparent TCP connections', 'aether-proxy'));
+
 		// Candidates are already filtered by the backend's logical LAN lookup.
 		const addresses = this.explicitLan?.addresses || [];
 		const main = () => uci.get('aetherproxy', 'main') || {};
