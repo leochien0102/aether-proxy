@@ -85,6 +85,9 @@ const int_fixtures = [
 ];
 
 const other_fixtures = [
+	fixture('main', 'revoke_transparent_tcp', '0', true),
+	fixture('main', 'revoke_transparent_tcp', '1', true),
+	fixture('main', 'revoke_transparent_tcp', 'yes', false),
 	fixture('main', 'boot_check_targets', [ '1.2.3.4:53' ], true),
 	fixture('main', 'boot_check_targets', [ '1.2.3.4' ], false),
 	fixture('main', 'boot_check_targets', [ '1.2.3.4:0' ], false),
@@ -417,7 +420,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 
 	const expected = {
 		intercept: [ 'lan_ifaces', 'extra_ports', 'quic_block', 'dns_hijack', 'ipv6_filter', 'filter_https_rr',
-			'fail_open', 'degrade_gfw', 'sniffing' ],
+			'fail_open', 'degrade_gfw', 'sniffing', 'revoke_transparent_tcp' ],
 		explicit: [ '_proxy_lan', 'socks_enabled', 'socks_port', 'http_enabled', 'http_port',
 			'proxy_auth_enabled', 'proxy_username', 'proxy_password', '_proxy_clear_credentials' ],
 		log: [ 'log_level', 'xray_log_level' ],
@@ -552,6 +555,27 @@ test('T10.68 scenario 3: absent degrade_gfw saves nothing, off writes 0, on remo
 	finally {
 		globalThis._ = s => PO[s] ?? s;
 	}
+});
+
+test('T16.128: old configs stay off; enable, reopen, and disable using main', async () => {
+	const { renderPage } = require('./form-defaults-harness');
+	const key = 'revoke_transparent_tcp';
+	try {
+		for (const saved of [undefined, '1']) {
+			const main = saved ? { [key]: saved } : {};
+			const h = await renderPage('advanced', false, undefined, { data: { main } });
+			const flag = h.options.find(o => o.option === key);
+			assert.equal(flag.kind, h.form.Flag);
+			assert.equal(flag.formvalue('main'), saved ?? '0');
+			await h.parse();
+			assert.deepEqual(h.calls, []);
+			flag.inputs.main = saved ? '0' : '1';
+			await h.parse();
+			assert.deepEqual(h.calls, [saved ? ['unset', 'aetherproxy', 'main', key] :
+				['set', 'aetherproxy', 'main', key, '1']]);
+		}
+	}
+	finally { globalThis._ = s => PO[s] ?? s; }
 });
 
 /* T12.2 / docs/tasks/m12.md B25: the heatmap flag saves into the `stats` section.

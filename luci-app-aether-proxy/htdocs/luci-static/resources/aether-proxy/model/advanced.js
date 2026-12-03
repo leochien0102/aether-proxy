@@ -34,7 +34,7 @@ const INT_BOUNDS = {
    heatmap_enabled stays out: the backend treats any value other than '1' as
    off without an error (docs/05), so the precheck accepts it the same way. */
 const BOOL_FIELDS = [ 'quic_block', 'dns_hijack', 'ipv6_filter', 'filter_https_rr',
-	'fail_open', 'degrade_gfw', 'sniffing' ];
+	'fail_open', 'degrade_gfw', 'sniffing', 'revoke_transparent_tcp' ];
 
 const LOG_LEVELS = [ 'error', 'warn', 'notice', 'info', 'debug' ];
 const XRAY_LOG_LEVELS = [ 'error', 'warning', 'info', 'debug' ];
@@ -45,7 +45,7 @@ const XRAY_LOG_LEVELS = [ 'error', 'warning', 'info', 'debug' ];
 const DEFAULTS = {
 	lan_ifaces: [ 'br-lan' ],
 	quic_block: '1', dns_hijack: '1', ipv6_filter: '1', filter_https_rr: '1',
-	fail_open: '1', degrade_gfw: '1', sniffing: '1',
+	fail_open: '1', degrade_gfw: '1', sniffing: '1', revoke_transparent_tcp: '0',
 	log_level: 'notice', xray_log_level: 'warning',
 	boot_wait_timeout: '120', boot_check_targets: [ '223.5.5.5:53', '114.114.114.114:53' ],
 	url: 'https://www.gstatic.com/generate_204',
@@ -73,6 +73,7 @@ const FIELD_TEXT = {
 	degrade_gfw: _('When the node is unavailable, Bypass China temporarily proxies only blocked sites; '
 		+ 'other traffic goes direct. Routing is restored automatically when the node recovers. '
 		+ 'Global mode is unaffected.', 'aether-proxy'),
+	revoke_transparent_tcp: _('After a successful reload, close existing transparent IPv4 TCP connections only if the new policy no longer proxies them. On normal shutdown, close remaining transparent TCP connections before removing interception rules.', 'aether-proxy'),
 	sniffing: _('Xray inbound sniffing for http/tls/quic with routeOnly=false (the node connects by domain).', 'aether-proxy'),
 	url: _('URL polled by the health check; must start with http:// or https:// and contain no whitespace.', 'aether-proxy'),
 	boot_wait_timeout: _('Seconds to wait for the network at boot; 0 disables the wait.', 'aether-proxy'),
