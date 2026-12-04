@@ -63,7 +63,7 @@ function query_retry(ctx, name, args, timeout) {
 	timeout ??= 10;
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		let r = exec(ctx, name, args, false, timeout);
-		if (r.code != 124 || attempt == 3)
+		if (!r.timed_out || r.wrapper_failed || attempt == 3)
 			return r;
 		log.event('warn', 'CMD_RETRY', {
 			cmd: join(' ', [ command(ctx, name), ...args ]),
