@@ -76,10 +76,9 @@ export function create(backend, report, read_arp) {
 			emit('select', { ok: false, state: 'skipped', detail: 'interface/advanced policy proof unavailable' });
 			return null;
 		}
-		// No enumeration until the whole policy transaction succeeds. Stock's
-		// transparent fast path retains old flows; the new direct source cannot
-		// create a new transparent inbound, so post-commit selection is safe.
-		return { owner, old, fresh };
+		// Enumerate only after successful apply. A verified disabled device is
+		// selected by source alone, even if its new flows still use the proxy.
+		return { owner, old, fresh, disabled: policy.disabled_devices(old, fresh) };
 	};
 	function finish(ticket, applied, new_enabled, stopping) {
 		if (applied) set_enabled(new_enabled);
@@ -93,7 +92,7 @@ export function create(backend, report, read_arp) {
 		try {
 			let indices = [], arp = policy.neighbors(read_arp());
 			for (let row in captured.rows)
-				if (policy.lost(ticket.old, ticket.fresh, row, arp)) push(indices, row.index);
+				if (policy.lost(ticket.old, ticket.fresh, row, arp, ticket.disabled)) push(indices, row.index);
 			if (length(indices)) emit('commit', native().tcp_commit(captured.token, indices));
 		}
 		catch (e) { emit('commit', exception(e)); }

@@ -4,6 +4,7 @@ import * as revoke from 'aetherproxy.tcp_revoke';
 import * as policy from 'aetherproxy.tcp_policy';
 import * as config from 'aetherproxy.config';
 import * as C from 'aetherproxy.const';
+import * as net from 'aetherproxy.net';
 function check(ok, message) { if (!ok) die(message); };
 function clone(value) { return json(sprintf('%J', value)); };
 let arp_header = 'IP address       HW type     Flags       HW address            Mask     Device\n';
@@ -255,4 +256,81 @@ ticket = f.controller.prepare(c.old, c.fresh, [ 'nft_replace' ]);
 f.controller.finish(ticket, true, true, false);
 check(f.calls.arp_reads == 1 && f.calls.commit == 0 && f.calls.release == 1 &&
       f.calls.last.result.state == 'failed', 'neighbor read exception retains rows and releases ticket');
+// These rows simulate only candidates already admitted by native, not arbitrary
+// sockets: native owns transparent-inbound enumeration and cookie revalidation.
+function device_contexts() {
+	let pair = contexts();
+	pair.old.snapshot.main.mode = 'bypass_cn';
+	pair.old.snapshot.main.unlisted_policy = 'follow';
+	pair.old.snapshot.hosts = [
+		{ enabled: true, name: 'A', ip: [ '192.168.8.2' ], mac: [], policy: 'follow', udp: false },
+		{ enabled: true, name: 'B', ip: [ '192.168.8.3' ], mac: [], policy: 'follow', udp: false }
+	];
+	pair.fresh = clone(pair.old);
+	pair.fresh.snapshot.hosts[0].enabled = false;
+	return pair;
+};
+function device_run(pair, applied, enabled) {
+	let test = fixture();
+	let pending = test.controller.prepare(pair.old, pair.fresh, [ 'nft_replace' ]);
+	test.controller.finish(pending, applied ?? true, enabled ?? true, false);
+	return test;
+};
+let device = device_contexts();
+f = device_run(device);
+check(f.calls.commit == 1 && length(f.calls.submissions[0].indices) == 1 && f.calls.submissions[0].indices[0] === 0,
+      'T16.132: disabled A still proxies under both policies, revoke A only');
+// Calibrate the observable parser trap: scanning its entry must throw.
+let trapped = false;
+try { net.range_parts('T16.132-NO-DESTINATION-SCAN'); }
+catch (e) { trapped = e.message == 'destination table scanned'; }
+check(trapped, 'T16.132: destination scan trap is active');
+for (let ctx in [ device.old, device.fresh ]) {
+	ctx.data.chnroute4 = [ 'T16.132-NO-DESTINATION-SCAN' ];
+	ctx.data.direct_ip4 = [ 'T16.132-NO-DESTINATION-SCAN' ];
+	ctx.data.proxy_ip4 = null;
+}
+f = device_run(device);
+check(f.calls.commit == 1 && length(f.calls.submissions[0].indices) == 1 && f.calls.submissions[0].indices[0] === 0,
+      'T16.132: destination access trap untouched, including bystander B');
+for (let ctx in [ device.old, device.fresh ]) ctx.data = null;
+check(device_run(device).calls.commit == 1, 'T16.132: unreadable destination data irrelevant');
+for (let binding in [ 'mac', 'range' ]) {
+	device = device_contexts();
+	for (let ctx in [ device.old, device.fresh ]) {
+		ctx.snapshot.hosts[0].ip = binding == 'range' ? [ '192.168.8.1-192.168.8.2' ] : [];
+		ctx.snapshot.hosts[0].mac = binding == 'mac' ? [ '00:11:22:33:44:55' ] : [];
+	}
+	check(device_run(device).calls.commit == 1, 'T16.132: ' + binding + ' ownership');
+}
+for (let mutation in [ 'delete', 'reorder', 'rename', 'add', 'binding', 'policy', 'enable', 'overlap', 'mac_overlap' ]) {
+	device = device_contexts();
+	let hosts = device.fresh.snapshot.hosts;
+	if (mutation == 'delete') shift(hosts);
+	if (mutation == 'reorder') device.fresh.snapshot.hosts = reverse(hosts);
+	if (mutation == 'rename') hosts[0].name = 'renamed';
+	if (mutation == 'add') push(hosts, { enabled: true, ip: [ '192.168.8.4' ], policy: 'follow' });
+	if (mutation == 'binding') hosts[0].ip = [ '192.168.8.4' ];
+	if (mutation == 'policy') hosts[0].policy = 'proxy';
+	if (mutation == 'enable') {
+		device.old.snapshot.hosts[0].enabled = false;
+		hosts[0].enabled = true;
+	}
+	if (mutation == 'overlap' || mutation == 'mac_overlap')
+		for (let ctx in [ device.old, device.fresh ])
+			push(ctx.snapshot.hosts, { enabled: true, ip: mutation == 'overlap' ? [ '192.168.8.1-192.168.8.9' ] : [],
+				mac: mutation == 'mac_overlap' ? [ '00:11:22:33:44:55' ] : [], policy: 'follow' });
+	check(device_run(device).calls.commit == 0, 'T16.132: not a proven disable: ' + mutation);
+}
+device = device_contexts();
+check(device_run(device, false).calls.capture == 0, 'T16.132: failed apply/rollback never enumerates');
+check(device_run(device, true, false).calls.capture == 0, 'T16.132: disabled switch never enumerates');
+device.fresh.snapshot.main.tcp_revoke = false;
+check(device_run(device).calls.capture == 0, 'T16.132: off switch no prepare');
+device = device_contexts();
+f = fixture(); f.calls.arp_text = 'broken';
+ticket = f.controller.prepare(device.old, device.fresh, [ 'nft_replace' ]);
+f.controller.finish(ticket, true, true, false);
+check(f.calls.commit == 0 && f.calls.release == 1, 'T16.132: unknown source retained');
+print('T16.132: disable still-proxy, no destination scan, ownership and failure guards PASS (mock native)\n');
 print('tcp revoke product controller/proof: PASS (mock native; not kernel/lifecycle integration)\n');

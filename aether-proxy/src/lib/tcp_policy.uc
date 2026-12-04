@@ -115,7 +115,43 @@ function outlet(ctx, row, arp) {
 	return proxy || user;
 };
 
-export function lost(old, fresh, row, arp) {
+// Snapshots have no persistent host section ID. Require the entire ordered
+// binding/metadata list unchanged, with only explicit enabled -> disabled edits.
+export function disabled_devices(old, fresh) {
+	let a = old.snapshot.hosts ?? [], b = fresh.snapshot.hosts ?? [], disabled = [];
+	if (length(a) != length(b)) return [];
+	for (let i, host in a) {
+		let before = {}, after = {};
+		for (let key in sort(keys(host)))
+			if (key != 'enabled') before[key] = host[key];
+		for (let key in sort(keys(b[i])))
+			if (key != 'enabled') after[key] = b[i][key];
+		if (sprintf('%J', before) != sprintf('%J', after)) return [];
+		if (host.enabled === b[i].enabled) continue;
+		if (host.enabled !== true || b[i].enabled !== false) return [];
+		push(disabled, i);
+	}
+	return disabled;
+};
+
+function device_owner(snapshot, source, arp) {
+	if (arp == null || arp[source] == null) return null;
+	let selected = null;
+	// Include disabled claims: overlapping bindings are not reliable identity.
+	for (let i, host in snapshot.hosts ?? []) {
+		let ip = includes(host.ip ?? [], source), mac = false;
+		if (ip == null) return null;
+		for (let address in host.mac ?? [])
+			if (lc(address) == arp[source]) mac = true;
+		if (ip || mac) {
+			if (selected != null) return null;
+			selected = i;
+		}
+	}
+	return selected;
+};
+
+export function lost(old, fresh, row, arp, disabled) {
 	if (!eligible(old, fresh) || type(row.source) != 'string' || net.ipv4(row.source) == null ||
 	    type(row.destination) != 'string' || net.ipv4(row.destination) == null ||
 	    type(row.port) != 'int' || row.port < 1 || row.port > 65535 ||
@@ -125,5 +161,10 @@ export function lost(old, fresh, row, arp) {
 	for (let ctx in [ old, fresh ])
 		if (type(ctx.runtime?.node_ip) != 'string' || net.ipv4(ctx.runtime.node_ip) == null ||
 		    row.destination == ctx.runtime.node_ip || row.source == ctx.runtime.node_ip) return false;
+	if (length(disabled ?? [])) {
+		let device = device_owner(old.snapshot, row.source, arp);
+		return device != null && index(disabled, device) >= 0 &&
+			device_owner(fresh.snapshot, row.source, arp) === device;
+	}
 	return outlet(old, row, arp) === true && outlet(fresh, row, arp) === false;
 };
