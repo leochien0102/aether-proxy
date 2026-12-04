@@ -108,6 +108,7 @@ class Fixture:
 		# 2. sys.uc gets an opt-in one-shot write_atomic fault injector for candidate/publish write failures.
 		self.modules = self.base / 'modules/aetherproxy'
 		shutil.copytree(ROOT / 'aether-proxy/src/lib', self.modules)
+		shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', self.modules / 'const.uc')
 		mon_path = self.modules / 'monitor.uc'
 		mon_src = mon_path.read_text()
 		needle = '\tlet obs = observe(daemon);'

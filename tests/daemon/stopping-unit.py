@@ -12,6 +12,7 @@ with tempfile.TemporaryDirectory(prefix='.stopping-unit-', dir=ROOT / 'tests/dae
 	base = Path(temp)
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(ROOT / 'aether-proxy/src/lib', modules)
+	shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
 	path = modules / 'daemon.uc'
 	path.write_text(path.read_text() + '\nexport { write_stopping };\n')
 	path = modules / 'monitor.uc'

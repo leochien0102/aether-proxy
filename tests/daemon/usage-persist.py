@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix='.usage-persist-', dir=ROOT / 'tests/dae
 	# The daemon imports aetherproxy.* from this copy; no instrumentation needed here.
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(LIB, modules)
+	shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
 	for directory in ('data', 'base', 'custom'):
 		(base / directory).mkdir()
 	for name in ('gfwlist', 'chnlist', 'apple'):

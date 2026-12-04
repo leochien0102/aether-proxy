@@ -91,6 +91,7 @@ def discovery_real(f):
 	# absolute constant in a private module copy; find_component itself is unmodified.
 	modules = f.root / 'modules'
 	shutil.copytree(ROOT / 'aether-proxy/src/lib', modules / 'aetherproxy')
+	shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'aetherproxy' / 'const.uc')
 	const = modules / 'aetherproxy/const.uc'
 	const.write_text(const.read_text().replace("'/usr/bin/aether-dns'", repr(str(f.bin / 'aether-dns'))))
 	script = f.root / 'discover.uc'

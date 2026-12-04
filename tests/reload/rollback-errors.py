@@ -35,7 +35,7 @@ def instrument(f):
 
     # Force a deterministic three-action transaction while failure injection is
     # armed. All three real actions execute; the final result triggers rollback.
-    anchor = '\tlet publication = publish_stage(daemon, stage, current, previous);'
+    anchor = '\tlet publication = publish_stage(daemon, stage, current, previous, detail);'
     replace_once(anchor, "\tif (" + fault('forward') + ")\n"
                  "\t\tactions = [ 'nft_replace', 'restart_chinadns', 'dnsmasq_restart' ];\n" + anchor)
     anchor = '\t\tlet result = execute_action(daemon, action, artifacts, components);'

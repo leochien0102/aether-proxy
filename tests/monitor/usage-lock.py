@@ -97,6 +97,7 @@ class Suite:
         self.workers = []
         modules = base / 'aetherproxy'
         shutil.copytree(source / 'aether-proxy/src/lib', modules)
+        shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
         sysfile = modules / 'sys.uc'
         source_text = sysfile.read_text()
         needle = 'function write_atomic(path, content, metadata) {'

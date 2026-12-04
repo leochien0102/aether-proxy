@@ -14,6 +14,7 @@ def main():
 		base = Path(temp)
 		modules = base / 'aetherproxy'
 		shutil.copytree(ROOT / 'aether-proxy/src/lib', modules)
+		shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
 		# Only the native syslog sink is replaced. observe is exposed in this private copy
 		# so samples do not trigger recovery actions or need a running system daemon.
 		log = modules / 'log.uc'

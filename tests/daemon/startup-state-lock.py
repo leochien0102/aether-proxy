@@ -94,6 +94,7 @@ def build_instrumented_modules(base):
 	"""Copy production lib/ and wrap only sys.lock() to trace explicit unlock/close calls."""
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(ROOT / 'aether-proxy/src/lib', modules)
+	shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
 	sys_uc = modules / 'sys.uc'
 	source = sys_uc.read_text()
 	needle = '\tlast_error = null;\n\treturn fp;\n}\n'

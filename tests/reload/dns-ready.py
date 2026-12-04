@@ -235,6 +235,7 @@ class ReloadFixture:
         self.set_mode('gfw')
         self.modules = self.base / 'modules/aetherproxy'
         shutil.copytree(ROOT / 'aether-proxy/src/lib', self.modules)
+        shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', self.modules / 'const.uc')
         if custom_global_port is not None:
             chinadns_render = self.modules / 'render/chinadns.uc'
             src = chinadns_render.read_text()

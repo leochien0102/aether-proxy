@@ -78,6 +78,7 @@ exec "$(dirname "$0")/xray-original" "$@"
 	# Only a temporary module copy is instrumented; production behavior and validation stay intact.
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(LIB, modules)
+	shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
 	# T10.70 moves the first validation into the locked recovery boundary.
 	config_source = (modules / 'sub.uc').read_text()
 	config_source = config_source.replace("'use strict';", "'use strict';\nimport * as trace_fs from 'fs';", 1)
