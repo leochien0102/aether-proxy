@@ -27,15 +27,17 @@ run() {
 	shift
 	out=$("$@" 2>&1)
 	rc=$?
-	printf '%s\n' "$out" | tail -6
 	if [ "$rc" -ne 0 ]; then
+		printf '%s\n' "$out"
 		echo "FAIL $label (exit $rc)"
 		return 1
 	fi
 	if printf '%s\n' "$out" | grep -Eq '(^|[^0-9])[1-9][0-9]* skipped|skipped=[1-9]'; then
+		printf '%s\n' "$out"
 		echo "FAIL $label: a case was skipped, which is not a pass"
 		return 1
 	fi
+	printf '%s\n' "$out" | tail -6
 	echo "PASS $label"
 	return 0
 }

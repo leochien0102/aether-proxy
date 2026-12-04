@@ -75,9 +75,20 @@ class ProductCalls(unittest.TestCase):
             if compiled.returncode:
                 atexit.register(print, 'netns compile failure: ' + compiled.stderr[-2000:])
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            result = subprocess.run([str(binary)], text=True, capture_output=True, timeout=20)
+            boxed = os.environ.get('T128_CI_NETNS') == '1'
+            argv = [str(binary)]
+            if boxed:
+                # Only system utilities run as host root. Namespace uid/gid 0
+                # map exclusively to the unprivileged runner, with no extra groups.
+                uid, gid = os.getuid(), os.getgid()
+                self.assertNotIn(0, (uid, gid), 'run unittest as the unprivileged runner')
+                argv = ['/usr/bin/sudo', '-n', '/usr/bin/setpriv', '--clear-groups', '--no-new-privs',
+                        '/usr/bin/unshare', '--map-users', f'0:{uid}:1', '--map-groups', f'0:{gid}:1',
+                        '--setuid', '0', '--setgid', '0', '--net', '--pid', '--fork', '--mount-proc',
+                        '--kill-child', str(binary), '--mapped-user']
+            result = subprocess.run(argv, text=True, capture_output=True, timeout=20)
             atexit.register(print, result.stdout + result.stderr)
-            self.assertIn(result.returncode, (0, 77), result.stdout + result.stderr)
+            self.assertIn(result.returncode, (0,) if boxed else (0, 77), result.stdout + result.stderr)
             if result.returncode == 0:
                 self.assertIn('NETNS_MEASURED:', result.stdout)
             else:

@@ -90,6 +90,8 @@ jobs:
         run: tests/host/ucode tests/run.uc
 
       - name: Run T128 offline proof and supervisor fault cases
+        env:
+          T128_CI_NETNS: '1'
         run: bash tests/offline/gate_t128_offline.sh
 
       - name: Run CLI scenario tests

@@ -19,7 +19,7 @@ static int proc_write(const char *path, const char *text)
 	return n == (ssize_t)strlen(text) ? 0 : fail(error ? error : EIO);
 }
 
-int main(void)
+static int enter_namespaces(void)
 {
 	uid_t uid = getuid();
 	gid_t gid = getgid();
@@ -35,6 +35,33 @@ int main(void)
 	if (proc_write("/proc/self/uid_map", map)) { perror("uid_map"); return 1; }
 	snprintf(map, sizeof(map), "0 %lu 1\n", (unsigned long)gid);
 	if (proc_write("/proc/self/gid_map", map)) { perror("gid_map"); return 1; }
+	return 0;
+}
+
+static void check_runner_map(const char *path)
+{
+	FILE *file = fopen(path, "r");
+	unsigned inner, outer, count;
+	char extra;
+	assert(file && fscanf(file, "%u %u %u %c", &inner, &outer, &count, &extra) == 3);
+	assert(inner == 0 && outer != 0 && count == 1);
+	fclose(file);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc == 1) {
+		int rc = enter_namespaces();
+		if (rc) return rc;
+	} else {
+		/* CI's trusted unshare launcher maps just the runner into uid/gid 0.
+		 * Never rely on a claimed network namespace: create one ourselves. */
+		assert(argc == 2 && !strcmp(argv[1], "--mapped-user"));
+		assert(getuid() == 0 && getgid() == 0 && getgroups(0, NULL) == 0);
+		check_runner_map("/proc/self/uid_map");
+		check_runner_map("/proc/self/gid_map");
+		if (unshare(CLONE_NEWNET)) { perror("unshare net"); return 1; }
+	}
 	int control = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 	assert(control >= 0);
 	struct ifreq interface = { .ifr_name = "lo" };
