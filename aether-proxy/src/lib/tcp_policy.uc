@@ -1,7 +1,7 @@
 'use strict';
 // Deliberately narrow proof, not a second nft interpreter. Existing managed
 // transparent inbound is the ingress witness. Unchanged interface gate plus
-// IP-only proxy -> direct is independent of which admitted interface it used.
+// source ownership and destination proof are independent of the admitted interface.
 import * as C from 'aetherproxy.const';
 import * as net from 'aetherproxy.net';
 import { COMMON_TCP_PORTS } from 'aetherproxy.schema';
@@ -48,36 +48,81 @@ export function eligible(old, fresh) {
 		// XHTTP extra may describe additional outbound stream settings; do not
 		// assume every transparent fd is an inbound in that configuration.
 		if (snapshot.nodes?.[snapshot.main.node]?.xhttp_extra != null) return false;
-		for (let host in snapshot.hosts ?? [])
-			if (host.enabled !== false && length(host.mac ?? [])) return false;
 	}
 	return true;
 };
 
-function host_ips(snapshot, policy) {
-	let out = [];
-	for (let host in snapshot.hosts ?? [])
-		if (host.enabled !== false && host.policy == policy)
-			push(out, ...(host.ip ?? []));
+// A malformed table cannot establish absence of a competing MAC claim.
+export function neighbors(text) {
+	if (type(text) != 'string') return null;
+	let lines = split(trim(text), '\n'), out = {};
+	if (match(lines[0] ?? '', /^IP address[[:space:]]+HW type[[:space:]]+Flags[[:space:]]+HW address[[:space:]]+Mask[[:space:]]+Device$/) == null)
+		return null;
+	for (let i = 1; i < length(lines); i++) {
+		let f = split(trim(lines[i]), /[[:space:]]+/);
+		if (length(f) != 6 || net.ipv4(f[0]) == null ||
+		    match(f[1], /^0x[0-9a-fA-F]+$/) == null ||
+		    match(f[2], /^0x[0-9a-fA-F]+$/) == null ||
+		    match(f[3], /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/) == null)
+			return null;
+		let mac = lc(f[3]);
+		out[f[0]] = (f[0] in out) || hex(f[1]) != 1 || !(hex(f[2]) & 2) ||
+			mac == '00:00:00:00:00:00' ? null : mac;
+	}
 	return out;
 };
 
-export function lost(old, fresh, row) {
+function source_policy(snapshot, source, arp) {
+	if (arp == null || arp[source] == null) return null;
+	let selected = null;
+	for (let host in snapshot.hosts ?? []) {
+		if (host.enabled === false) continue;
+		let ip = includes(host.ip ?? [], source), mac = false;
+		if (ip == null) return null;
+		if (length(host.mac ?? [])) {
+			for (let address in host.mac)
+				if (lc(address) == arp[source]) mac = true;
+		}
+		if (ip || mac) {
+			if (selected != null) return null;
+			selected = host;
+		}
+	}
+	let mode = selected == null ? (snapshot.main.unlisted_policy == 'follow' ? 'follow' : 'direct') : selected.policy;
+	return mode == 'follow' ? snapshot.main.mode : mode;
+};
+
+// true = node, false = direct, null = not provable from address evidence.
+function outlet(ctx, row, arp) {
+	let mode = source_policy(ctx.snapshot, row.source, arp);
+	if (mode == null) return null;
+	let direct = includes(ctx.data?.direct_ip4, row.destination);
+	let dynamic = includes(ctx.runtime?.restored?.udirect4, row.destination);
+	if (direct == null || dynamic == null) return null;
+	if (direct || dynamic) return false;
+	if (mode == 'direct') return false;
+	if (!ports(ctx.snapshot.main, row.port)) return null;
+	if (mode == 'proxy' || mode == 'global') return true;
+	if (mode != 'bypass_cn' || ctx.runtime?.degraded_mode == 'gfw') return null;
+	let domestic = includes(ctx.data?.chnroute4, row.destination);
+	if (domestic == null) return null;
+	if (!domestic) return true;
+	// Proxy exceptions precede chnroute in the actual mode chain.
+	let proxy = includes(ctx.data?.proxy_ip4, row.destination);
+	let user = includes(ctx.runtime?.restored?.uproxy4, row.destination);
+	if (proxy == null || user == null) return null;
+	return proxy || user;
+};
+
+export function lost(old, fresh, row, arp) {
 	if (!eligible(old, fresh) || type(row.source) != 'string' || net.ipv4(row.source) == null ||
 	    type(row.destination) != 'string' || net.ipv4(row.destination) == null ||
 	    type(row.port) != 'int' || row.port < 1 || row.port > 65535 ||
 	    row.port == C.DNS_PORT || row.port == C.TPROXY_PORT)
 		return false;
-	// direct IP has highest host precedence. No MAC assumptions, no default/
-	// per-host mode changes, no mutable DNS-domain set membership as permission.
-	if (includes(host_ips(old.snapshot, 'direct'), row.source) !== false ||
-	    includes(host_ips(old.snapshot, 'proxy'), row.source) !== true ||
-	    includes(host_ips(fresh.snapshot, 'direct'), row.source) !== true ||
-	    !ports(old.snapshot.main, row.port)) return false;
-	if (includes(C.RESERVED4, row.destination) !== false ||
-	    includes(old.data?.direct_ip4, row.destination) !== false ||
-	    includes(old.runtime?.restored?.udirect4, row.destination) !== false ||
-	    type(old.runtime?.node_ip) != 'string' || net.ipv4(old.runtime.node_ip) == null ||
-	    row.destination == old.runtime.node_ip || row.source == old.runtime.node_ip) return false;
-	return true;
+	if (includes(C.RESERVED4, row.destination) !== false) return false;
+	for (let ctx in [ old, fresh ])
+		if (type(ctx.runtime?.node_ip) != 'string' || net.ipv4(ctx.runtime.node_ip) == null ||
+		    row.destination == ctx.runtime.node_ip || row.source == ctx.runtime.node_ip) return false;
+	return outlet(old, row, arp) === true && outlet(fresh, row, arp) === false;
 };

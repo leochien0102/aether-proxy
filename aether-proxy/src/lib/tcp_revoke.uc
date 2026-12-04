@@ -1,9 +1,11 @@
 'use strict';
 import * as log from 'aetherproxy.log';
 import * as policy from 'aetherproxy.tcp_policy';
+import { readfile } from 'fs';
 
 // Backend injection is for local call tests only; production uses a fixed path.
-export function create(backend, report) {
+export function create(backend, report, read_arp) {
+	read_arp ??= () => readfile('/proc/net/arp');
 	let api = backend, owner = null, enabled = false, stop_done = false;
 	function native() {
 		if (api == null)
@@ -64,7 +66,7 @@ export function create(backend, report) {
 		if (fresh?.snapshot?.main?.tcp_revoke !== true ||
 		    index(actions ?? [], 'nft_replace') < 0 || index(actions ?? [], 'restart_xray') >= 0) return null;
 		if (!policy.eligible(old, fresh)) {
-			emit('select', { ok: false, state: 'skipped', detail: 'MAC/interface/advanced policy proof unavailable' });
+			emit('select', { ok: false, state: 'skipped', detail: 'interface/advanced policy proof unavailable' });
 			return null;
 		}
 		// No enumeration until the whole policy transaction succeeds. Stock's
@@ -82,9 +84,9 @@ export function create(backend, report) {
 		let captured = capture('capture');
 		if (captured == null) return;
 		try {
-			let indices = [];
+			let indices = [], arp = policy.neighbors(read_arp());
 			for (let row in captured.rows)
-				if (policy.lost(ticket.old, ticket.fresh, row)) push(indices, row.index);
+				if (policy.lost(ticket.old, ticket.fresh, row, arp)) push(indices, row.index);
 			if (length(indices)) emit('commit', native().tcp_commit(captured.token, indices));
 		}
 		catch (e) { emit('commit', exception(e)); }
