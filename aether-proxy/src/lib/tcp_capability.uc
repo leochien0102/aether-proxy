@@ -3,11 +3,9 @@
 // uname-based guess, module autoload or destructive runtime probe.
 import * as fs from 'fs';
 import * as log from 'aetherproxy.log';
+import * as sys from 'aetherproxy.sys';
 
 const MAX_CONFIG_BYTES = 2097152;
-const READ_BYTES = 8192;
-// Fixed input and argv; exec leaves pclose waiting for gzip itself, not a wrapper.
-const CONFIG_COMMAND = 'exec gzip -dc /proc/config.gz';
 const SYMBOLS = [ 'CONFIG_INET_DIAG', 'CONFIG_INET_TCP_DIAG', 'CONFIG_INET_DIAG_DESTROY' ];
 const MODULES = { CONFIG_INET_DIAG: 'inet_diag', CONFIG_INET_TCP_DIAG: 'tcp_diag' };
 function result(status, detail, symbols) {
@@ -41,59 +39,12 @@ export function parse(text, loaded) {
 	return result('supported', 'Running-kernel compile support confirmed; native permission and ACK checks still apply', values);
 };
 
-// fs.popen resources expose pclose() on implementations with a separate
-// process wait API; some expose the integer wait result through close(). A
-// file-style boolean close result proves neither wait nor successful exit.
-function close_process(pipe) {
-	try {
-		let status;
-		if (type(pipe.pclose) == 'function') status = pipe.pclose();
-		else status = pipe.close();
-		return type(status) == 'int' ? status : null;
-	}
-	catch (e) { return null; } // Caller reports unconfirmed cleanup/exit as failure.
-};
-
-function read_config(pipe) {
-	let chunks = [], bytes = 0, eof = false, overflow = false, failure = null;
-	try {
-		for (;;) {
-			// fs.error() consumes stale errors. A null/empty read with a fresh
-			// error (including EINTR) is not a trustworthy EOF.
-			fs.error();
-			let chunk = pipe.read(min(READ_BYTES, MAX_CONFIG_BYTES - bytes + 1));
-			let error = fs.error();
-			if (error != null) { failure = 'Cannot read the running kernel config'; break; }
-			if (chunk == null || chunk == '') { eof = true; break; }
-			if (type(chunk) != 'string') { failure = 'Invalid running kernel config stream'; break; }
-			bytes += length(chunk);
-			if (bytes > MAX_CONFIG_BYTES) { overflow = true; break; }
-			push(chunks, chunk);
-		}
-	}
-	catch (e) { failure = 'Cannot read the running kernel config'; }
-	// Close/reap even on overflow or read failure. pclose closes the read end
-	// before waiting, so gzip cannot remain blocked writing an over-limit pipe.
-	let status = close_process(pipe);
-	if (overflow)
-		return { error: result('unknown', status == null
-			? 'Running kernel config exceeds size limit; process exit unconfirmed'
-			: 'Running kernel config exceeds size limit') };
-	if (failure != null || !eof || type(status) != 'int' || status != 0)
-		return { error: result('error', failure ?? (status == null
-			? 'Running kernel config process exit is unconfirmed'
-			: 'Cannot decode the running kernel config')) };
-	return { text: join('', chunks) };
-};
-
 export function current() {
 	try {
 		if (fs.stat('/proc/config.gz') == null)
 			return result('unknown', 'Running kernel config unavailable; CONFIG_IKCONFIG_PROC is required');
-		let pipe = fs.popen(CONFIG_COMMAND, 'r');
-		if (pipe == null) return result('error', 'Cannot open the running kernel config decoder');
-		let decoded = read_config(pipe);
-		if (decoded.error != null) return decoded.error;
+		let decoded = sys.read_kernel_config();
+		if (decoded.status != null) return result(decoded.status, decoded.detail);
 		return parse(decoded.text, {
 			inet_diag: fs.stat('/sys/module/inet_diag')?.type == 'directory',
 			tcp_diag: fs.stat('/sys/module/tcp_diag')?.type == 'directory'
