@@ -85,6 +85,9 @@ const int_fixtures = [
 ];
 
 const other_fixtures = [
+	fixture('main', 'revoke_transparent_tcp', '0', true),
+	fixture('main', 'revoke_transparent_tcp', '1', true),
+	fixture('main', 'revoke_transparent_tcp', 'yes', false),
 	fixture('main', 'boot_check_targets', [ '1.2.3.4:53' ], true),
 	fixture('main', 'boot_check_targets', [ '1.2.3.4' ], false),
 	fixture('main', 'boot_check_targets', [ '1.2.3.4:0' ], false),
@@ -218,7 +221,7 @@ test('T8.11b scenario 3: every fixture agrees with the real CLI, field by field'
 
 	for (const f of fixtures) {
 		const errors = check_dir(dir, config_text(f.section, f.field, f.value));
-		const cli_bad = field_has_error(errors, f.section, f.field);
+		const cli_bad = field_has_error(errors, f.section, f.field === 'revoke_transparent_tcp' ? 'tcp_revoke' : f.field);
 		const model_ok = model.validate(f.field, f.value) === true;
 
 		if (f.field === 'timeout' && !f.ok) {
@@ -366,7 +369,7 @@ function build_form() {
 test('T10.47 scenario 3: advanced DynamicList and DeviceSelect validate items plus empty add box on render', async () => {
 	const { form, state, created } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: object => object }, form, uci: { get: () => 'all' },
+		view: { extend: object => object }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' },
 		'aether-proxy.model.advanced': load_model()
 	}, { window: {}, document: {} });
@@ -383,6 +386,8 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	const real = load_model();
 	const calls = [];
 	const spy = {
+		revoke_supported: real.revoke_supported,
+		revoke_validate: (value) => { calls.push(['revoke_transparent_tcp', value]); return true; },
 		validate: (field, value) => { calls.push([ field, value ]); return true; },
 		credentials: main => real.credentials(main),
 		authentication: main => real.authentication(main),
@@ -395,7 +400,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 
 	const { form, state, created } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: (o) => o }, form, uci: { get: () => 'all' },
+		view: { extend: (o) => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' },
 		'aether-proxy.model.advanced': spy, 'aether-proxy.common': {}
 	}, { window: {}, document: {} });
@@ -424,7 +429,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 		boot: [ 'boot_wait_timeout', 'boot_check_targets', 'url', 'expect_code', 'timeout',
 			'fail_threshold', 'recover_threshold', 'node_timeout', 'node_concurrency' ],
 		components: [ 'xray_bin', 'chinadns_bin', 'dnsmasq_instance' ],
-		experimental: [ 'heatmap_enabled' ]
+		experimental: [ 'revoke_transparent_tcp', 'heatmap_enabled' ]
 	};
 
 	assert.deepEqual(created.map((o) => o.field).sort(),
@@ -441,7 +446,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	assert.equal(target('dnsmasq_instance'), 'dns');
 	assert.equal(target('heatmap_enabled'), 'stats');
 	for (const field of [ ...expected.intercept, ...expected.log, 'boot_wait_timeout',
-		'boot_check_targets', 'xray_bin', 'chinadns_bin' ])
+		'boot_check_targets', 'xray_bin', 'chinadns_bin', 'revoke_transparent_tcp' ])
 		assert.equal(target(field), null, field);
 
 	const lan = created.find((o) => o.field == 'lan_ifaces');
@@ -514,7 +519,7 @@ async () => {
 	const model = load_model();
 	const { form, created } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
@@ -552,6 +557,81 @@ test('T10.68 scenario 3: absent degrade_gfw saves nothing, off writes 0, on remo
 	finally {
 		globalThis._ = s => PO[s] ?? s;
 	}
+});
+
+test('T16.128: experimental TCP wording describes device disable, exclusions and kernel gate in both languages', () => {
+	try {
+		for (const translate of [s => s, s => PO[s] ?? s]) {
+			globalThis._ = translate;
+			const text = load_model().description('revoke_transparent_tcp');
+			assert.match(text, /Disabled by default|默认关闭/);
+			assert.match(text, /device rule is disabled and successfully applied|停用设备规则并成功应用后/);
+			assert.match(text, /existing transparent proxy TCP connections|已有的透明代理 TCP 连接/);
+			assert.match(text, /even if the new policy still proxies|即使新策略仍代理/);
+			assert.match(text, /Direct connections, explicit proxies and UDP are unaffected|不影响直连、显式代理和 UDP/);
+			assert.match(text, /Normal service shutdown also disconnects eligible transparent proxy TCP|正常停止服务也会断开符合条件的透明代理 TCP/);
+			assert.match(text, /running kernel|当前运行内核/);
+			for (const requirement of ['CONFIG_INET_DIAG_DESTROY=y', 'TCP inet_diag', '/proc/config.gz', 'CONFIG_IKCONFIG_PROC'])
+				assert.ok(text.includes(requirement), requirement);
+			assert.match(text, /Unknown support or RPC errors block enabling, but never disabling|能力未知或 RPC 出错时不可开启，但可关闭/);
+			assert.doesNotMatch(text, /lose proxy permission|不再允许代理/);
+		}
+	}
+	finally { globalThis._ = s => PO[s] ?? s; }
+});
+
+test('T16.128: old configs stay off; enable, reopen, and disable using main', async () => {
+	const { renderPage } = require('./form-defaults-harness');
+	const key = 'revoke_transparent_tcp';
+	try {
+		const supported = { status: 'supported', supported: true, source: '/proc/config.gz', disconnect_attempted: false,
+			symbols: { CONFIG_INET_DIAG_DESTROY: 'y', CONFIG_INET_DIAG: 'm', CONFIG_INET_TCP_DIAG: 'y' } };
+		const ok = { ok: true, tcp_revoke_capability: supported };
+		const rpcError = () => { throw Error('RPC unavailable'); };
+		for (const denied of [{ tcp_revoke_capability: { ...supported, status: 'unsupported' } },
+			{ tcp_revoke_capability: { status: 'unknown' } }, { ...ok, ok: false }, {}, rpcError]) {
+			for (const [main, initial, next, allowed] of [[{}, denied, denied, false], [{}, ok, denied, false],
+				[{}, ok, ok, true], [{ [key]: '1' }, denied, denied, true], [{ tcp_revoke: '1' }, denied, denied, true]]) {
+				let reply = initial;
+				const status = () => typeof reply === 'function' ? reply() : reply;
+				const h = await renderPage('advanced', false, undefined, { data: { main }, status });
+				const flag = h.options.find(o => o.option === key);
+				const saved = main[key] ?? main.tcp_revoke ?? '0';
+				assert.equal(flag.formvalue('main'), saved);
+				assert.equal(flag.readonly, saved === '0' && initial !== ok);
+				await h.parse();
+				assert.deepEqual(h.calls, []);
+				reply = next;
+				const value = saved === '1' ? '0' : '1';
+				flag.inputs.main = value;
+				if (allowed) await h.parse(); else await assert.rejects(h.parse());
+				assert.deepEqual(h.calls, allowed ? [['set', 'aetherproxy', 'main', key, value]] : []);
+			}
+		}
+	}
+	finally { globalThis._ = s => PO[s] ?? s; }
+});
+
+test('T16.128: saving another experimental feature never resets saved TCP or legacy values', async () => {
+	const { renderPage } = require('./form-defaults-harness');
+	try {
+		for (const main of [{ revoke_transparent_tcp: '1' }, { tcp_revoke: '1' },
+			{ revoke_transparent_tcp: '0', tcp_revoke: '1' }]) {
+			const h = await renderPage('advanced', false, undefined, { data: { main }, status: {} });
+			const flag = h.options.find(o => o.option === 'revoke_transparent_tcp');
+			const saved = main.revoke_transparent_tcp ?? main.tcp_revoke;
+			assert.equal(flag.formvalue('main'), saved);
+			h.options.find(o => o.option === 'heatmap_enabled').inputs.main = '1';
+			await h.parse();
+			assert.deepEqual(h.calls, [
+				['add', 'aetherproxy', 'stats', 'stats'],
+				['set', 'aetherproxy', 'stats', 'heatmap_enabled', '1']
+			]);
+			assert.equal(flag.formvalue('main'), saved);
+			assert.deepEqual(h.data.main, main);
+		}
+	}
+	finally { globalThis._ = s => PO[s] ?? s; }
 });
 
 /* T12.2 / docs/tasks/m12.md B25: the heatmap flag saves into the `stats` section.
@@ -773,11 +853,11 @@ test('T16.4 model: one stable pure feature entry with default off', () => {
 	assert.doesNotMatch(fs.readFileSync(MODEL, 'utf8'), /uci\.|ap\.|document\.|window\./);
 });
 
-test('T16.4 view: experimental tab follows components, has notice and exactly one heatmap Flag', async () => {
+test('T16.4 view: experimental tab keeps its notice and has one TCP Flag and one heatmap Flag', async () => {
 	const { form, state, created } = build_form();
 	const model = load_model();
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
@@ -787,6 +867,15 @@ test('T16.4 view: experimental tab follows components, has notice and exactly on
 		title: '实验性功能',
 		description: '以下功能仍在验证中，可能随版本变化或移除；默认全部关闭，关闭时界面与正式版一致。'
 	});
+	assert.deepEqual(created.filter(o => o.tab === 'experimental').map(o => o.field),
+		['revoke_transparent_tcp', 'heatmap_enabled']);
+	const revoke = created.find(o => o.field === 'revoke_transparent_tcp');
+	assert.equal(revoke.title, '主动断开已有代理 TCP 连接');
+	assert.equal(revoke.type, form.Flag);
+	assert.equal(revoke.default, '0');
+	assert.equal(revoke.rmempty, false);
+	assert.equal(revoke.description, model.description('revoke_transparent_tcp'));
+	assert.equal(revoke.ucisection, null, 'still saved in main, not stats');
 	const flags = created.filter(o => o.field === 'heatmap_enabled');
 	assert.equal(flags.length, 1, 'no duplicate in boot or elsewhere');
 	const flag = flags[0];
@@ -805,11 +894,11 @@ test('T16.4 view: feature metadata drives the Flag declaration', async () => {
 		title: 'Test title', description: 'Test description' };
 	model.experimental_features = () => [feature];
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
-	const flags = created.filter(o => o.tab === 'experimental');
+	const flags = created.filter(o => o.tab === 'experimental' && o.field !== 'revoke_transparent_tcp');
 	assert.equal(flags.length, 1);
 	assert.equal(flags[0].field, feature.option);
 	assert.equal(flags[0].ucisection, feature.section);
@@ -822,7 +911,7 @@ test('T16.4 view: feature metadata drives the Flag declaration', async () => {
 test('T16.111: shared proxy tab warns about pending credentials before either protocol is enabled', async () => {
 	const { form, state } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': load_model()
 	}, { window: {}, document: {} });
 	await view.render();

@@ -17,6 +17,7 @@ import * as check from 'aetherproxy.cmd.check';
 import * as apply from 'aetherproxy.apply';
 import * as conflicts from 'aetherproxy.conflicts';
 import * as updates_cache from 'aetherproxy.updates_cache';
+import * as tcp_capability from 'aetherproxy.tcp_capability';
 
 function usage(args, detail) {
 	let json = index(args, '--json') >= 0;
@@ -171,13 +172,15 @@ export function run(args) {
 		if (key != 'json' && key != 'run_dir' && key != 'confdir' && key != 'sys_root' && key != 'bin_dir')
 			return usage(args, `option --${replace(key, /_/g, '-')} is not supported by status`);
 
+	// Running-kernel evidence is independent of saved service/config state.
+	let tcp_revoke_capability = tcp_capability.current();
 	let run_dir = pipeline.run_dir(parsed.opts);
 	let current = state.read(run_dir);
 	if (current == null) {
 		let detail = state.error() ?? 'unknown state read error';
 		log.event('error', 'FS_FAILED', { op: 'read', path: run_dir + '/' + C.STATE_FILE, detail });
 		return pipeline.finish(parsed.opts,
-			{ ok: false, code: 'FS_FAILED', detail }, 1, `cannot read status: ${detail}`);
+			{ ok: false, code: 'FS_FAILED', detail, tcp_revoke_capability }, 1, `cannot read status: ${detail}`);
 	}
 
 	// Candidates must remain available to repair invalid explicit-proxy configuration.
@@ -194,9 +197,14 @@ export function run(args) {
 	}
 	if (!cfg.ok)
 		return pipeline.finish(parsed.opts,
-			{ ok: false, code: 'CONFIG_INVALID', detail: `${length(cfg.errors)} configuration error(s)`, errors: cfg.errors, explicit_lan },
+			{ ok: false, code: 'CONFIG_INVALID', detail: `${length(cfg.errors)} configuration error(s)`, errors: cfg.errors, explicit_lan, tcp_revoke_capability },
 			2, pipeline.describe_errors({ code: 'CONFIG_INVALID', detail: 'configuration invalid', errors: cfg.errors }));
+	// Keep the overview warning visible even if monitor probes refresh last_error.
+	// last_reload is cleared/replaced only by the next reload completion.
+	if (current.last_reload?.applied == false)
+		current.last_error = `RELOAD_NOT_APPLIED: ${current.last_reload.error ?? 'reload failed'}`;
 	current.explicit_lan = explicit_lan;
+	current.tcp_revoke_capability = tcp_revoke_capability;
 
 	// Old or stopped state files predate the runtime-only fields (docs/02).
 	if (index(keys(current), 'components') >= 0)

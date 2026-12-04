@@ -78,10 +78,25 @@ import * as nft from 'aetherproxy.render.nft';
    sys.run(['nft', '-f', path], { timeout: 10 });
    ```
    参数必须以**数组**传入，`sys.run` 以 `sh -c '… "$@"'` 的位置参数传给子进程，不拼接 shell 字符串，因此不需要单引号转义辅助函数（`sys.q` 已在 T9.42 删除）。
-   超时：到时先向命令发 SIGTERM，1 秒后仍在则 SIGKILL，结果为 124。**超时机制本身不能依赖 SIGTERM 能送达**：OpenWrt 的 `rc.common`
-   在 `restart` 的 stop 期间执行 `trap '' TERM`，进入时就被忽略的信号会传给所有子进程，sh 也无法再为它设 trap（POSIX）。
-   2026-10-20 真机：此时每个带超时的调用都等满超时，`cleanup` 从 0 秒变成 41 秒，更新的安装后检查因此超时并回滚。
-   命令结束后 `sys.run` 返回时，不得留下它启动的计时进程。
+   **T16.133 续：计时统一交给 GNU `coreutils-timeout`**，固定调用 `const.GNU_TIMEOUT` =
+   `/usr/libexec/timeout-coreutils --foreground --verbose -k 1 -- <预算> /bin/sh -c <固定脚本> …`。
+   不通过 PATH 或 alternatives 的 `/usr/bin/timeout`，不回退 BusyBox/uutils；不再自建 sleeper、pidfile、事件帧或握手。
+   无 `opts.timeout` 时直接执行目标，不要求 GNU timeout 可用。调用参数始终作为位置参数传递，不拼接进脚本。
+   到时先发 SIGTERM，1 秒后仍在则 SIGKILL。`--foreground` 只监管直接子进程，不提供整棵派生进程树的回收保证；
+   计时监管器自身由同步 `system()` 等待，返回时不留后台计时进程。**计时不能依赖 TERM 能送达目标**：
+   `rc.common` 在 stop 期间可能继承 `trap '' TERM`，因此必须保留 KILL 升级。
+
+   每次调用使用独占 0700 目录，分别保存目标 stdout、目标 stderr、GNU 监管器诊断、外层 shell 诊断。
+   返回的 `stderr` 仅为目标 stderr；监管器与外层诊断分别为 `supervisor_stderr`、`wrapper_stderr`，失败日志亦分字段记录。
+   只给监管器固定 `LC_ALL=C`；目标启动前恢复 LC_ALL 的原值或未设置状态，LANG/LC_MESSAGES 等不变。
+   GNU 监管器看到的命令名固定为 `/bin/sh`，不包含目标 argv，故不能用目标可控 stderr 或 argv 内伪造的诊断判断超时。
+   仅当独立监管器文件完整匹配固定 C locale 的 TERM 诊断（可随后跟 KILL 诊断），且监管器退出码为 124 或 137 时，
+   才规范化为 `code=124, timed_out=true`；原始监管器退出码保留在 `supervisor_code`。
+   目标自行退出 124、125、137 且无上述证据时保持原码，`timed_out=false, wrapper_failed=false`。
+   监管器内部/启动错误、诊断截断或异常、捕获文件不可读等返回 `code=125, wrapper_failed=true`；
+   不按退出码猜测执行阶段，不重放执行结果不明的命令，也不再进行包装器自动重试。
+   仅 `apply.query_retry()` 的既有只读查询允许在 `timed_out=true && !wrapper_failed` 时按原预算重试；目标自退 124 不重试。
+   reload 失败继续发布 `reload:not_applied` 与 `last_reload.applied=false`，不能用探测成功掩盖未应用状态。
 3. **文件写入只通过 `sys.write_atomic(path, content)`**：写到同目录下的临时文件，然后 `fs.rename`。不准就地覆盖。
 4. **错误必须显式处理**：`fs.*` 返回 `null` 时，用 `fs.error()` 取得原因并记事件。禁止 `try { … } catch {}` 吞掉异常；
    捕获后必须记事件或继续向上抛出。
@@ -136,6 +151,16 @@ render(snapshot, {
 `tests/host/bootstrap.sh` 在 Ubuntu 上从源码编译并安装到 `tests/host/prefix/`：`json-c`（系统包）、`libubox`、`uci`、`ucode`。
 ucode 固定为提交 `3f64c808`（即最低支持版本），cmake 选项：`-DUCI_SUPPORT=ON -DULOOP_SUPPORT=ON -DUBUS_SUPPORT=OFF -DRTNL_SUPPORT=OFF -DNL80211_SUPPORT=OFF`。
 脚本必须幂等，CI 和本地开发共用。
+
+### GNU timeout 外部行为回归（T16.133）
+
+`tests/offline/test_sys_wrapper.py` 在临时模块中替换常量路径，产品仍固定 OpenWrt 路径；
+宿主优先使用 `/usr/bin/gnutimeout`（本地为 GNU coreutils 9.7），也接受经 `--version` 核实的 GNU `timeout`，
+不把 uutils 或 BusyBox 当作 GNU。通过临时 `timeout-coreutils` 符号链接保持真实 GNU 诊断前缀。
+测试真实 TERM、KILL 升级、自退 124/125/137、无 timeout 分支、argv/locale/输出分离；
+另用可注入的假监管器确定性验证内部错误、启动失败、提前退出、截断/异常诊断与已执行后的未知结果不重放。
+固定 `tests/offline/gate_t128_offline.sh` 通过现有查询测试模块加载这些用例，不改固定门禁脚本。
+这是构建前回归，**不代替 H28K 真机验收**；真机仍需验证启停/reload 与失败时未应用提示。
 
 ### 测试运行器
 

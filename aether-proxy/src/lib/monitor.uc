@@ -157,7 +157,8 @@ function supervisor_for(daemon, key, name, argv) {
 		argv,
 		run_dir: run_dir(daemon),
 		backoff: [ 5, 10, 30, 60 ],
-		stable_secs: 300
+		stable_secs: 300,
+		tcp_revoke: key == 'xray' ? daemon.ctx.tcp_revoke : null
 	});
 	daemon.children[key] = child;
 	child.start();

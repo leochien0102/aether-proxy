@@ -56,7 +56,8 @@ return view.extend({
 			ap.call('status').then(reply => {
 				// CONFIG_INVALID may still carry live candidates so other fields can be repaired.
 				this.explicitLan = reply?.explicit_lan;
-			}).catch(() => { this.explicitLan = null; })
+				this.tcpCapability = reply?.ok === false ? null : reply?.tcp_revoke_capability;
+			}).catch(() => { this.explicitLan = null; this.tcpCapability = null; })
 		]);
 	},
 	render: function() {
@@ -119,6 +120,27 @@ return view.extend({
 		option(s, 'intercept', form.Flag, 'degrade_gfw',
 			_('Proxy only blocked sites when the node is unavailable', 'aether-proxy'));
 		option(s, 'intercept', form.Flag, 'sniffing', _('Sniffing', 'aether-proxy'));
+
+		const revokeSaved = uci.get('aetherproxy', 'main', 'revoke_transparent_tcp')
+			?? uci.get('aetherproxy', 'main', 'tcp_revoke');
+		const revokeOption = option(s, 'experimental', form.Flag, 'revoke_transparent_tcp', _('Actively disconnect existing proxied TCP connections', 'aether-proxy'));
+		revokeOption.cfgvalue = () => revokeSaved;
+		revokeOption.default = '0';
+		revokeOption.rmempty = false;
+		// A saved 1 stays interactive so an unsupported installation can turn it off.
+		revokeOption.readonly = revokeSaved !== '1' && !model.revoke_supported(this.tcpCapability);
+		revokeOption.validate = (section_id, value) => model.revoke_validate(value, revokeSaved, this.tcpCapability);
+		const recheckRevoke = () => {
+			if (revokeOption.formvalue('main') !== '1' || revokeSaved === '1') return Promise.resolve();
+			return ap.call('status').then(reply => {
+				this.tcpCapability = reply?.ok === false ? null : reply?.tcp_revoke_capability;
+				const result = model.revoke_validate('1', revokeSaved, this.tcpCapability);
+				if (result !== true) throw new TypeError(result);
+			}).catch(error => {
+				this.tcpCapability = null;
+				throw new TypeError(model.revoke_validate('1', revokeSaved, null));
+			});
+		};
 
 		// Candidates are already filtered by the backend's logical LAN lookup.
 		const addresses = this.explicitLan?.addresses || [];
@@ -274,6 +296,8 @@ return view.extend({
 		// An untouched absent option still saves nothing; no default is backfilled.
 		for (const feature of features)
 			fallbacks[feature.option] = null;
+		// Persist 0: deleting the public option could resurrect legacy tcp_revoke=1.
+		fallbacks.revoke_transparent_tcp = null;
 		ap.text_actions(s, form);
 		form_defaults.section(s, fallbacks);
 		const parse = m.parse;
@@ -286,7 +310,9 @@ return view.extend({
 						return Promise.reject(new TypeError(result));
 				}
 			}
-			return Promise.resolve(parse.call(this)).then(() => {
+			const revokeValidation = revokeOption.validate('main', revokeOption.formvalue('main'));
+			if (revokeValidation !== true) return Promise.reject(new TypeError(revokeValidation));
+			return recheckRevoke().then(() => parse.call(this)).then(() => {
 				const auth = values().proxy_auth_enabled;
 				const pair = resolved();
 				// Saving new credentials while off must not enable legacy inference on reload.
