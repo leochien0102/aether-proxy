@@ -7,7 +7,7 @@
 # present and world-readable, so it cannot be used as a pass criterion there.
 # The Lead runs the complete unit runner out of band before merging.
 #
-# Exit 0 means both suites ran and passed with no skipped case. A skipped case
+# Exit 0 means all suites ran and passed with no skipped case. A skipped case
 # is reported as FAIL on purpose: a skipped proof is not a passing proof.
 set -u
 
@@ -44,6 +44,9 @@ run 'offline: product controller/proof' \
 	python3 -m unittest discover -s tests/offline -p 'test_tcp_revoke_product.py' -v || status=1
 run 'offline: capability stream' \
 	python3 -m unittest discover -s tests/offline -p 'test_tcp_capability_stream.py' -v || status=1
+
+run 'offline: apply query retry' \
+	python3 -m unittest discover -s tests/offline -p 'test_apply_query_retry.py' -v || status=1
 
 if [ "$status" -eq 0 ]; then echo 'GATE: PASS'; else echo 'GATE: FAIL'; fi
 exit "$status"

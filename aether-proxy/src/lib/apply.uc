@@ -53,9 +53,24 @@ function result(detail, extra) {
 	return { ok: true, detail, ...(extra ?? {}) };
 };
 
-function exec(ctx, name, args, quiet) {
+function exec(ctx, name, args, quiet, timeout) {
 	let argv = [ command(ctx, name), ...args ];
-	return sys.run(argv, { timeout: 10, quiet: quiet ?? false });
+	return sys.run(argv, { timeout: timeout ?? 10, quiet: quiet ?? false });
+};
+
+// Read-only queries only: a timeout must never replay a mutation.
+function query_retry(ctx, name, args, timeout) {
+	timeout ??= 10;
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		let r = exec(ctx, name, args, false, timeout);
+		if (r.code != 124 || attempt == 3)
+			return r;
+		log.event('warn', 'CMD_RETRY', {
+			cmd: join(' ', [ command(ctx, name), ...args ]),
+			attempt: attempt + 1, timeout
+		});
+		sleep(attempt * 250);
+	}
 };
 
 function missing_object(text) {
@@ -174,7 +189,7 @@ function sets_export(ctx, opts) {
 	setup_log(ctx);
 	let sets = {};
 	for (let name in C.NFT_DYNAMIC_SETS) {
-		let r = exec(ctx, 'nft', [ '-j', 'list', 'set', ...nft_table_args(), name ]);
+		let r = query_retry(ctx, 'nft', [ '-j', 'list', 'set', ...nft_table_args(), name ]);
 		if (r.code != 0) {
 			let detail = `nft list set ${name} failed (${r.code}): ${r.stderr}`;
 			// Stop is best-effort, not a failed startup; sys.run already recorded CMD_FAILED (04).
