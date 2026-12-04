@@ -43,7 +43,7 @@ const EVENTS = {
 	DATA_UPDATED: 'notice',
 	UPDATE_FETCH_FAILED: 'error', MANIFEST_BAD_SIGNATURE: 'error',
 	NO_SPACE: 'error', ARCH_UNSUPPORTED: 'error',
-	CMD_FAILED: 'error', FS_FAILED: 'error', CMD_RUN: 'debug',
+	CMD_FAILED: 'error', CMD_RETRY: 'warn', FS_FAILED: 'error', CMD_RUN: 'debug',
 	CHILD_STARTED: 'info', CHILD_CRASHED: 'warn', SUB_NO_VALID_NODES: 'error',
 	NODE_FAILOVER: 'notice', NODE_FAILOVER_FAILED: 'warn',
 	TCP_REVOKE: 'warn'
