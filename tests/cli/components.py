@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """T10.4: real CLI inventory, isolated binaries/config/events; no router needed."""
 
+import gzip
 import json
 import os
 from pathlib import Path
@@ -228,8 +229,12 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
                                     '--run-dir', str(run), '--sys-root', str(base / 'root')]
     # status reads the running kernel config outside --sys-root. Keep this CLI
     # fixture independent of the host kernel; reject unexpected decoder argv.
+    kernel = base / 'config.gz'
+    kernel.write_bytes(gzip.compress(b'CONFIG_INET_DIAG=y\nCONFIG_INET_TCP_DIAG=y\n# CONFIG_INET_DIAG_DESTROY is not set\n'))
+    env['FIXTURE_CONFIG_GZ'] = str(kernel)
+    env['REAL_GZIP'] = shutil.which('gzip') or '/usr/bin/gzip'
     binary('gzip', '[ "$#" = 2 ] && [ "$1" = -dc ] && [ "$2" = /proc/config.gz ] || exit 2\n'
-                   'printf "# CONFIG_INET_DIAG_DESTROY is not set\\n"')
+                   'exec "$REAL_GZIP" "$1" "$FIXTURE_CONFIG_GZ"')
     state_file = run / 'state.json'
     dns_entry = {'path': '/usr/bin/aether-dns', 'version': '2026.11.04'}
 
@@ -241,6 +246,7 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
         result = subprocess.run(status_command, env=env, capture_output=True, text=True, timeout=12)
         assert result.returncode == 0 and result.stderr == '', (result.stdout, result.stderr)
         output = json.loads(result.stdout)
+        assert output['tcp_revoke_capability']['status'] == 'unsupported', output
         if expected is None:
             check(label, 'components' not in output)
         else:
