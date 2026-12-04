@@ -136,7 +136,21 @@ from pathlib import Path
 src, fixture = Path(sys.argv[1]).read_text(), Path(sys.argv[2])
 old = "'/usr/lib/aether-proxy/*.so'"
 assert src.count(old) == 1
-(fixture / 'aetherproxy/const.uc').write_text(src.replace(old, json.dumps(str(fixture / '*.so'))))
+src = src.replace(old, json.dumps(str(fixture / '*.so')))
+# Ubuntu can default to uutils. The wrapper parses GNU timeout diagnostics,
+# including argv[0], so exercise the real GNU binary under its OpenWrt name.
+import subprocess
+for candidate in ('/usr/bin/gnutimeout', '/usr/bin/timeout'):
+    if Path(candidate).is_file() and 'GNU coreutils' in subprocess.check_output([candidate, '--version'], text=True):
+        break
+else:
+    sys.exit('bootstrap: GNU timeout required (install GNU coreutils)')
+launcher = fixture / 'timeout-coreutils'
+launcher.unlink(missing_ok=True)
+launcher.symlink_to(candidate)
+old = "'/usr/libexec/timeout-coreutils'"
+assert src.count(old) == 1
+(fixture / 'aetherproxy/const.uc').write_text(src.replace(old, json.dumps(str(launcher))))
 PY
 "$HERE/ucode" -e 'import * as C from "aetherproxy.const"; REQUIRE_SEARCH_PATH = [ C.RPCD_GUARD_SEARCH_PATH ]; require("aetherproxy_guard").guard();'
 "$HERE/ucode" -e 'import * as uci from "uci"; import * as fs from "fs"; print("bootstrap: ready, ucode modules uci+fs load OK\n")'

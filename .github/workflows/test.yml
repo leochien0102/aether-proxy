@@ -89,6 +89,9 @@ jobs:
       - name: Run tests
         run: tests/host/ucode tests/run.uc
 
+      - name: Run T128 offline proof and supervisor fault cases
+        run: bash tests/offline/gate_t128_offline.sh
+
       - name: Run CLI scenario tests
         run: bash tests/cli/run.sh
 

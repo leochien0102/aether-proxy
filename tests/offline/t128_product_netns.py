@@ -89,7 +89,7 @@ def stage(directory, guard):
     # policy, reserved-address or port values are replaced.
     (modules / 'log.uc').write_text("export function event() { die('unexpected default logger'); };\n")
     worker = directory / 'worker.uc'
-    source = Path(__file__).with_name('t128_product_controller.uc').read_text()
+    source = Path(__file__).with_name('t128_product_controller.uc.in').read_text()
     worker.write_text(imports(source).replace("'@T128_GUARD@'", json.dumps(guard.stem)))
     manifest = {'worker': str(worker), 'guard': str(guard), 'modules': list(names),
                 'source_rewrites': 'absolute imports only', 'source_sha256': source_hashes,

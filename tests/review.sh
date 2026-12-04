@@ -67,6 +67,18 @@ for f in $(printf '%s\n' "$changed" | grep -E '\.uc$'); do
 		;;
 	esac
 done
+# The controller source is a template; compile the worker the lab actually runs.
+if printf '%s\n' "$changed" | grep -Eq '^tests/offline/t128_product_(controller\.uc\.in|netns\.py)$'; then
+	stage=$(mktemp -d) || exit 1
+	guard="$PWD/tests/host/prefix/rpcd-fixture/aetherproxy_guard.so"
+	if TCP_REVOKE_GUARD="$guard" python3 tests/offline/t128_product_netns.py --stage "$stage/lab" &&
+		tests/host/ucode -L "${guard%/*}/*.so" -c -o /dev/null "$stage/lab/worker.uc"; then
+		pass 'rendered T128 controller compiles'
+	else
+		fail 'rendered T128 controller does not compile'; uc_bad=1
+	fi
+	rm -rf "$stage"
+fi
 [ $uc_bad -eq 0 ] && pass "changed .uc files compile/load"
 
 # --- 3. forbidden patterns in added product code ------------------------------
