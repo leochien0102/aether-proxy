@@ -64,15 +64,15 @@
 
 ### 硬依赖闭包与支持窗口
 
-正式发布窗口为**当前正式版 + 上一个正式版**；当前为 **1.3.1-r9 + 1.3.1-r8**（[r9 发布说明](releases/1.3.1-r9.md)）。
-核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗（测试直接与 Makefile 的 `PKG_VERSION` 比较），当前为 **1.3.1 + 1.3.0**。同一 1.3.1 的 release 修复不新增客户端条目、不滚动该窗口；1.3.0 仍为 direct，1.2.2 及更早版本为 **manual-only**，不承诺通道直升。
+本版正式发布后的窗口为 **1.3.2-r1 + 1.3.1-r9**（[1.3.2-r1 发布说明](releases/1.3.2-r1.md)）。
+核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗，当前为 **1.3.2 + 1.3.1**；1.3.0 及更早版本为 **manual-only**，不承诺通道直升。
 页面/RPC 的兼容与包安装的兼容是两件事：T9.39 中旧页面调用新后端成功，
 不代表旧更新器有能力安装新后端的硬依赖。
 
 检查 `aether-proxy/Makefile` 的 `DEPENDS` 中所有 `+` 硬依赖（含条件包），
 但闭包约束仅作用于**通道发布/管理的依赖**，以 `tools/channel/build.py` 的
 `PACKAGE_NAMES` 为来源，新增 managed package 自动进入检查。`kmod-*`、
-`ip-full`、ucode 等系统包由固件/软件源负责，不作为更新通道依赖误报。
+`ip-full`、ucode、`coreutils-timeout` 等系统包由固件/软件源负责，不作为更新通道依赖误报。
 虚拟硬依赖必须先按契约 `provides`（`dns-engine → aether-dns`）解析，再与通道集合求交集；
 当前受保护的依赖是 `aether-xray`、`aether-dns`。缺失映射、提供者未登记在 managed 集合、
 客户端既不认识提供者又无手工前置时，契约测试必须失败。
@@ -92,8 +92,9 @@
 
 | 客户端 | 路径 | 必须手工安装/核实的通道依赖 |
 |---|---|---|
+| 1.3.2 | direct | — |
 | 1.3.1 | direct | — |
-| 1.3.0 | direct | — |
+| 1.3.0 | manual-only | — |
 | 1.2.2 | manual-only | — |
 | 1.2.1 | manual-only | — |
 | 1.2.0 | manual-only | — |
@@ -107,7 +108,7 @@
 | 0.6.2 | manual-only | chinadns-ng |
 | 0.3.1 | manual-only | aether-xray, chinadns-ng |
 
-1.3.1、1.3.0 的契约已知包与 1.0.0 相同，都是四个 `UPDATE_PACKAGES` 加 `aether-dns`（前置事务管理，不加入更新页主列表）。1.2.2 及更早版本已滑出窗口，为 **manual-only**。
+1.3.2、1.3.1 的契约已知包与 1.0.0 相同，都是四个 `UPDATE_PACKAGES` 加 `aether-dns`（前置事务管理，不加入更新页主列表）。1.3.0 及更早版本已滑出窗口，为 **manual-only**。
 0.6.3 / 0.7.0 的冻结已知包仍是上述四个 `UPDATE_PACKAGES`。
 0.x 不能跨过迁移步骤直升 1.0.0：先满足手工前置并升级到 0.7.0，再由其前置事务升级到 1.0.0。
 **0.3.1 只认识 `xray-core` 和三个应用/页面包，不认识 `aether-xray`、
