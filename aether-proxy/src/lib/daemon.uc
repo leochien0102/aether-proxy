@@ -15,6 +15,8 @@ import * as pipeline from 'aetherproxy.pipeline';
 import * as check from 'aetherproxy.cmd.check';
 import * as apply from 'aetherproxy.apply';
 import * as supervise from 'aetherproxy.supervise';
+import * as tcp_revoke from 'aetherproxy.tcp_revoke';
+import * as tcp_capability from 'aetherproxy.tcp_capability';
 import * as config from 'aetherproxy.config';
 import * as sub from 'aetherproxy.sub';
 import * as net from 'aetherproxy.net';
@@ -291,7 +293,8 @@ function hash_artifacts(ctx, current) {
 };
 
 function child_options(ctx, name, argv) {
-	return supervise.create({ name, argv, run_dir: run_dir(ctx), backoff: [ 5, 10, 30, 60 ], stable_secs: 300 });
+	return supervise.create({ name, argv, run_dir: run_dir(ctx), backoff: [ 5, 10, 30, 60 ], stable_secs: 300,
+		tcp_revoke: name == C.XRAY_COMPONENT ? ctx.tcp_revoke : null });
 };
 
 function restart_xray(ctx, children, service_state, done) {
@@ -645,6 +648,8 @@ function start_sequence(ctx, opts, signal_pending) {
 		return { ok: false, code: initial.exit ?? 1, step: 'render', detail: initial.detail };
 	}
 	snapshot = applied_context.snapshot;
+	ctx.tcp_revoke ??= tcp_revoke.create();
+	tcp_capability.configure(ctx.tcp_revoke, snapshot.main.tcp_revoke);
 	let prepared = ensure_clean_dir(ctx, staging);
 	if (!prepared.ok) {
 		record_step(ctx, 'render_validate', step_started);
@@ -993,6 +998,10 @@ function shutdown(ctx, children, normal_stop) {
 	if (!routed.ok) push(failures, `route_del: ${routed.detail}`);
 	let dnsmasq = apply.dnsmasq_remove(ctx);
 	if (!dnsmasq.ok) push(failures, `dnsmasq_remove: ${dnsmasq.detail}`);
+	// Never revoke during startup rollback or stale-pid cleanup. Retain the
+	// supervised generation until rules/routes are confirmed removed.
+	if (normal_stop && ctx.tcp_revoke != null)
+		ctx.tcp_revoke.stop(table.ok && deleted.ok && routed.ok);
 	stop_children(ctx, children);
 	remove_pidfiles(ctx);
 	// Startup rollback also uses shutdown; keep the pid while waiting in error/retrying.
@@ -1511,6 +1520,8 @@ function run(args) {
 				if (changed.last_reload != null)
 					monitor_daemon.state.last_reload = changed.last_reload;
 				if (changed.stop) {
+					if (ctx.tcp_revoke != null)
+						tcp_capability.configure(ctx.tcp_revoke, changed.snapshot.main.tcp_revoke);
 					stopping = true;
 					clear_non_stop_pending();
 					cancel_subscription_timer();

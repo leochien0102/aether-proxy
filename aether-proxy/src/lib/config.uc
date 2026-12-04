@@ -710,9 +710,13 @@ const SUBSCRIPTION_INHERITED = [ 'interval_hours', 'fetch_via', 'user_agent' ];
 export function normalize(raw) {
 	let errors = [], warnings = [];
 	let snap = {};
+	let main = { ...(raw.main ?? {}) };
+	// Public LuCI option wins, especially explicit 0 over a legacy internal 1.
+	if (main.revoke_transparent_tcp != null)
+		main.tcp_revoke = main.revoke_transparent_tcp;
 
 	for (let s in SINGLETON_SECTIONS)
-		snap[s] = normalize_section(SCHEMA[s], s == 'main' ? explicit_proxy_main(raw.main, errors) : (raw[s] ?? {}), s, errors);
+		snap[s] = normalize_section(SCHEMA[s], s == 'main' ? explicit_proxy_main(main, errors) : (raw[s] ?? {}), s, errors);
 
 	snap.hosts = [];
 

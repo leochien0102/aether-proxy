@@ -73,7 +73,7 @@ const FIELD_TEXT = {
 	degrade_gfw: _('When the node is unavailable, Bypass China temporarily proxies only blocked sites; '
 		+ 'other traffic goes direct. Routing is restored automatically when the node recovers. '
 		+ 'Global mode is unaffected.', 'aether-proxy'),
-	revoke_transparent_tcp: _('After a successful reload, close existing transparent IPv4 TCP connections only if the new policy no longer proxies them. On normal shutdown, close remaining transparent TCP connections before removing interception rules.', 'aether-proxy'),
+	revoke_transparent_tcp: _('Disabled by default. Requires CONFIG_INET_DIAG_DESTROY=y and TCP inet_diag in the currently running kernel. Support must be confirmed from /proc/config.gz (CONFIG_IKCONFIG_PROC); missing evidence or RPC errors block enabling, but never disabling. After successful reload, close only transparent TCP flows that lose proxy permission; on normal shutdown, close eligible flows after interception rules are removed and before Xray exits.', 'aether-proxy'),
 	sniffing: _('Xray inbound sniffing for http/tls/quic with routeOnly=false (the node connects by domain).', 'aether-proxy'),
 	url: _('URL polled by the health check; must start with http:// or https:// and contain no whitespace.', 'aether-proxy'),
 	boot_wait_timeout: _('Seconds to wait for the network at boot; 0 disables the wait.', 'aether-proxy'),
@@ -250,7 +250,25 @@ function validate(field, value, values) {
 	}
 }
 
+function revoke_supported(evidence) {
+	return evidence?.supported === true && evidence.status === 'supported' &&
+		evidence.source === '/proc/config.gz' && evidence.disconnect_attempted === false &&
+		evidence.symbols?.CONFIG_INET_DIAG_DESTROY === 'y' &&
+		['y', 'm'].includes(evidence.symbols?.CONFIG_INET_DIAG) &&
+		['y', 'm'].includes(evidence.symbols?.CONFIG_INET_TCP_DIAG);
+}
+
+function revoke_validate(value, saved, evidence) {
+	const valid = validate('revoke_transparent_tcp', value);
+	if (valid !== true) return valid;
+	// Unchanged legacy 1 must not prevent editing unrelated settings.
+	return value !== '1' || saved === '1' || revoke_supported(evidence) ? true :
+		_('Running-kernel support is not confirmed. Cannot enable transparent TCP revocation; disabling is always allowed.', 'aether-proxy');
+}
+
 return baseclass.extend({
+	revoke_supported: revoke_supported,
+	revoke_validate: revoke_validate,
 	/* Return fresh entries so callers cannot mutate the stable feature order (T16.4). */
 	experimental_features: function() {
 		return [{

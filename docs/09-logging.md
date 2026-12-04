@@ -7,6 +7,10 @@
   由事件码翻译得到。
 - 事件码是**机器协议**：一旦发布就不改名、不改含义，只能新增。
 
+## 精准 TCP 撤销事件（T16.128）
+
+新增 `TCP_REVOKE`：成功汇总为 notice，拒绝/失败/跳过为 warn；字段 `phase`、`state`、`error`、`detail`、`destroyed`、`gone`、`uncertain`。`unsupported` 明确表示内核/接口能力不足，`identity_mismatch` 表示启动身份不可用或已换代，`partial` 不能解释为全部完成；gone 不表示本次产生 RST。日志不包含终端地址、sockid 或 cookie。原生撤销失败不回滚已经提交的策略，不重启 Xray、不扩大选择、不盲重试；正常 stop 原有的子进程退出流程继续。
+
 ## 来源与标签
 
 | 来源 | 写入方式 | syslog 标签 |

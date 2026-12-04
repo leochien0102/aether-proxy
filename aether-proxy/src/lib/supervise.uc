@@ -94,7 +94,7 @@ function create(opts) {
 	let stable_secs = max(+(opts.stable_secs ?? 300), 0);
 	let proc = null, pid = null, stopping = false, restart_index = 0, done_cb = null;
 	let restart_timer = null, stop_timer = null, stable_timer = null;
-	let start_error = null;
+	let start_error = null, tcp_generation = null;
 	let on_exit = null, force_stop = null;
 
 	function start_child() {
@@ -123,6 +123,9 @@ function create(opts) {
 		}
 
 		pid = proc.pid();
+		// Pin our direct child before any exec/readiness wait or event callback.
+		if (opts.tcp_revoke != null)
+			tcp_generation = opts.tcp_revoke.track(pid, opts.argv[0]);
 		start_error = null;
 		if (!sys.write_atomic(pidfile, `${pid}\n`)) {
 			start_error = `cannot write ${pidfile}: ${sys.error()}`;
@@ -158,6 +161,8 @@ function create(opts) {
 
 	on_exit = code => {
 		let exited_pid = pid;
+		if (tcp_generation != null) opts.tcp_revoke.forget(tcp_generation);
+		tcp_generation = null;
 		proc = null;
 		pid = null;
 		if (stop_timer != null)

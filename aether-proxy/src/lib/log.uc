@@ -45,7 +45,8 @@ const EVENTS = {
 	NO_SPACE: 'error', ARCH_UNSUPPORTED: 'error',
 	CMD_FAILED: 'error', FS_FAILED: 'error', CMD_RUN: 'debug',
 	CHILD_STARTED: 'info', CHILD_CRASHED: 'warn', SUB_NO_VALID_NODES: 'error',
-	NODE_FAILOVER: 'notice', NODE_FAILOVER_FAILED: 'warn'
+	NODE_FAILOVER: 'notice', NODE_FAILOVER_FAILED: 'warn',
+	TCP_REVOKE: 'warn'
 };
 
 // aether-proxy level -> syslog priority name, and numeric rank for filtering.
