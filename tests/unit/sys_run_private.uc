@@ -18,7 +18,7 @@ export const cases = [
 		with_timeout: false
 	},
 	{
-		name: 'loose umask keeps private dir and timer handshake files private (with timeout)',
+		name: 'loose umask keeps private dir and supervisor diagnostics private (with timeout)',
 		expect: 'PASS',
 		kind: 'inflight',
 		with_timeout: true
@@ -130,7 +130,7 @@ function build_modules(base, tmp_dir) {
 			die(`cannot symlink ${src} -> ${dst}: ${fs.error() ?? 'unknown error'}`);
 	}
 
-	let const_src = fs.readfile(`${LIB_DIR}/const.uc`);
+	let const_src = fs.readfile(`${PREFIX}/rpcd-fixture/aetherproxy/const.uc`);
 	if (const_src == null)
 		die('cannot read const.uc');
 	let patched = replace(const_src, /export const TMP_DIR = '[^']+';/, `export const TMP_DIR = '${tmp_dir}';`);
@@ -239,7 +239,7 @@ function inflight_case(with_timeout) {
 			return failed(`loose files in tmp_root during run: got ${entries}, want ${expected_entries}`);
 
 		let inner_list = filter(split(inner, ','), x => x != '');
-		let required = with_timeout ? [ 'stdout', 'stderr', 'wrapper', 'sleep', 'grace' ] : [ 'stdout', 'stderr', 'wrapper' ];
+		let required = [ 'stdout', 'stderr', 'wrapper', 'supervisor' ];
 		for (let req in required) {
 			if (index(inner_list, req) < 0)
 				return failed(`expected ${req} inside private dir ${dir1}, got ${inner}`);
@@ -407,7 +407,8 @@ function mkdir_fail_case() {
 				return failed(`${item.label}: runner failed: ${sprintf('%.J', child)}`);
 
 			let r = json(child.stdout);
-			if (r.code != -1 || r.timed_out || r.stdout != '' || r.stderr == '')
+			if (r.code != 125 || r.timed_out || !r.wrapper_failed || !r.not_started ||
+			    r.stdout != '' || r.stderr != '' || !r.wrapper_stderr || r.supervisor_code != null)
 				return failed(`${item.label}: unexpected result ${sprintf('%.J', r)}`);
 			if (fs.lstat(marker) != null)
 				return failed(`${item.label}: target command was started despite mkdir failure`);

@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='.data-status-', dir=ROOT / 'tests/cli')
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(ROOT / 'aether-proxy/src/lib', modules)
 	constants = modules / 'const.uc'
-	text = constants.read_text()
+	text = (PREFIX / 'rpcd-fixture/aetherproxy/const.uc').read_text()
 	for name, path in [('RUN_DIR', default_run), ('TMP_DIR', scratch)]:
 		text, count = re.subn(rf"export const {name} = '[^']+';",
 			f"export const {name} = '{path}';", text)

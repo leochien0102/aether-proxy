@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
     modules = base / 'modules/aetherproxy'
     shutil.copytree(LIB, modules)
     constants = modules / 'const.uc'
-    text = constants.read_text()
+    text = (PREFIX / 'rpcd-fixture/aetherproxy/const.uc').read_text()
     text, count = re.subn(r"export const RUN_DIR = '[^']+';",
                           f"export const RUN_DIR = '{run}';", text)
     assert count == 1
@@ -226,6 +226,10 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
     shutil.copyfile(ROOT / 'tests/fixtures/t11-default/aetherproxy', config / 'aetherproxy')
     status_command = command[:-1] + ['status', '--json', '--confdir', str(config),
                                     '--run-dir', str(run), '--sys-root', str(base / 'root')]
+    # status reads the running kernel config outside --sys-root. Keep this CLI
+    # fixture independent of the host kernel; reject unexpected decoder argv.
+    binary('gzip', '[ "$#" = 2 ] && [ "$1" = -dc ] && [ "$2" = /proc/config.gz ] || exit 2\n'
+                   'printf "# CONFIG_INET_DIAG_DESTROY is not set\\n"')
     state_file = run / 'state.json'
     dns_entry = {'path': '/usr/bin/aether-dns', 'version': '2026.11.04'}
 
