@@ -64,6 +64,7 @@ export function create(backend, report, read_arp) {
 		try {
 			let captured = native().tcp_capture(owner);
 			if (!captured.ok) { emit(phase, captured); return null; }
+			emit(phase, { ok: true, state: 'complete', detail: captured.detail });
 			return { token: captured.token, owner, rows: captured.rows };
 		}
 		catch (e) { emit(phase, exception(e)); return null; }

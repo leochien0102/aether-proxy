@@ -3,6 +3,8 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <time.h>
 #include <ucode/lib.h>
 #include <ucode/module.h>
 
@@ -102,12 +104,31 @@ static uc_value_t *tcp_forget(uc_vm_t *vm, size_t nargs)
 	return ucv_boolean_new(true);
 }
 
+static void tcp_timing(uc_value_t *out, const char *step, const struct timespec *start)
+{
+	struct timespec end;
+	if (clock_gettime(CLOCK_MONOTONIC, &end)) return;
+	int64_t ms = (int64_t)(end.tv_sec - start->tv_sec) * 1000 +
+	             (end.tv_nsec - start->tv_nsec) / 1000000;
+	char detail[256];
+	uc_value_t *previous = ucv_object_get(out, "detail", NULL);
+	snprintf(detail, sizeof(detail), "%s=%lldms%s%s", step, (long long)ms,
+	         previous ? "; " : "", previous ? ucv_string_get(previous) : "");
+	ucv_object_add(out, "detail", ucv_string_new(detail));
+}
+
 static uc_value_t *tcp_capture(uc_vm_t *vm, size_t nargs)
 {
 	if (nargs != 1 || !token_is(uc_fn_arg(0), owner_token)) return tcp_error(vm, ESTALE);
 	if (tcp_session) return tcp_error(vm, EBUSY);
 	if (tcp_serial == INT64_MAX) return tcp_error(vm, EOVERFLOW);
-	if (aether_tcp_owner_capture(tcp_owner, &tcp_session)) return tcp_error(vm, errno);
+	struct timespec start = {0};
+	bool timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
+	if (aether_tcp_owner_capture(tcp_owner, &tcp_session)) {
+		uc_value_t *error = tcp_error(vm, errno);
+		if (timed) tcp_timing(error, "tcp_capture", &start);
+		return error;
+	}
 	session_token = ++tcp_serial;
 	uc_value_t *out = ucv_object_new(vm), *rows = ucv_array_new(vm);
 	for (size_t i = 0; i < aether_tcp_candidate_count(tcp_session); i++) {
@@ -136,6 +157,7 @@ static uc_value_t *tcp_capture(uc_vm_t *vm, size_t nargs)
 	ucv_object_add(out, "ok", ucv_boolean_new(true));
 	ucv_object_add(out, "token", ucv_uint64_new(session_token));
 	ucv_object_add(out, "rows", rows);
+	if (timed) tcp_timing(out, "tcp_capture", &start);
 	return out;
 }
 
@@ -167,6 +189,8 @@ static uc_value_t *tcp_commit(uc_vm_t *vm, size_t nargs)
 		indices[i] = ucv_uint64_get(value);
 	}
 	struct aether_tcp_commit_result result;
+	struct timespec start = {0};
+	bool timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
 	int rc = aether_tcp_commit(true, tcp_session, indices, count, items, &result);
 	static const char *states[] = { "disabled", "complete", "unsupported", "failed", "partial" };
 	static const char *item_states[] = { "not_attempted", "destroyed", "gone", "unsupported", "failed" };
@@ -187,6 +211,7 @@ static uc_value_t *tcp_commit(uc_vm_t *vm, size_t nargs)
 		ucv_array_push(details, item);
 	}
 	ucv_object_add(out, "items", details);
+	if (timed) tcp_timing(out, "tcp_commit", &start);
 	free(indices); free(items); tcp_drop_session();
 	return out;
 }

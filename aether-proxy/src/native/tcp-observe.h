@@ -99,10 +99,14 @@ void aether_tcp_session_free(struct aether_tcp_session *session);
  * items has count entries, result required. 0 means COMPLETE or DISABLED only;
  * -1 means unsupported/failed/partial with errno and structured details.
  * Validate all indices/duplicates before sending; session is consumed on valid
- * enabled submission, including failure. Stop at first failure, no retries or
- * fallback. Fresh full observation and identity/ownership checks before EACH
- * send; kernel cookie prevents replacement-socket targeting, not atomic policy
- * or FD ownership changes. No rollback of already ACKed destruction possible.
+ * enabled submission, including failure. One full preflight (two diag dumps,
+ * one fd enumeration), then per-send fd/inode and identity checks. Requests
+ * share one nonblocking netlink session; ACKs are correlated by sequence across
+ * datagrams. No retries/fallback; a send/identity failure stops further sends,
+ * but earlier ACKs are still collected. The 1500ms total budget includes
+ * preflight and ACK collection; sent without valid ACK counts as uncertain.
+ * Kernel cookies prevent replacement targeting, not atomic policy or ownership
+ * changes. No rollback of already ACKed destruction possible.
  */
 int aether_tcp_commit(bool enabled, struct aether_tcp_session *session,
                       const size_t *indices, size_t count,

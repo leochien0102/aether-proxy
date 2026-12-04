@@ -3,9 +3,11 @@
 
 UCODE=/path/to/ucode python3 -m unittest discover -s tests/offline \
     -p test_tcp_revoke_product.py -v
-Native owner/ACK and OpenWrt package compilation remain separate Lead gates.
+Native owner/ACK predicates are compiled locally; kernel/netns integration and
+OpenWrt package compilation remain separate gates.
 """
 import os
+import atexit
 from pathlib import Path
 import re
 import shutil
@@ -18,6 +20,41 @@ LIB = ROOT / 'aether-proxy/src/lib'
 
 
 class ProductCalls(unittest.TestCase):
+    def test_native_batch_predicates(self):
+        compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
+        if not compiler:
+            self.skipTest('C compiler unavailable: native batch tests NOT executed')
+        with tempfile.TemporaryDirectory(prefix='tcp-batch-') as temporary:
+            binary = Path(temporary) / 'test-tcp-observe'
+            compiled = subprocess.run(
+                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2',
+                 str(ROOT / 'tests/offline/test_tcp_observe.c'), '-o', str(binary)],
+                text=True, capture_output=True, timeout=30)
+            if compiled.returncode:
+                atexit.register(print, 'native compile failure: ' + compiled.stderr[-2000:])
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            result = subprocess.run([str(binary)], text=True, capture_output=True, timeout=10)
+            if result.returncode:
+                atexit.register(print, 'native predicate failure: ' + result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('tcp-observe unit predicates: PASS', result.stdout)
+            # The fixed gate can lack namespace privileges: report that evidence
+            # explicitly, without mistaking the offline pass for a netns pass.
+            compiled = subprocess.run(
+                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2',
+                 str(ROOT / 'tests/offline/tcp_commit_netns.c'), '-o', str(binary)],
+                text=True, capture_output=True, timeout=30)
+            if compiled.returncode:
+                atexit.register(print, 'netns compile failure: ' + compiled.stderr[-2000:])
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            result = subprocess.run([str(binary)], text=True, capture_output=True, timeout=20)
+            atexit.register(print, result.stdout + result.stderr)
+            self.assertIn(result.returncode, (0, 77), result.stdout + result.stderr)
+            if result.returncode == 0:
+                self.assertIn('NETNS_MEASURED:', result.stdout)
+            else:
+                self.assertIn('NETNS_UNAVAILABLE:', result.stdout)
+
     def test_controller_and_proof(self):
         binary = os.environ.get('UCODE') or shutil.which('ucode')
         if not binary:
