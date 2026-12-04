@@ -6,6 +6,56 @@ import * as fs from 'fs';
 import * as C from 'aetherproxy.const';
 import * as log from 'aetherproxy.log';
 
+// Fixed input and argv; exec leaves pclose waiting for gzip itself, not a wrapper.
+const CONFIG_COMMAND = 'exec gzip -dc /proc/config.gz';
+const MAX_CONFIG_BYTES = 2097152;
+const READ_BYTES = 8192;
+
+// A file-style boolean close result proves neither wait nor successful exit.
+function close_config_process(pipe) {
+	try {
+		let status;
+		if (type(pipe.pclose) == 'function') status = pipe.pclose();
+		else status = pipe.close();
+		return type(status) == 'int' ? status : null;
+	}
+	catch (e) { return null; } // Caller reports unconfirmed cleanup/exit as failure.
+}
+
+// No caller-controlled command or path; preserve complete-stream evidence.
+export function read_kernel_config() {
+	let pipe = fs.popen(CONFIG_COMMAND, 'r');
+	if (pipe == null) return { status: 'error', detail: 'Cannot open the running kernel config decoder' };
+	let chunks = [], bytes = 0, eof = false, overflow = false, failure = null;
+	try {
+		for (;;) {
+			// A null/empty read with a fresh error (including EINTR) is not EOF.
+			fs.error();
+			let chunk = pipe.read(min(READ_BYTES, MAX_CONFIG_BYTES - bytes + 1));
+			let error = fs.error();
+			if (error != null) { failure = 'Cannot read the running kernel config'; break; }
+			if (chunk == null || chunk == '') { eof = true; break; }
+			if (type(chunk) != 'string') { failure = 'Invalid running kernel config stream'; break; }
+			bytes += length(chunk);
+			if (bytes > MAX_CONFIG_BYTES) { overflow = true; break; }
+			push(chunks, chunk);
+		}
+	}
+	catch (e) { failure = 'Cannot read the running kernel config'; }
+	// Close/reap even on overflow or read failure; closing the read end prevents
+	// gzip from remaining blocked writing an over-limit pipe.
+	let status = close_config_process(pipe);
+	if (overflow)
+		return { status: 'unknown', detail: status == null
+			? 'Running kernel config exceeds size limit; process exit unconfirmed'
+			: 'Running kernel config exceeds size limit' };
+	if (failure != null || !eof || type(status) != 'int' || status != 0)
+		return { status: 'error', detail: failure ?? (status == null
+			? 'Running kernel config process exit is unconfirmed'
+			: 'Cannot decode the running kernel config') };
+	return { text: join('', chunks) };
+};
+
 let last_error = null;
 let last_lock_retryable = false;
 
