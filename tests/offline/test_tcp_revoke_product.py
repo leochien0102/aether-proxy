@@ -26,7 +26,7 @@ class ProductCalls(unittest.TestCase):
         self.assertIsNotNone(node, 'Node.js required for LuCI TCP regression')
         result = subprocess.run(
             [node, '--jitless', '--single-threaded', '--v8-pool-size=1',
-             '--test', '--test-name-pattern=T16\\.128|T16\\.4|T8\\.11b scenario 5',
+             '--test', '--test-reporter=tap', '--test-name-pattern=T16\\.128|T16\\.4|T8\\.11b scenario 5',
              str(ROOT / 'tests/luci/advanced.test.js')],
             cwd=ROOT, text=True, capture_output=True, timeout=60)
         if result.returncode:
