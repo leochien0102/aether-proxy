@@ -727,7 +727,11 @@ function record_reload(daemon, result, target) {
 	if (type(detail) != 'string')
 		detail = sprintf('%.J', detail);
 	let last_reload = { at: stamp[0] + stamp[1] / 1000000000.0, target_node: target?.node ?? null,
-		target_mode: target?.mode ?? null, ok: result.ok == true, error: result.ok ? null : detail };
+		target_mode: target?.mode ?? null, ok: result.ok == true, applied: result.ok == true,
+		error: result.ok ? null : detail };
+	// A failed reload never claims that committed configuration reached the runtime.
+	if (!result.ok)
+		log.event('error', 'START_FAILED', { step: 'reload:not_applied', detail, applied: false });
 	let current = state_file.read(run_dir(daemon));
 	if (current == null) {
 		log.event('error', 'FS_FAILED', { op: 'read', path: run_dir(daemon), detail: state_file.error() });
