@@ -846,7 +846,7 @@ path_ap() {
 	local search=$1
 	shift
 	PATH="$search" LD_LIBRARY_PATH="$ROOT/tests/host/prefix/lib" \
-		"$ROOT/tests/host/prefix/bin/ucode" -L "$ROOT/tests/host/modules/*.uc" \
+		"$ROOT/tests/host/prefix/bin/ucode" -L "$ROOT/tests/host/prefix/rpcd-fixture/*.uc" -L "$ROOT/tests/host/modules/*.uc" \
 		-L "$ROOT/tests/host/modules/*/*.uc" -S "$ENTRY" -- "$@" 2>"$T/path-stderr"
 }
 path_check() {
@@ -930,7 +930,7 @@ for mode in empty unset; do
 		path_env=(-u PATH)
 	fi
 	out=$(/usr/bin/env "${path_env[@]}" LD_LIBRARY_PATH="$ROOT/tests/host/prefix/lib" \
-		"$ROOT/tests/host/prefix/bin/ucode" -L "$ROOT/tests/host/modules/*.uc" \
+		"$ROOT/tests/host/prefix/bin/ucode" -L "$ROOT/tests/host/prefix/rpcd-fixture/*.uc" -L "$ROOT/tests/host/modules/*.uc" \
 		-L "$ROOT/tests/host/modules/*/*.uc" "$T/default-path.uc" -- "$ROOT/aether-proxy/src/lib/update.uc")
 	expect "T8.16 $mode PATH default lookup succeeds" 0 "$?"
 	expect "T8.16 $mode PATH default finds bin opkg" /bin/opkg "$(get "$out" manager.path)"

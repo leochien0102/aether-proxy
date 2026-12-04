@@ -51,6 +51,7 @@ class Service:
 		# still run unchanged, and the product has no test switches.
 		self.modules = base / 'modules/aetherproxy'
 		shutil.copytree(ROOT / 'aether-proxy/src/lib', self.modules)
+		shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', self.modules / 'const.uc')
 		pipeline = self.modules / 'pipeline.uc'
 		anchor = 'export function render(loaded, runtime, only) {'
 		fault = json.dumps(str(self.root / 'render-fail'))

@@ -116,6 +116,7 @@ rs_run_in_session() {
 		printf "%s\n" "$$" > "$3"
 		PATH="$4" LD_LIBRARY_PATH="'"$ROOT"'/tests/host/prefix/lib" \
 			"'"$ROOT"'/tests/host/prefix/bin/ucode" \
+			-L "'"$ROOT"'/tests/host/prefix/rpcd-fixture/*.uc" \
 			-L "'"$ROOT"'/tests/host/modules/*.uc" \
 			-L "'"$ROOT"'/tests/host/modules/*/*.uc" \
 			-S "'"$ENTRY"'" -- update data --json \

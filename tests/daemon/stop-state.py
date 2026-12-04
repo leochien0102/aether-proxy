@@ -137,6 +137,7 @@ exit 0
 	# check is later still), as T9.27 does.
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(LIB, modules)
+	shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', modules / 'const.uc')
 	source = (modules / 'config.uc').read_text()
 	source = source.replace("'use strict';", "'use strict';\nimport * as trace_fs from 'fs';", 1)
 	hook = '''export function load(cursor) {

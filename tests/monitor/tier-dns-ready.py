@@ -275,6 +275,7 @@ class TierFixture:
 
         self.modules = self.base / 'modules/aetherproxy'
         shutil.copytree(ROOT / 'aether-proxy/src/lib', self.modules)
+        shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', self.modules / 'const.uc')
         if enable_t3_trigger:
             mon_path = self.modules / 'monitor.uc'
             mon_src = mon_path.read_text()

@@ -146,6 +146,7 @@ class Fixture:
         self.release = Pipe(self.root / 'release.fifo')
         self.modules = self.root / 'modules/aetherproxy'
         shutil.copytree(SOURCE / 'aether-proxy/src/lib', self.modules)
+        shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', self.modules / 'const.uc')
         sysfile = self.modules / 'sys.uc'
         text = replace_once(sysfile.read_text(), 'function write_atomic(path, content, metadata) {',
                             SYS_HOOK + '\nfunction write_atomic(path, content, metadata) {')

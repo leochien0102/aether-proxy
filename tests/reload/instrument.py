@@ -11,6 +11,7 @@ import sys
 source = pathlib.Path(sys.argv[1])
 target = pathlib.Path(sys.argv[2])
 shutil.copytree(source, target)
+shutil.copyfile(pathlib.Path(__file__).resolve().parents[2] / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', target / 'const.uc')
 hooks = {
     "config.uc": [("load(cursor)", "config_load")],
     "data.uc": [("load(opts)", "data_load"), ("resolve_domain_paths(opts)", "domain_paths")],
