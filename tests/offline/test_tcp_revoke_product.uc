@@ -189,8 +189,46 @@ for (let field in [ 'direct_ip4', 'udirect4' ]) {
 	else old.runtime.restored.udirect4 = [ '8.8.8.0/24' ];
 	check(!lost(old, c.fresh, row), 'old direct exclusion: ' + field);
 }
-old = clone(c.old); old.runtime.restored = null;
-check(!lost(old, c.fresh, row), 'missing dynamic evidence skipped');
+// reload.uc builds the candidate runtime with restored: {}, unlike the old effective sets.
+let reload_old = clone(c.old), reload_fresh = clone(c.fresh);
+reload_old.snapshot.hosts[0].policy = 'bypass_cn';
+reload_fresh.runtime.restored = {};
+check(lost(reload_old, reload_fresh, row), 'reload empty restored: bypass_cn to direct revokes foreign flow');
+check(!lost(reload_old, reload_fresh, domestic), 'reload empty restored: domestic bypass flow retained');
+for (let mode in [ 'proxy', 'bypass_cn' ]) {
+	let reverse = clone(reload_fresh); reverse.snapshot.hosts[0].policy = mode;
+	check(!lost(reload_fresh, reverse, row) && !lost(reload_fresh, reverse, domestic),
+	      'reload empty restored: direct to ' + mode + ' never revokes');
+}
+f = fixture(); f.calls.rows[1] = { ...domestic, index: 1 };
+ticket = f.controller.prepare(reload_old, reload_fresh, [ 'nft_replace' ]);
+f.controller.finish(ticket, true, true, false);
+check(f.calls.commit == 1 && length(f.calls.submissions[0].indices) == 1 &&
+      f.calls.submissions[0].indices[0] === 0, 'reload empty restored: finish submits foreign flow only');
+for (let missing in [ null, {} ]) {
+	old = clone(c.old); old.runtime.restored = missing;
+	check(lost(old, reload_fresh, row), 'absent dynamic direct set is empty');
+}
+for (let value in [ 'invalid', {}, [ 'invalid' ] ]) {
+	changed = clone(reload_fresh); changed.runtime.restored.udirect4 = value;
+	check(!lost(reload_old, changed, row), 'malformed dynamic direct set remains unknown');
+}
+for (let value in [ null, [ 'invalid' ] ]) {
+	changed = clone(reload_fresh); changed.data.direct_ip4 = value;
+	check(!lost(reload_old, changed, row), 'unknown fresh static direct set retained');
+	old = clone(reload_old); old.data.chnroute4 = value;
+	check(!lost(old, reload_fresh, row), 'unknown old chnroute retained');
+	changed = clone(reload_fresh); changed.snapshot.hosts[0].policy = 'bypass_cn';
+	changed.data.chnroute4 = value;
+	check(!lost(c.old, changed, domestic), 'unknown fresh chnroute retained');
+}
+old = clone(reload_old); old.runtime.degraded_mode = 'gfw';
+check(!lost(old, reload_fresh, row), 'reload empty restored: degraded bypass remains unknown');
+check(!policy.lost(reload_old, reload_fresh, row, policy.neighbors('garbage')),
+      'reload empty restored: malformed neighbor table retained');
+changed = clone(reload_fresh);
+push(changed.snapshot.hosts, { ip: [], mac: [ '00:11:22:33:44:55' ], policy: 'direct' });
+check(!lost(reload_old, changed, row), 'reload empty restored: conflicting IP/MAC ownership retained');
 old = clone(c.old); old.data.direct_ip4 = [ 'invalid' ];
 check(!lost(old, c.fresh, row), 'malformed exclusion retained');
 for (let destination in [ '192.168.8.1', '1.1.1.1' ]) {
