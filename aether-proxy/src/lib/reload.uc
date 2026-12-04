@@ -240,18 +240,25 @@ function restore_current(daemon, previous, current, had_current) {
 	return null;
 };
 
-function publish_stage(daemon, stage, current, previous) {
+function publish_stage(daemon, stage, current, previous, detail) {
+	let started = monotonic_ms();
 	let cleared = sys.run([ 'rm', '-rf', previous ], { timeout: 10 });
+	record_detail(detail, 'publish_clear', started);
 	if (cleared.code != 0)
 		return { ok: false, detail: `rm -rf ${previous} failed (${cleared.code}): ${cleared.stderr}` };
 	let had_current = fs.stat(current) != null;
-	if (had_current && !fs.rename(current, previous))
+	started = monotonic_ms();
+	if (had_current && !fs.rename(current, previous)) {
+		record_detail(detail, 'publish_rename', started);
 		return { ok: false, detail: `cannot move current to previous: ${fs.error() ?? 'unknown error'}` };
-	if (!fs.rename(stage, current)) {
-		let detail = `cannot publish staging: ${fs.error() ?? 'unknown error'}`;
+	}
+	let published = fs.rename(stage, current);
+	record_detail(detail, 'publish_rename', started);
+	if (!published) {
+		let message = `cannot publish staging: ${fs.error() ?? 'unknown error'}`;
 		if (had_current && !fs.rename(previous, current))
-			detail += `; restore current failed: ${fs.error() ?? 'unknown error'}`;
-		return { ok: false, detail };
+			message += `; restore current failed: ${fs.error() ?? 'unknown error'}`;
+		return { ok: false, detail: message };
 	}
 	return { ok: true, had_current };
 };
@@ -397,7 +404,7 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 	let previous = `${run_dir(daemon)}/${C.DAEMON_PREVIOUS_DIR}`;
 	// Publish before the actions (04, reload): supervised children keep a stable current/<config>
 	// argv. A failed action restores previous/ and reverses the completed actions.
-	let publication = publish_stage(daemon, stage, current, previous);
+	let publication = publish_stage(daemon, stage, current, previous, detail);
 	if (!publication.ok)
 		return publication;
 	daemon.ctx.lan_ifaces = new_lan_ifaces;
@@ -423,7 +430,10 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 		components: component_metadata(daemon.state.components, components),
 		render_hash: stage_hashes
 	};
-	if (!state_file.write(run_dir(daemon), updated)) {
+	let started = monotonic_ms();
+	let state_written = state_file.write(run_dir(daemon), updated);
+	record_detail(detail, 'state_write', started);
+	if (!state_written) {
 		daemon.ctx.lan_ifaces = old_lan_ifaces;
 		let state_error = state_file.error();
 		let rollback_error = rollback_actions(daemon, done, previous, current, publication.had_current,
@@ -432,7 +442,9 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 			(rollback_error ? `; ${rollback_error}` : '') };
 	}
 	daemon.state = updated;
+	started = monotonic_ms();
 	let removed = sys.run([ 'rm', '-rf', previous ], { timeout: 10 });
+	record_detail(detail, 'remove_previous', started);
 	if (removed.code != 0)
 		log_failure(daemon, 'remove_previous', `rm -rf ${previous} failed (${removed.code}): ${removed.stderr}`);
 	return { ok: true, state: updated };
