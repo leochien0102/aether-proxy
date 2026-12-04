@@ -19,16 +19,16 @@ def main():
             break
         time.sleep(0.05)
     result = state['last_reload']
-    assert set(result) == {'at', 'target_node', 'target_mode', 'ok', 'error'}, result
+    assert set(result) == {'at', 'target_node', 'target_mode', 'ok', 'applied', 'error'}, result
     assert isinstance(result['at'], (float, int)) and result['at'] > floor, result
     assert result['target_node'] == (None if node == '-' else node), result
     assert result['target_mode'] == (None if mode == '-' else mode), result
-    assert result['ok'] is expected, result
+    assert result['applied'] is result['ok'] is expected, result
     if expected:
         assert result['error'] is None, result
     else:
         assert isinstance(result['error'], str) and result['error'], result
-    # Completion must not replace runtime with a five-field result object.
+    # Completion must not replace runtime with the completion result object.
     assert state['state'] in ('running', 'degraded', 'failsafe'), state
     assert state['node_id'] and state['mode'], state
     assert state['components']['xray']['version'], state

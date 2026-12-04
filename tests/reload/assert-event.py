@@ -32,7 +32,7 @@ groups = {
     "config_render": {"read", "render", "stage"},
     "validate": {"precheck", "nft_check"},
     "sets_export_render": set(),
-    "actions": set(args["actions"]),
+    "actions": set(args["actions"]) | {"publish_clear", "publish_rename", "state_write", "remove_previous"},
 }
 if "restart_xray" in args["actions"]:
     groups["validate"].add("xray_test")
