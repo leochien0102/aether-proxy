@@ -227,18 +227,22 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
     shutil.copyfile(ROOT / 'tests/fixtures/t11-default/aetherproxy', config / 'aetherproxy')
     status_command = command[:-1] + ['status', '--json', '--confdir', str(config),
                                     '--run-dir', str(run), '--sys-root', str(base / 'root')]
-    # status reads the running kernel config outside --sys-root. Keep this CLI
-    # fixture independent of the host kernel; reject unexpected decoder argv.
+    # Redirect both kernel-config reads in the private modules, not the reported source.
     kernel = base / 'config.gz'
-    kernel.write_bytes(gzip.compress(b'CONFIG_INET_DIAG=y\nCONFIG_INET_TCP_DIAG=y\n# CONFIG_INET_DIAG_DESTROY is not set\n'))
     env['FIXTURE_CONFIG_GZ'] = str(kernel)
-    env['REAL_GZIP'] = shutil.which('gzip') or '/usr/bin/gzip'
-    binary('gzip', '[ "$#" = 2 ] && [ "$1" = -dc ] && [ "$2" = /proc/config.gz ] || exit 2\n'
-                   'exec "$REAL_GZIP" "$1" "$FIXTURE_CONFIG_GZ"')
+    for name, old, new in (
+        ('tcp_capability.uc', "fs.stat('/proc/config.gz')", f'fs.stat({json.dumps(str(kernel))})'),
+        ('sys.uc', 'exec gzip -dc /proc/config.gz', 'exec gzip -dc "$FIXTURE_CONFIG_GZ"'),
+    ):
+        module = modules / name
+        text = module.read_text()
+        assert text.count(old) == 1, name
+        module.write_text(text.replace(old, new))
+    (binaries / 'gzip').symlink_to(shutil.which('gzip') or '/usr/bin/gzip')
     state_file = run / 'state.json'
     dns_entry = {'path': '/usr/bin/aether-dns', 'version': '2026.11.04'}
 
-    def status_case(label, table, expected):
+    def status_case(label, table, expected, capability='unsupported'):
         value = {'state': 'running', 'components': table} if table is not None else {'state': 'stopped'}
         state_file.write_text(json.dumps(value) + '\n')
         os.utime(state_file, ns=(1234567890000000000, 1234567890000000000))
@@ -246,7 +250,7 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
         result = subprocess.run(status_command, env=env, capture_output=True, text=True, timeout=12)
         assert result.returncode == 0 and result.stderr == '', (result.stdout, result.stderr)
         output = json.loads(result.stdout)
-        assert output['tcp_revoke_capability']['status'] == 'unsupported', output
+        assert output['tcp_revoke_capability']['status'] == capability, output
         if expected is None:
             check(label, 'components' not in output)
         else:
@@ -256,6 +260,8 @@ with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') 
               state_file.read_bytes() == before and state_file.stat().st_mtime_ns == stamp)
         print('INFO  M4-02 status example: ' + json.dumps(output.get('components')), flush=True)
 
+    status_case('missing kernel config reports unknown', None, None, capability='unknown')
+    kernel.write_bytes(gzip.compress(b'CONFIG_INET_DIAG=y\nCONFIG_INET_TCP_DIAG=y\n# CONFIG_INET_DIAG_DESTROY is not set\n'))
     expected = dict(dns_entry, engine='aether-dns')
     status_case('M4-02 S3 legacy status adds dns', {'chinadns-ng': dns_entry}, expected)
     status_case('M4-02 S4 dns-only status adds legacy alias', {'dns': dns_entry}, expected)
