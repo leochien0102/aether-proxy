@@ -1,4 +1,5 @@
 'use strict';
+import * as C from 'aetherproxy.const';
 import * as log from 'aetherproxy.log';
 import * as policy from 'aetherproxy.tcp_policy';
 import { readfile } from 'fs';
@@ -8,8 +9,13 @@ export function create(backend, report, read_arp) {
 	read_arp ??= () => readfile('/proc/net/arp');
 	let api = backend, owner = null, enabled = false, stop_done = false;
 	function native() {
-		if (api == null)
-			api = loadstring("import * as m from '/usr/lib/aether-proxy/aetherproxy_guard.so'; return m;")();
+		if (api == null) {
+			let path = C.RPCD_GUARD_SEARCH_PATH;
+			let search = REQUIRE_SEARCH_PATH ?? [];
+			if (index(search, path) < 0)
+				REQUIRE_SEARCH_PATH = [ ...search, path ];
+			api = require('aetherproxy_guard');
+		}
 		return api;
 	};
 	function emit(phase, result) {
