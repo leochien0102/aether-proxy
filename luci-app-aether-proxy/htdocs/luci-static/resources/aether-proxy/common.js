@@ -160,6 +160,10 @@ function invoke(entry) {
 		if (timer != null)
 			clearTimeout(timer);
 
+		// Hide diagnostic-only events before any user list counts, slices or builds filters.
+		if (entry.method === 'events' && res && res.ok !== false && Array.isArray(res.events))
+			res = Object.assign({}, res, { events: res.events.filter(event => event.code !== 'TCP_REVOKE') });
+
 		inflight--;
 		entry.resolve(res);
 		pump();

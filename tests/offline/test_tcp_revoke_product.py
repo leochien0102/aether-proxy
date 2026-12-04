@@ -20,6 +20,19 @@ LIB = ROOT / 'aether-proxy/src/lib'
 
 
 class ProductCalls(unittest.TestCase):
+    def test_user_event_visibility(self):
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node.js required for LuCI event regression')
+        result = subprocess.run(
+            [node, '--jitless', '--max-old-space-size=64', '--single-threaded', '--v8-pool-size=1',
+             str(ROOT / 'tests/offline/test_tcp_revoke_events.js')],
+            text=True, capture_output=True, timeout=15)
+        if result.returncode:
+            atexit.register(print, 'event visibility failure: ' +
+                            (result.stdout + result.stderr)[:1600].replace('\n', ' | '))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('TCP_REVOKE user event visibility: PASS', result.stdout)
+
     def test_native_batch_predicates(self):
         compiler = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
         if not compiler:
