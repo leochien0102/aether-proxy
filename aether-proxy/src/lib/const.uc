@@ -429,3 +429,6 @@ export const URI_MAX_BYTES = 16384;
 
 // T16.119: capability marker also preserves mixed-version LuCI transactions.
 export const RPCD_GUARD_SEARCH_PATH = '/usr/lib/aether-proxy/*.so';
+
+// T16.133: bypass BusyBox and the alternatives-managed /usr/bin/timeout link.
+export const GNU_TIMEOUT = '/usr/libexec/timeout-coreutils';

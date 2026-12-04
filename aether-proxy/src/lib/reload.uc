@@ -18,6 +18,7 @@ import * as apply from 'aetherproxy.apply';
 import * as supervise from 'aetherproxy.supervise';
 import * as monitor from 'aetherproxy.monitor';
 import * as xray_ready from 'aetherproxy.xray_ready';
+import * as tcp_capability from 'aetherproxy.tcp_capability';
 
 // Pure plan over renderer hashes and resolved component identities, never raw UCI inputs.
 // docs/04「重载（`aether-proxy reload`，UCI 变更触发）」: daemon.uc's reload handler replaces base.render_hash
@@ -176,7 +177,8 @@ function wait_stopped(child) {
 };
 
 function start_child(daemon, key, name, argv) {
-	let child = supervise.create({ name, argv, run_dir: run_dir(daemon), backoff: [ 5, 10, 30, 60 ], stable_secs: 300 });
+	let child = supervise.create({ name, argv, run_dir: run_dir(daemon), backoff: [ 5, 10, 30, 60 ], stable_secs: 300,
+		tcp_revoke: key == 'xray' ? daemon.ctx.tcp_revoke : null });
 	daemon.children[key] = child;
 	child.start();
 	if (child.pid() == null)
@@ -238,18 +240,25 @@ function restore_current(daemon, previous, current, had_current) {
 	return null;
 };
 
-function publish_stage(daemon, stage, current, previous) {
+function publish_stage(daemon, stage, current, previous, detail) {
+	let started = monotonic_ms();
 	let cleared = sys.run([ 'rm', '-rf', previous ], { timeout: 10 });
+	record_detail(detail, 'publish_clear', started);
 	if (cleared.code != 0)
 		return { ok: false, detail: `rm -rf ${previous} failed (${cleared.code}): ${cleared.stderr}` };
 	let had_current = fs.stat(current) != null;
-	if (had_current && !fs.rename(current, previous))
+	started = monotonic_ms();
+	if (had_current && !fs.rename(current, previous)) {
+		record_detail(detail, 'publish_rename', started);
 		return { ok: false, detail: `cannot move current to previous: ${fs.error() ?? 'unknown error'}` };
-	if (!fs.rename(stage, current)) {
-		let detail = `cannot publish staging: ${fs.error() ?? 'unknown error'}`;
+	}
+	let published = fs.rename(stage, current);
+	record_detail(detail, 'publish_rename', started);
+	if (!published) {
+		let message = `cannot publish staging: ${fs.error() ?? 'unknown error'}`;
 		if (had_current && !fs.rename(previous, current))
-			detail += `; restore current failed: ${fs.error() ?? 'unknown error'}`;
-		return { ok: false, detail };
+			message += `; restore current failed: ${fs.error() ?? 'unknown error'}`;
+		return { ok: false, detail: message };
 	}
 	return { ok: true, had_current };
 };
@@ -395,7 +404,7 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 	let previous = `${run_dir(daemon)}/${C.DAEMON_PREVIOUS_DIR}`;
 	// Publish before the actions (04, reload): supervised children keep a stable current/<config>
 	// argv. A failed action restores previous/ and reverses the completed actions.
-	let publication = publish_stage(daemon, stage, current, previous);
+	let publication = publish_stage(daemon, stage, current, previous, detail);
 	if (!publication.ok)
 		return publication;
 	daemon.ctx.lan_ifaces = new_lan_ifaces;
@@ -421,7 +430,10 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 		components: component_metadata(daemon.state.components, components),
 		render_hash: stage_hashes
 	};
-	if (!state_file.write(run_dir(daemon), updated)) {
+	let started = monotonic_ms();
+	let state_written = state_file.write(run_dir(daemon), updated);
+	record_detail(detail, 'state_write', started);
+	if (!state_written) {
 		daemon.ctx.lan_ifaces = old_lan_ifaces;
 		let state_error = state_file.error();
 		let rollback_error = rollback_actions(daemon, done, previous, current, publication.had_current,
@@ -430,7 +442,9 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 			(rollback_error ? `; ${rollback_error}` : '') };
 	}
 	daemon.state = updated;
+	started = monotonic_ms();
 	let removed = sys.run([ 'rm', '-rf', previous ], { timeout: 10 });
+	record_detail(detail, 'remove_previous', started);
 	if (removed.code != 0)
 		log_failure(daemon, 'remove_previous', `rm -rf ${previous} failed (${removed.code}): ${removed.stderr}`);
 	return { ok: true, state: updated };
@@ -439,6 +453,8 @@ function apply_plan(daemon, actions, artifacts, components, stage_hashes, old_ar
 // The no-op plans are successful applies too: warnings, paths and WAN observations
 // may have changed without changing bytes. Never publish a candidate on a failure path.
 function applied_result(daemon, loaded, actions, resolution) {
+	if (daemon.ctx.tcp_revoke != null)
+		tcp_capability.configure(daemon.ctx.tcp_revoke, loaded.snapshot.main.tcp_revoke);
 	if (daemon.snapshot.stats?.heatmap_enabled === true && loaded.snapshot.stats?.heatmap_enabled !== true)
 		monitor.pause_usage(daemon.usage_owner ?? daemon, true);
 	daemon.snapshot = loaded.snapshot;
@@ -478,6 +494,11 @@ function run_candidate(daemon, started_ms, transaction) {
 		transaction.loaded = loaded;
 	}
 	let snapshot = loaded.snapshot;
+	let blocked = tcp_capability.enabling(daemon.snapshot.main, snapshot.main);
+	if (blocked != null)
+		return config_failure(daemon, { detail: blocked.detail, errors: [{
+			field: 'main.revoke_transparent_tcp', code: 'kernel_capability', detail: blocked.detail
+		}] });
 	// Only a continuing service must reject heatmap disable on drain failure.
 	// A disabled service goes through changed.stop -> stop_usage(), retaining the
 	// old enabled usage owner for the final checkpoint or recovery snapshot.
@@ -592,6 +613,7 @@ function run_candidate(daemon, started_ms, transaction) {
 		old_artifacts[name] = text;
 	}
 
+	let effective_sets = null;
 	if (index(rough_plan, 'nft_replace') >= 0) {
 		step_started = monotonic_ms();
 		// A candidate nft diff may be only the live dynamic elements; export and re-render before
@@ -610,6 +632,7 @@ function run_candidate(daemon, started_ms, transaction) {
 			return failure(daemon, 'sets_export', restored.detail);
 		}
 		detail_started = monotonic_ms();
+		effective_sets = restored.sets;
 		let with_sets = pipeline.render(loaded, { ...runtime, restored: restored.sets }, 'nft');
 		record_detail(detail, 'nft_render', detail_started);
 		if (!with_sets.ok) {
@@ -656,11 +679,29 @@ function run_candidate(daemon, started_ms, transaction) {
 	}
 	let old_state = daemon.state;
 	let old_instance = daemon.ctx.dnsmasq_instance;
+	let revoker = daemon.ctx.tcp_revoke;
+	let ticket = revoker == null || daemon.ctx.stopping_requested ? null : revoker.prepare(
+		{ ...daemon.applied_context, runtime: { node_ip: old_state.node_ip, restored: effective_sets } },
+		{ ...loaded, runtime }, actions);
 	daemon.ctx.dnsmasq_instance = snapshot.dns?.dnsmasq_instance ?? null;
 	daemon.state = { ...daemon.state, node_ip };
 	step_started = monotonic_ms();
-	let applied = apply_plan(daemon, actions, artifacts, components, hashes, old_artifacts, old_components,
-		old_lan_ifaces, snapshot.main.lan_ifaces ?? [], metadata, loaded.wan_dns, detail);
+	let applied;
+	try {
+		applied = apply_plan(daemon, actions, artifacts, components, hashes, old_artifacts, old_components,
+			old_lan_ifaces, snapshot.main.lan_ifaces ?? [], metadata, loaded.wan_dns, detail);
+	}
+	catch (e) {
+		if (revoker != null) revoker.finish(ticket, false, snapshot.main.tcp_revoke, true);
+		die(e.message ?? `${e}`);
+	}
+	// apply_plan has committed nft/actions AND state, or finished rollback.
+	// Revoke failure is logged only: never roll back a committed policy because
+	// a kernel rejected destruction, and never retry/expand the selection.
+	if (revoker != null) {
+		let enabled = applied.ok ? tcp_capability.configure(revoker, snapshot.main.tcp_revoke) : false;
+		revoker.finish(ticket, applied.ok, enabled, daemon.ctx.stopping_requested);
+	}
 	if (!applied.ok) {
 		daemon.state = old_state;
 		daemon.ctx.dnsmasq_instance = old_instance;
@@ -686,7 +727,11 @@ function record_reload(daemon, result, target) {
 	if (type(detail) != 'string')
 		detail = sprintf('%.J', detail);
 	let last_reload = { at: stamp[0] + stamp[1] / 1000000000.0, target_node: target?.node ?? null,
-		target_mode: target?.mode ?? null, ok: result.ok == true, error: result.ok ? null : detail };
+		target_mode: target?.mode ?? null, ok: result.ok == true, applied: result.ok == true,
+		error: result.ok ? null : detail };
+	// A failed reload never claims that committed configuration reached the runtime.
+	if (!result.ok)
+		log.event('error', 'START_FAILED', { step: 'reload:not_applied', detail, applied: false });
 	let current = state_file.read(run_dir(daemon));
 	if (current == null) {
 		log.event('error', 'FS_FAILED', { op: 'read', path: run_dir(daemon), detail: state_file.error() });

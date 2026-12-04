@@ -15,187 +15,28 @@ function fs_err() {
 	return fs.error() ?? 'unknown error';
 }
 
-// Runs inside `sh -c`. Needs a wrapper because ucode has no way to capture stdout and
-// stderr separately: all per-invocation files (stdout, stderr, wrapper diagnostics,
-// and timer handshake files) live inside a 0700 private directory created by run()
-// before spawning `sh`. argv arrives as "$@", so nothing from the caller is ever
-// interpolated into the script text.
+// Only redirection and exec: no timer children, result frames or handshake files.
+// GNU timeout always sees the fixed /bin/sh command, never caller-controlled argv
+// in its verbose diagnostics. The target shell restores the original LC_ALL.
 const WRAPPER = join(' ', [
-	'd=$1; timeout=$2; shift 2;',
+	'd=$1; timeout=$2; gnu=$3; shift 3;',
+	'exec 2>"$d/wrapper" || exit 125;',
 	'exec >"$d/stdout" || exit 125;',
-	'e=$d/stderr; : >"$e" || exit 125;',
-	'helper=$d/wrapper; : >"$helper" || exit 125; exec 2>>"$helper";',
-	'is_pid() { case "$1" in ""|0|*[!0-9]*) return 1 ;; *) return 0 ;; esac; };',
-	// BusyBox ash does not set SA_RESTART on SIGCHLD for open(); avoid special builtins
-	// (`:` / `exec <file>`) after spawning children and retry regular redirections on EINTR.
-	'wr() { printf "%s" "$2" >"$1" || printf "%s" "$2" >"$1" || printf "%s" "$2" >"$1"; };',
-	'wrl() { printf "%s\\n" "$2" >"$1" || printf "%s\\n" "$2" >"$1" || printf "%s\\n" "$2" >"$1"; };',
-	'rd() { IFS= read -r pub <"$1" || IFS= read -r pub <"$1" || IFS= read -r pub <"$1"; };',
-	// A killed publisher can leave any prefix, including a truncated PID. Start a new
-	// line to resynchronize; only the completion suffix grants a record ownership.
-	'read_event() {',
-	'  while IFS= read -r frame; do',
-	'    case "$frame" in *";")',
-	'      frame=${frame%;}; ev_kind=${frame%% *}; ev_arg=${frame#* }; return 0 ;;',
-	'    esac;',
-	'  done; return 1;',
-	'};',
-	'if [ "$timeout" = "-" ]; then',
-	'  "$@" </dev/null 2>"$e"; rc=$?; timed=false;',
-	'else',
-	'  done=$d/done; timed_file=$d/timeout; sleeper=$d/sleep; grace=$d/grace;',
-	'  rcfile=$d/rc; gkill=$d/gkill; rdone=$d/rdone;',
-	'  wr "$sleeper" ""; wr "$grace" "";',
-	'  exec 3>&1 || exit 125;',
-	'  {',
-	'    ( exec "$@" </dev/null >&3 3>&- 2>>"$e" ) & runner=$!;',
-	'    printf "\\nP %s;\\n" "$runner";',
-	// Cancel the sleeps with KILL, not the timer shell with TERM: rc.common may have
-	// passed an ignored TERM disposition that no child shell can reset (docs/12 rule 2).
-	// Ownership of each sleep stage is published over the control pipe (`S <pid>` / `G <pid>`)
-	// BEFORE any potentially blocking pidfile write or `exec sleep`, so even if the publisher
-	// blocks on the pidfile and the parent timer dies, the controller already owns and kills it.
-	'    (',
-	'      ( sh -c \'',
-	'          if ! printf "\\nS %s;\\n" "$$"; then exit 125; fi;',
-	'          if ! { printf "%s\\n" "$$" >"$1" || printf "%s\\n" "$$" >"$1" || printf "%s\\n" "$$" >"$1"; }; then',
-	'            printf "\\nF sleep;\\n"; exit 125;',
-	'          fi;',
-	'          if [ -f "$3" ]; then exit 0; fi;',
-	'          exec sleep "$2" >/dev/null;',
-	'        \' sh "$sleeper" "$timeout" "$done" 3>&- & t=$!;',
-	'        printf "\\nS %s;\\n" "$t";',
-	'        wait "$t"; sw=$?;',
-	'        if [ -f "$done" ]; then',
-	'          if ! printf "\\nG -;\\n"; then',
-	'            printf "\\nF grace;\\n"; exit 125;',
-	'          fi;',
-	'          exit 0;',
-	'        fi;',
-	'        if [ "$sw" -ne 0 ]; then printf "\\nF sleep-exit;\\n"; exit 125; fi;',
-	'        wr "$timed_file" "" || { printf "\\nF timeout-mark;\\n"; exit 125; };',
-	'        kill -TERM "$runner";',
-	'        if [ -f "$done" ]; then',
-	'          if ! printf "\\nG -;\\n"; then',
-	'            printf "\\nF grace;\\n"; exit 125;',
-	'          fi;',
-	'          exit 0;',
-	'        fi;',
-	'        sh -c \'',
-	'          if ! printf "\\nG %s;\\n" "$$"; then exit 125; fi;',
-	'          if ! { printf "%s\\n" "$$" >"$1" || printf "%s\\n" "$$" >"$1" || printf "%s\\n" "$$" >"$1"; }; then',
-	'            printf "\\nF grace;\\n"; exit 125;',
-	'          fi;',
-	'          if [ -f "$2" ]; then exit 0; fi;',
-	'          exec sleep 1 >/dev/null;',
-	'        \' sh "$grace" "$done" 3>&- & t=$!;',
-	'        printf "\\nG %s;\\n" "$t";',
-	'        wait "$t"; gw=$?;',
-	'        if [ -f "$done" ]; then exit 0; fi;',
-	'        if [ "$gw" -ne 0 ]; then printf "\\nF grace-exit;\\n"; exit 125; fi;',
-	'        kill -KILL "$runner" 2>/dev/null || :;',
-	'        exit 0;',
-	'      ) 3>&- & timer=$!;',
-	'      printf "\\nT %s;\\n" "$timer";',
-	'      wait "$timer"; trc=$?;',
-	'      printf "\\nD %s;\\n" "$trc";',
-	'    ) 3>&- & timer_sup=$!;',
-	'    wait "$runner"; rrc=$?;',
-	'    printf "\\nR %s;\\n" "$rrc";',
-	'    wait "$timer_sup";',
-	'  } | {',
-	'    exec 3>&-;',
-	'    runner=""; timer=""; runner_done=0; timer_done=0; trc=0;',
-	'    rc=-1; timed=false; s1=""; s2=""; handshake_err="";',
-	'    while read_event; do',
-	'      case "$ev_kind" in',
-	'        P) if is_pid "$ev_arg"; then runner=$ev_arg; else handshake_err="runner handshake failed"; break; fi ;;',
-	'        T) if is_pid "$ev_arg"; then timer=$ev_arg; else handshake_err="timer pid invalid"; break; fi ;;',
-	'        S)',
-	'          if is_pid "$ev_arg"; then',
-	'            s1=$ev_arg;',
-	'            if [ "$runner_done" -eq 1 ]; then kill -KILL "$s1"; fi;',
-	'          else',
-	'            handshake_err="timer failed to publish sleep pid"; break;',
-	'          fi ;;',
-	'        G)',
-	'          if [ "$ev_arg" = "-" ]; then',
-	'            s2="-";',
-	'          elif is_pid "$ev_arg"; then',
-	'            s2=$ev_arg;',
-	'            if [ "$runner_done" -eq 1 ]; then kill -KILL "$s2"; fi;',
-	'          else',
-	'            handshake_err="timer failed to publish grace pid"; break;',
-	'          fi ;;',
-	'        R)',
-	'          runner_done=1; rc=$ev_arg; wr "$done" "";',
-	'          if is_pid "$s1"; then kill -KILL "$s1"; fi;',
-	'          if is_pid "$s2"; then kill -KILL "$s2"; fi;',
-	'          if [ "$timer_done" -eq 1 ]; then break; fi ;;',
-	'        F)',
-	'          handshake_err="timer handshake failed: $ev_arg"; break ;;',
-	'        D)',
-	'          timer_done=1; trc=$ev_arg;',
-	'          if [ "$trc" -ne 0 ]; then',
-	'            handshake_err="timer exited early (status $trc)"; break;',
-	'          elif [ -z "$s1" ]; then',
-	'            handshake_err="timer exited without publishing sleep pid"; break;',
-	'          elif [ -z "$s2" ]; then',
-	'            handshake_err="timer exited without publishing grace pid"; break;',
-	'          elif [ "$runner_done" -eq 1 ]; then',
-	'            break;',
-	'          elif [ ! -f "$timed_file" ]; then',
-	'            handshake_err="timer exited before command completed"; break;',
-	'          fi ;;',
-	'      esac;',
-	'    done;',
-	'    if [ -z "$handshake_err" ] && [ "$timer_done" -eq 0 ]; then',
-	'      handshake_err="timer event stream ended early";',
-	'    fi;',
-	'    if [ -n "$handshake_err" ]; then',
-	'      wr "$done" "";',
-	'      if is_pid "$s1"; then kill -KILL "$s1"; fi;',
-	'      if is_pid "$s2"; then kill -KILL "$s2"; fi;',
-	'      if is_pid "$timer" && kill -0 "$timer"; then kill -KILL "$timer"; fi;',
-	'      if [ "$runner_done" -eq 0 ] && is_pid "$runner" && kill -0 "$runner"; then',
-	'        kill -TERM "$runner";',
-	'        ( sleep 1 >/dev/null & g=$!; wrl "$gkill" "$g"; wait "$g";',
-	'          if [ ! -f "$rdone" ]; then kill -KILL "$runner"; fi;',
-	'        ) </dev/null & gsup=$!;',
-	'        while read_event; do',
-	'          case "$ev_kind" in',
-	'            S|G) if is_pid "$ev_arg"; then kill -KILL "$ev_arg"; fi ;;',
-	'            R)',
-	'              runner_done=1; wr "$rdone" "";',
-	'              if rd "$gkill" && is_pid "$pub"; then kill -KILL "$pub"; fi;',
-	'              break ;;',
-	'          esac;',
-	'        done;',
-	'        if [ "$runner_done" -eq 0 ]; then kill -KILL "$runner"; fi;',
-	'        if rd "$gkill" && is_pid "$pub"; then kill -KILL "$pub"; fi;',
-	'        wait "$gsup";',
-	'      fi;',
-	'      wrl "$rcfile" "-1 false";',
-	'      printf "%s\\n" "$handshake_err" >>"$e";',
-	'    else',
-	'      if [ -f "$timed_file" ]; then wrl "$rcfile" "124 true"; else wrl "$rcfile" "$rc false"; fi;',
-	'    fi;',
-	'  };',
-	'  exec 3>&-;',
-	'  rc=-1; timed=false;',
-	'  if IFS=" " read -r rc timed <"$rcfile"; then :; fi;',
-	'  rm -f "$done" "$timed_file" "$sleeper" "$grace" "$rcfile" "$gkill" "$rdone" 2>>"$e";',
-	'fi;',
-	// Cancellation races a naturally completed sleep; keep command stderr separate so
-	// filtering those harmless wrapper-only job/kill diagnostics cannot hide its errors.
-	'while IFS= read -r line; do case "$line" in',
-	'  ""|Terminated|Killed|*"can\'t kill pid"*|*"No such process"*|*"Interrupted system call"*) ;;',
-	'  *) printf "%s\\n" "$line" >>"$e" ;; esac; done <"$helper";',
-	'rm -f "$helper" 2>>"$e";',
-	'printf "\\n@@AP-RC@@ %s %s\\n" "$rc" "$timed"'
+	': >"$d/stderr" || exit 125; : >"$d/supervisor" || exit 125;',
+	'if [ "$timeout" = "-" ]; then exec "$@" </dev/null 2>"$d/stderr"; fi;',
+	'locale_set=${LC_ALL+set}; locale_value=${LC_ALL-};',
+	'LC_ALL=C; export LC_ALL;',
+	'exec "$gnu" --foreground --verbose -k 1 -- "$timeout" /bin/sh -c \'',
+	'  d=$1; locale_set=$2; locale_value=$3; shift 3;',
+	'  exec 2>"$d/stderr" || exit 125;',
+	'  if [ "$locale_set" = set ]; then LC_ALL=$locale_value; export LC_ALL; else unset LC_ALL; fi;',
+	'  exec "$@" </dev/null;',
+	'\' sh "$d" "$locale_set" "$locale_value" "$@" 2>"$d/supervisor";'
 ]);
-const MARKER = "\n@@AP-RC@@ ";
-const RUN_FILES = [ 'stdout', 'stderr', 'wrapper', 'done', 'timeout', 'sleep', 'grace', 'rc', 'gkill', 'rdone' ];
+const RUN_FILES = [ 'stdout', 'stderr', 'wrapper', 'supervisor' ];
+// C-locale GNU diagnostics for our fixed intermediary, not the target program.
+const TIMEOUT_TERM = "timeout-coreutils: sending signal TERM to command '/bin/sh'\n";
+const TIMEOUT_KILL = "timeout-coreutils: sending signal KILL to command '/bin/sh'\n";
 
 function random_hex(n) {
 	let fp = fs.open(C.RANDOM_DEVICE, 'r');
@@ -263,10 +104,9 @@ function monotonic_ms() {
 	return now == null ? null : now[0] * 1000 + now[1] / 1000000;
 }
 
-// run(argv, opts) -> { code, stdout, stderr }
-// opts.timeout: seconds. opts.quiet: do not log CMD_FAILED. timed_out distinguishes a
-// timeout from a command that independently exits with code 124.
-// code is -1 if the wrapper's result could not be read, or 124 on a timeout.
+// run(argv, opts) -> { code, stdout, stderr, timed_out, wrapper_failed, ... }
+// Only exact supervisor signal evidence plus status 124/137 proves a timeout.
+// Self-exits 124/125/137 remain command results. No uncertain execution is replayed.
 function run(argv, opts) {
 	if (type(argv) != 'array' || !length(argv))
 		die('sys.run: argv must be a non-empty array');
@@ -275,59 +115,55 @@ function run(argv, opts) {
 
 	let args = map(argv, a => `${a}`);
 	let started = monotonic_ms();
-
 	let timeout = opts.timeout == null ? '-' : `${opts.timeout}`;
-	let res = { code: -1, stdout: '', stderr: '', timed_out: false };
-	// The wrapper writes to files inside a per-call private dir, not a pipe: uloop's
-	// SIGCHLD handler has no SA_RESTART, so a supervised child exiting mid-read cut
-	// popen() reads short (EINTR) and the result was lost. system() retries waitpid()
-	// on EINTR and leaves SIGCHLD alone.
+	let res = { code: 125, stdout: '', stderr: '', timed_out: false,
+		wrapper_failed: true, not_started: false, supervisor_code: null,
+		supervisor_stderr: '', wrapper_stderr: '' };
 	let created = create_run_dir();
 	if (!created.ok) {
-		res.stderr = created.error;
+		res.wrapper_stderr = created.error;
+		res.not_started = true;
 	}
 	else {
 		let dir = created.path;
-		let out_path = `${dir}/stdout`;
-		let err_path = `${dir}/stderr`;
-		let wrc = system([ 'sh', '-c', WRAPPER, 'sh', dir, timeout, ...args ]);
-		let text = fs.readfile(out_path);
-
-		if (text == null) {
-			res.stderr = `wrapper produced no result (sh exit ${wrc})`;
+		// system() retries waitpid() on EINTR; popen reads can be cut short by
+		// uloop's non-SA_RESTART SIGCHLD handler. Capture files avoid that race.
+		let wrc = system([ 'sh', '-c', WRAPPER, 'sh', dir, timeout, C.GNU_TIMEOUT, ...args ]);
+		let valid_status = type(wrc) == 'int' && wrc >= 0 && wrc <= 255;
+		res.wrapper_failed = !valid_status;
+		if (valid_status)
+			res.code = wrc;
+		if (timeout != '-')
+			res.supervisor_code = wrc;
+		for (let field, file in { stdout: 'stdout', stderr: 'stderr',
+			supervisor_stderr: 'supervisor', wrapper_stderr: 'wrapper' }) {
+			let text = fs.readfile(`${dir}/${file}`);
+			if (text == null) {
+				res.wrapper_failed = true;
+				res[field] = `cannot read ${dir}/${file}: ${fs_err()}`;
+			}
+			else
+				res[field] = text;
 		}
-		else {
-			// The leading newline sidesteps rindex() failing to report a match at offset 0
-			// (seen on the pinned ucode build) when the command printed nothing.
-			let out = '\n' + text;
-			let pos = rindex(out, MARKER);
 
-			if (pos < 0) {
-				res.stdout = substr(out, 1);
-				res.stderr = `wrapper produced no result (sh exit ${wrc})`;
-			}
-			else {
-				let m = match(substr(out, pos + length(MARKER)), /^(-?[0-9]+) (true|false)\n$/);
-
-				res.stdout = substr(out, 1, pos - 1);
-
-				if (m) {
-					res.code = +m[1];
-					res.timed_out = m[2] == 'true';
-					res.stderr = fs.readfile(err_path) ?? `cannot read ${err_path}: ${fs_err()}`;
-				}
-				else {
-					res.stderr = 'wrapper result unparsable';
-				}
-			}
+		let evidence = timeout != '-' && (res.supervisor_stderr == TIMEOUT_TERM ||
+			res.supervisor_stderr == TIMEOUT_TERM + TIMEOUT_KILL);
+		if (res.wrapper_stderr != '' || (res.supervisor_stderr != '' && !evidence) ||
+		    (evidence && wrc != 124 && wrc != 137))
+			res.wrapper_failed = true;
+		if (evidence && !res.wrapper_failed) {
+			res.code = 124;
+			res.timed_out = true;
 		}
 
 		let cleanup_errors = cleanup_run_dir(dir);
 		if (length(cleanup_errors)) {
-			let note = `(${join('; ', cleanup_errors)})`;
-			res.stderr = res.stderr == '' ? note : `${res.stderr}\n${note}`;
+			res.wrapper_failed = true;
+			res.wrapper_stderr += `\n${join('; ', cleanup_errors)}`;
 		}
 	}
+	if (res.wrapper_failed)
+		res.code = 125;
 
 	let ended = monotonic_ms();
 	// TODO(design): no clock-failure policy is specified; keep command semantics and
@@ -342,7 +178,17 @@ function run(argv, opts) {
 			rc: res.code,
 			stderr: first_line(redact_urls(res.stderr), 200)
 		};
-
+		if (res.supervisor_code != null)
+			args.supervisor_code = res.supervisor_code;
+		if (res.supervisor_stderr != '')
+			args.supervisor_stderr = first_line(redact_urls(res.supervisor_stderr), 200);
+		if (res.wrapper_stderr != '')
+			args.wrapper_stderr = first_line(redact_urls(res.wrapper_stderr), 200);
+		if (res.wrapper_failed) {
+			args.wrapper_failed = true;
+			args.failure_kind = 'wrapper';
+			args.not_started = res.not_started;
+		}
 		if (res.timed_out)
 			args.timed_out = true;
 

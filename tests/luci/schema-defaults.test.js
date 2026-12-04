@@ -141,7 +141,8 @@ function check_options(h, page) {
 	const checked = [];
 	for (const option of h.options) {
 		const section = option.ucisection ?? option.section.name;
-		const field = schema[section]?.find(field => field.name == (option.ucioption ?? option.option));
+		const key = option.ucioption ?? option.option;
+		const field = schema[section]?.find(field => field.name == (section === 'main' && key === 'revoke_transparent_tcp' ? 'tcp_revoke' : key));
 		if (!field) {
 			assert.ok(option.option.startsWith('_'), page + ': unmapped configuration field ' +
 				section + '.' + option.option);
@@ -152,8 +153,8 @@ function check_options(h, page) {
 		if (option.kind == h.form.Flag && typeof field.default == 'boolean')
 			assert.ok(Object.hasOwn(option, 'default'), label + ': Flag must declare its default');
 		const protocol = option.option === 'method_vmess' ? 'vmess' : null;
-		// Explicit listeners omit unset flags from snapshots, but display off in LuCI.
-		const explicitOff = section === 'main' && /^(socks|http)_enabled$/.test(field.name);
+		// Unset listener and revocation flags stay absent from snapshots but display off.
+		const explicitOff = section === 'main' && ['socks_enabled', 'http_enabled', 'tcp_revoke'].includes(field.name);
 		const effectiveDefault = explicitOff ? false : protocol ? field.proto_default[protocol] : field.default;
 		if (Object.hasOwn(option, 'default'))
 			assert.deepEqual(option.default, widget_default(effectiveDefault), label + ': default differs from schema');
