@@ -69,14 +69,24 @@ class ProductCalls(unittest.TestCase):
                               source)
 
             for name in ('const', 'net', 'node_failover', 'schema', 'config', 'tcp_policy', 'tcp_revoke'):
-                (modules / f'{name}.uc').write_text(imports((LIB / f'{name}.uc').read_text()))
+                source = imports((LIB / f'{name}.uc').read_text())
+                if name == 'net':
+                    source = source.replace(
+                        'export function range_parts(s) {',
+                        "export function range_parts(s) {\n"
+                        "\tif (s == 'T16.132-NO-DESTINATION-SCAN') die('destination table scanned');")
+                (modules / f'{name}.uc').write_text(source)
             # Any accidental default reporter invocation fails instead of touching logd.
             (modules / 'log.uc').write_text("export function event() { die('unexpected real log boundary'); };\n")
             script = Path(temporary) / 'calls.uc'
             script.write_text(imports(Path(__file__).with_suffix('.uc').read_text()))
             result = subprocess.run([binary, '-S', str(script)], text=True, capture_output=True, timeout=30)
+            if result.returncode:
+                atexit.register(print, 'product failure: ' + result.stdout + result.stderr)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('product controller/proof: PASS', result.stdout)
+            self.assertIn('T16.132: disable still-proxy, no destination scan', result.stdout)
+            atexit.register(print, result.stdout)
 
     def test_production_wiring_boundaries(self):
         """Source guards, not a claim of executing daemon/uloop integration."""
