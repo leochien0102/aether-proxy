@@ -97,7 +97,8 @@ function outlet(ctx, row, arp) {
 	let mode = source_policy(ctx.snapshot, row.source, arp);
 	if (mode == null) return null;
 	let direct = includes(ctx.data?.direct_ip4, row.destination);
-	let dynamic = includes(ctx.runtime?.restored?.udirect4, row.destination);
+	// Reload candidates omit dynamic direct additions; malformed sets stay unknown.
+	let dynamic = includes(ctx.runtime?.restored?.udirect4 ?? [], row.destination);
 	if (direct == null || dynamic == null) return null;
 	if (direct || dynamic) return false;
 	if (mode == 'direct') return false;
