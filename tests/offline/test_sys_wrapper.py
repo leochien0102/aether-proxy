@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,8 +85,9 @@ print(sprintf('%J', {{ result: r, events: log.events }}));
             reply = json.loads(result.stdout)
             self.assertEqual(list(directory.glob('aether-proxy-run.*')), [])
             calls = directory / 'calls'
-            self.assertEqual(len(calls.read_text().splitlines()) if calls.exists() else 0,
-                             expected_calls, 'command is never replayed')
+            self.assertIn(len(calls.read_text().splitlines()) if calls.exists() else 0,
+                          (expected_calls,) if isinstance(expected_calls, int) else expected_calls,
+                          'command is never replayed')
             pidfile = directory / 'runner.pid'
             if pidfile.exists():
                 self.assertFalse(Path('/proc', pidfile.read_text().strip()).exists(),
@@ -107,6 +109,37 @@ print(sprintf('%J', {{ result: r, events: log.events }}));
                 self.assertEqual(r['wrapper_stderr'], '')
                 self.assertEqual([e['code'] for e in reply['events']],
                                  ['CMD_RUN'] + (['CMD_FAILED'] if code else []))
+
+    def test_zero_timeout_expires_promptly_with_real_supervisor_and_logs(self):
+        for quiet in (False, True):
+            with self.subTest(quiet=quiet):
+                started = time.monotonic()
+                # Immediate expiry may beat target startup; never require or claim execution.
+                reply = self.run_case(command='exec sleep 2', timeout=0, quiet=quiet,
+                                      expected_calls=(0, 1))
+                self.assertLess(time.monotonic() - started, 1.5, 'zero must not disable the deadline')
+                r = reply['result']
+                self.assertEqual(r['code'], 124)
+                self.assertEqual(r['supervisor_code'], 124)
+                self.assertTrue(r['timed_out'])
+                self.assertFalse(r['wrapper_failed'])
+                self.assertFalse(r['not_started'], 'no inferred execution stage')
+                self.assertEqual(r['supervisor_stderr'], TERM)
+                self.assertEqual(r['stdout'], '')
+                self.assertEqual(r['stderr'], '')
+                self.assertEqual(r['wrapper_stderr'], '')
+                self.assertEqual([e['code'] for e in reply['events']],
+                                 ['CMD_RUN'] + ([] if quiet else ['CMD_FAILED']))
+                diagnostic = reply['events'][0]['args']
+                self.assertEqual(diagnostic['rc'], 124)
+                self.assertGreaterEqual(diagnostic['ms'], 0)
+                self.assertLess(diagnostic['ms'], 1500)
+                if not quiet:
+                    failure = reply['events'][1]['args']
+                    self.assertEqual(failure['rc'], 124)
+                    self.assertTrue(failure['timed_out'])
+                    self.assertEqual(failure['supervisor_code'], 124)
+                    self.assertEqual(failure['supervisor_stderr'], TERM.strip())
 
     def test_term_timeout(self):
         r = self.run_case(command='exec sleep 20', timeout=0.1)['result']

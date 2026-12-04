@@ -166,6 +166,8 @@ function run(argv, opts) {
 	let args = map(argv, a => `${a}`);
 	let started = monotonic_ms();
 	let timeout = opts.timeout == null ? '-' : `${opts.timeout}`;
+	// Zero means immediate expiry here, but disables the timer in GNU timeout.
+	if (timeout == '0') timeout = '0.000001';
 	let res = { code: 125, stdout: '', stderr: '', timed_out: false,
 		wrapper_failed: true, not_started: false, supervisor_code: null,
 		supervisor_stderr: '', wrapper_stderr: '' };
