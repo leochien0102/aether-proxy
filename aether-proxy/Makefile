@@ -17,7 +17,7 @@ define Package/aether-proxy
   URL:=https://github.com/leochien0102/aether-proxy
   DEPENDS:= \
 	+kmod-nft-tproxy +kmod-nft-socket +ip-full +curl +ca-bundle \
-	+firewall4 +resolveip +usign +dnsmasq \
+	+firewall4 +resolveip +usign +dnsmasq +coreutils-timeout \
 	+ucode +libucode +libgcc +ucode-mod-fs +ucode-mod-uci +ucode-mod-uloop +ucode-mod-socket \
 	+ucode-mod-log +aether-xray +dns-engine
 endef

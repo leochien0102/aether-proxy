@@ -97,7 +97,7 @@ M4-02（阶段 1）：对外 JSON 的 DNS 权威逻辑 id 为 `dns`，`chinadns-
 
 | 包 | 内容 | 架构 | 依赖 |
 |---|---|---|---|
-| `aether-proxy` | `aether-proxy`、init 脚本、hotplug、默认配置、数据基线、公钥、fw4 include | `all` | `firewall4`、`kmod-nft-tproxy`、`kmod-nft-socket`、`ip-full`、`curl`、`ca-bundle`、`resolveip`、`usign`、`dnsmasq`（任一变体均可，`dnsmasq-full` 等变体声明了 `PROVIDES:=dnsmasq`），以及下面的 ucode 模块 |
+| `aether-proxy` | `aether-proxy`、init 脚本、hotplug、默认配置、数据基线、公钥、fw4 include | `all` | `firewall4`、`kmod-nft-tproxy`、`kmod-nft-socket`、`ip-full`、`curl`、`ca-bundle`、`resolveip`、`usign`、`coreutils-timeout`、`dnsmasq`（任一变体均可，`dnsmasq-full` 等变体声明了 `PROVIDES:=dnsmasq`），以及下面的 ucode 模块 |
 | `luci-app-aether-proxy` | JS 视图、rpcd 插件、ACL、菜单 | `all` | `aether-proxy`、`luci-base`、`rpcd-mod-ucode` |
 | `luci-i18n-aether-proxy-zh-cn` | 翻译（luci.mk 自动生成） | `all` | — |
 
@@ -106,6 +106,18 @@ M4-02（阶段 1）：对外 JSON 的 DNS 权威逻辑 id 为 `dns`，`chinadns-
 
 ucode 模块依赖：`ucode`、`ucode-mod-fs`、`ucode-mod-uci`、`ucode-mod-socket`、`ucode-mod-uloop`、`ucode-mod-log`（与 [12](12-ucode.md) 一致）。`ucode-mod-digest`、`ucode-mod-resolv` 不再依赖（2026-10-15）：文件哈希用 busybox `sha256sum`，DNS 解析与探测用 `resolveip`。
 官方 24.10.8 与 25.12.5 的 base feed 中均已提供（2026-10-14 核对下载目录）。`luci-app-aether-proxy` 另需 `rpcd-mod-ucode`。
+
+### 一次性命令的 GNU 计时依赖（T16.133 续）
+
+`aether-proxy/Makefile` 硬依赖 `coreutils-timeout`，不改应用正式版本号。
+已核对构建树 `feeds/packages/utils/coreutils/Makefile`（coreutils 9.3-r1）：
+`timeout` 属于 `DIR_USR_BIN`，alternatives 将 `/usr/bin/timeout` 指向
+`/usr/libexec/timeout-coreutils`，`BuildPlugin` 将真实 GNU 二进制安装到后一位置。
+核对来源为本地 `openwrt-actions/shared/feeds/packages/utils/coreutils/Makefile`
+及 `build/rockchip/feeds/packages/utils/coreutils/Makefile`，未复制其实现代码。
+产品明确执行 `/usr/libexec/timeout-coreutils`，不依赖 alternatives 的选择，也不接受 BusyBox/uutils 替代。
+安装应用时须同时由对应发行版 feed 解析安装该依赖；仅升级应用而缺少该二进制时，带预算的命令显式报包装器失败，不能假装成功。
+输出分离、locale 恢复与超时证据规则见 [12](12-ucode.md)「编码规则」第 2 条。
 
 ## 仓库布局（独立 feed 仓库）
 

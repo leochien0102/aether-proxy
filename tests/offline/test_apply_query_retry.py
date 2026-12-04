@@ -42,9 +42,12 @@ let codes = [];
 export function reset(sequence) { codes = sequence; calls = []; };
 export function run(argv, opts) {
     push(calls, { argv, opts });
-    let code = length(codes) ? shift(codes) : 0;
+    let injected = length(codes) ? shift(codes) : 0;
+    let code = type(injected) == 'object' ? injected.code : injected;
+    let timed_out = type(injected) == 'object' ? injected.timed_out : code == 124;
+    let wrapper_failed = type(injected) == 'object' ? injected.wrapper_failed : false;
     let name = argv[length(argv) - 1];
-    return { code, stderr: code ? 'injected failure' : '',
+    return { code, timed_out, wrapper_failed, stderr: code ? 'injected failure' : '',
         stdout: sprintf('%J', { nftables: [{ set: { name,
             elem: [ '8.8.8.8', '1.1.1.1', '8.8.8.8' ] } }] }) };
 };
@@ -103,6 +106,13 @@ for (let on_stop in [ false, true ]) {
 for (let code in [ 1, 2, 125 ]) {
     reset([code, 0]);
     check(!apply.sets_export(ctx).ok && length(sys.calls) == 1, 'non-timeout fails immediately');
+    retries(0);
+}
+for (let injected in [ { code: 124, timed_out: false },
+                      { code: 125, timed_out: false, wrapper_failed: true },
+                      { code: 124, timed_out: true, wrapper_failed: true } ]) {
+    reset([injected, 0]);
+    check(!apply.sets_export(ctx).ok && length(sys.calls) == 1, 'only proven timeout permits query retry');
     retries(0);
 }
 reset([124, 2, 0]);
