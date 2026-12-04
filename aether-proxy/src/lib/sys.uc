@@ -45,7 +45,12 @@ const WRAPPER = join(' ', [
 	'else',
 	'  done=$d/done; timed_file=$d/timeout; sleeper=$d/sleep; grace=$d/grace;',
 	'  rcfile=$d/rc; gkill=$d/gkill; rdone=$d/rdone;',
-	'  wr "$sleeper" ""; wr "$grace" "";',
+	// No children exist here: only this explicit setup failure permits replay.
+	'  if ! wr "$sleeper" "" || ! wr "$grace" ""; then',
+	'    wrl "$d/not_started" "not_started";',
+	'    printf "wrapper setup publication failed\\n" >>"$e";',
+	'    printf "\\n@@AP-RC@@ -1 false not_started\\n"; exit 125;',
+	'  fi;',
 	'  exec 3>&1 || exit 125;',
 	'  {',
 	'    ( exec "$@" </dev/null >&3 3>&- 2>>"$e" ) & runner=$!;',
@@ -56,6 +61,9 @@ const WRAPPER = join(' ', [
 	// BEFORE any potentially blocking pidfile write or `exec sleep`, so even if the publisher
 	// blocks on the pidfile and the parent timer dies, the controller already owns and kills it.
 	'    (',
+	'      IFS=" " read -r began rest </proc/uptime; began=${began%.*}${began#*.};',
+	'      budget=${timeout%%.*}; frac=00; case "$timeout" in *.*) frac=${timeout#*.}00; frac=${frac%"${frac#??}"} ;; esac;',
+	'      budget=$((budget * 100 + 1$frac - 100));',
 	'      ( sh -c \'',
 	'          if ! printf "\\nS %s;\\n" "$$"; then exit 125; fi;',
 	'          if ! { printf "%s\\n" "$$" >"$1" || printf "%s\\n" "$$" >"$1" || printf "%s\\n" "$$" >"$1"; }; then',
@@ -65,7 +73,10 @@ const WRAPPER = join(' ', [
 	'          exec sleep "$2" >/dev/null;',
 	'        \' sh "$sleeper" "$timeout" "$done" 3>&- & t=$!;',
 	'        printf "\\nS %s;\\n" "$t";',
+	// A successful wait may mean the sleeper skipped exec after seeing done; it
+	// is not itself proof of expiry. Verify monotonic elapsed time AND runner liveness.
 	'        wait "$t"; sw=$?;',
+	'        IFS=" " read -r ended rest </proc/uptime; ended=${ended%.*}${ended#*.};',
 	'        if [ -f "$done" ]; then',
 	'          if ! printf "\\nG -;\\n"; then',
 	'            printf "\\nF grace;\\n"; exit 125;',
@@ -73,6 +84,12 @@ const WRAPPER = join(' ', [
 	'          exit 0;',
 	'        fi;',
 	'        if [ "$sw" -ne 0 ]; then printf "\\nF sleep-exit;\\n"; exit 125; fi;',
+	// Reap/publication can lag process exit. A zombie is finished, not a timeout.
+	'        live=0; if rd "/proc/$runner/stat"; then',
+	'          rs=${pub##*) }; rs=${rs%% *}; case "$rs" in Z|X) ;; *) live=1 ;; esac;',
+	'        elif kill -0 "$runner" 2>/dev/null; then live=1; fi;',
+	'        if [ "$live" -eq 0 ]; then printf "\\nG -;\\n"; exit 0; fi;',
+	'        if [ "$((ended - began))" -lt "$budget" ]; then printf "\\nF sleep-early;\\n"; exit 125; fi;',
 	'        wr "$timed_file" "" || { printf "\\nF timeout-mark;\\n"; exit 125; };',
 	'        kill -TERM "$runner";',
 	'        if [ -f "$done" ]; then',
@@ -101,6 +118,7 @@ const WRAPPER = join(' ', [
 	'      printf "\\nD %s;\\n" "$trc";',
 	'    ) 3>&- & timer_sup=$!;',
 	'    wait "$runner"; rrc=$?;',
+	'    wr "$done" "";',
 	'    printf "\\nR %s;\\n" "$rrc";',
 	'    wait "$timer_sup";',
 	'  } | {',
@@ -144,8 +162,8 @@ const WRAPPER = join(' ', [
 	'            handshake_err="timer exited without publishing grace pid"; break;',
 	'          elif [ "$runner_done" -eq 1 ]; then',
 	'            break;',
-	'          elif [ ! -f "$timed_file" ]; then',
-	'            handshake_err="timer exited before command completed"; break;',
+	// A completed process may not have published R yet. Drain it instead of
+	// interpreting timer completion as either command failure or timeout.
 	'          fi ;;',
 	'      esac;',
 	'    done;',
@@ -195,7 +213,7 @@ const WRAPPER = join(' ', [
 	'printf "\\n@@AP-RC@@ %s %s\\n" "$rc" "$timed"'
 ]);
 const MARKER = "\n@@AP-RC@@ ";
-const RUN_FILES = [ 'stdout', 'stderr', 'wrapper', 'done', 'timeout', 'sleep', 'grace', 'rc', 'gkill', 'rdone' ];
+const RUN_FILES = [ 'stdout', 'stderr', 'wrapper', 'done', 'timeout', 'sleep', 'grace', 'rc', 'gkill', 'rdone', 'not_started' ];
 
 function random_hex(n) {
 	let fp = fs.open(C.RANDOM_DEVICE, 'r');
@@ -266,7 +284,8 @@ function monotonic_ms() {
 // run(argv, opts) -> { code, stdout, stderr }
 // opts.timeout: seconds. opts.quiet: do not log CMD_FAILED. timed_out distinguishes a
 // timeout from a command that independently exits with code 124.
-// code is -1 if the wrapper's result could not be read, or 124 on a timeout.
+// wrapper_failed distinguishes missing/invalid wrapper results from real exit codes.
+// not_started is proof of pre-spawn failure, never inferred from stderr or exit 125.
 function run(argv, opts) {
 	if (type(argv) != 'array' || !length(argv))
 		die('sys.run: argv must be a non-empty array');
@@ -277,56 +296,70 @@ function run(argv, opts) {
 	let started = monotonic_ms();
 
 	let timeout = opts.timeout == null ? '-' : `${opts.timeout}`;
-	let res = { code: -1, stdout: '', stderr: '', timed_out: false };
-	// The wrapper writes to files inside a per-call private dir, not a pipe: uloop's
-	// SIGCHLD handler has no SA_RESTART, so a supervised child exiting mid-read cut
-	// popen() reads short (EINTR) and the result was lost. system() retries waitpid()
-	// on EINTR and leaves SIGCHLD alone.
-	let created = create_run_dir();
-	if (!created.ok) {
-		res.stderr = created.error;
-	}
-	else {
-		let dir = created.path;
-		let out_path = `${dir}/stdout`;
-		let err_path = `${dir}/stderr`;
-		let wrc = system([ 'sh', '-c', WRAPPER, 'sh', dir, timeout, ...args ]);
-		let text = fs.readfile(out_path);
-
-		if (text == null) {
-			res.stderr = `wrapper produced no result (sh exit ${wrc})`;
+	let res;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		res = { code: 125, stdout: '', stderr: '', timed_out: false,
+			wrapper_failed: true, not_started: false };
+		// The wrapper writes to files inside a per-call private dir, not a pipe: uloop's
+		// SIGCHLD handler has no SA_RESTART, so a supervised child exiting mid-read cut
+		// popen() reads short (EINTR) and the result was lost. system() retries waitpid()
+		// on EINTR and leaves SIGCHLD alone.
+		let created = create_run_dir();
+		if (!created.ok) {
+			res.stderr = created.error;
 		}
 		else {
-			// The leading newline sidesteps rindex() failing to report a match at offset 0
-			// (seen on the pinned ucode build) when the command printed nothing.
-			let out = '\n' + text;
-			let pos = rindex(out, MARKER);
+			let dir = created.path;
+			let out_path = `${dir}/stdout`;
+			let err_path = `${dir}/stderr`;
+			let wrc = system([ 'sh', '-c', WRAPPER, 'sh', dir, timeout, ...args ]);
+			let text = fs.readfile(out_path);
 
-			if (pos < 0) {
-				res.stdout = substr(out, 1);
+			if (text == null) {
 				res.stderr = `wrapper produced no result (sh exit ${wrc})`;
 			}
 			else {
-				let m = match(substr(out, pos + length(MARKER)), /^(-?[0-9]+) (true|false)\n$/);
+				// The leading newline sidesteps rindex() failing to report a match at offset 0
+				// (seen on the pinned ucode build) when the command printed nothing.
+				let out = '\n' + text;
+				let pos = rindex(out, MARKER);
 
-				res.stdout = substr(out, 1, pos - 1);
-
-				if (m) {
-					res.code = +m[1];
-					res.timed_out = m[2] == 'true';
-					res.stderr = fs.readfile(err_path) ?? `cannot read ${err_path}: ${fs_err()}`;
+				if (pos < 0) {
+					res.stdout = substr(out, 1);
+					res.stderr = `wrapper produced no result (sh exit ${wrc})`;
 				}
 				else {
-					res.stderr = 'wrapper result unparsable';
+					let m = match(substr(out, pos + length(MARKER)), /^(-?[0-9]+) (true|false)( not_started)?\n$/);
+
+					res.stdout = substr(out, 1, pos - 1);
+
+					if (m) {
+						res.wrapper_failed = +m[1] == -1;
+						res.code = res.wrapper_failed ? 125 : +m[1];
+						// Never authorize replay from command-controlled stdout alone.
+						res.not_started = res.wrapper_failed && m[3] == ' not_started' &&
+							wrc == 125 && fs.readfile(`${dir}/not_started`) == 'not_started\n';
+						res.timed_out = m[2] == 'true';
+						res.stderr = fs.readfile(err_path) ?? `cannot read ${err_path}: ${fs_err()}`;
+					}
+					else {
+						res.stderr = 'wrapper result unparsable';
+					}
 				}
+			}
+
+			let cleanup_errors = cleanup_run_dir(dir);
+			if (length(cleanup_errors)) {
+				res.not_started = false;
+				let note = `(${join('; ', cleanup_errors)})`;
+				res.stderr = res.stderr == '' ? note : `${res.stderr}\n${note}`;
 			}
 		}
 
-		let cleanup_errors = cleanup_run_dir(dir);
-		if (length(cleanup_errors)) {
-			let note = `(${join('; ', cleanup_errors)})`;
-			res.stderr = res.stderr == '' ? note : `${res.stderr}\n${note}`;
-		}
+		if (!res.not_started || attempt == 1)
+			break;
+		log.event('warn', 'CMD_RETRY', { cmd: join(' ', map(args, redact_urls)),
+			attempt: 2, wrapper_failed: true, not_started: true });
 	}
 
 	let ended = monotonic_ms();
@@ -343,6 +376,11 @@ function run(argv, opts) {
 			stderr: first_line(redact_urls(res.stderr), 200)
 		};
 
+		if (res.wrapper_failed) {
+			args.wrapper_failed = true;
+			args.failure_kind = 'wrapper';
+			args.not_started = res.not_started;
+		}
 		if (res.timed_out)
 			args.timed_out = true;
 

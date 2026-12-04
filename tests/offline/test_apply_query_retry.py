@@ -8,6 +8,9 @@ import subprocess
 import tempfile
 import unittest
 
+# Keep wrapper regressions in the dispatch-fixed offline gate's discovery set.
+from test_sys_wrapper import SysWrapper
+
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / 'aether-proxy/src/lib'
 

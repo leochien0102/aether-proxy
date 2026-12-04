@@ -199,6 +199,10 @@ export function run(args) {
 		return pipeline.finish(parsed.opts,
 			{ ok: false, code: 'CONFIG_INVALID', detail: `${length(cfg.errors)} configuration error(s)`, errors: cfg.errors, explicit_lan, tcp_revoke_capability },
 			2, pipeline.describe_errors({ code: 'CONFIG_INVALID', detail: 'configuration invalid', errors: cfg.errors }));
+	// Keep the overview warning visible even if monitor probes refresh last_error.
+	// last_reload is cleared/replaced only by the next reload completion.
+	if (current.last_reload?.applied == false)
+		current.last_error = `RELOAD_NOT_APPLIED: ${current.last_reload.error ?? 'reload failed'}`;
 	current.explicit_lan = explicit_lan;
 	current.tcp_revoke_capability = tcp_revoke_capability;
 
