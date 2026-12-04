@@ -65,6 +65,7 @@ export const COMMON_TCP_PORTS = [ 22, 53, 80, 143, 443, 465, 587, 853, 993, 995,
 
 const main = [
 	{ name: 'enabled', type: 'bool', default: false },
+	{ name: 'tcp_revoke', type: 'bool', default: null, omit_unset: true },
 	{ name: 'mode', type: 'enum', enum: [ 'gfw', 'bypass_cn', 'global' ], default: 'bypass_cn' },
 	{ name: 'port_scope', type: 'enum', enum: [ 'all', 'common', 'common_extra' ], default: 'all' },
 	{ name: 'extra_ports', type: 'string', default: '' },

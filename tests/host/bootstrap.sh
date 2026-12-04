@@ -129,7 +129,7 @@ app="$HERE/../../aether-proxy/src"
 fixture="$PREFIX/rpcd-fixture"
 mkdir -p "$fixture/aetherproxy"
 cc -O2 -fPIC -shared -I"$PREFIX/include" -L"$PREFIX/lib" \
-	"$app/native/fd-guard.c" "$app/native/ucode-guard.c" -lucode -o "$fixture/aetherproxy_guard.so"
+	"$app/native/fd-guard.c" "$app/native/ucode-guard.c" "$app/native/tcp-observe.c" -lucode -o "$fixture/aetherproxy_guard.so"
 python3 - "$app/lib/const.uc" "$fixture" <<'PY'
 import json, sys
 from pathlib import Path

@@ -221,7 +221,7 @@ test('T8.11b scenario 3: every fixture agrees with the real CLI, field by field'
 
 	for (const f of fixtures) {
 		const errors = check_dir(dir, config_text(f.section, f.field, f.value));
-		const cli_bad = field_has_error(errors, f.section, f.field);
+		const cli_bad = field_has_error(errors, f.section, f.field === 'revoke_transparent_tcp' ? 'tcp_revoke' : f.field);
 		const model_ok = model.validate(f.field, f.value) === true;
 
 		if (f.field === 'timeout' && !f.ok) {
@@ -369,7 +369,7 @@ function build_form() {
 test('T10.47 scenario 3: advanced DynamicList and DeviceSelect validate items plus empty add box on render', async () => {
 	const { form, state, created } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: object => object }, form, uci: { get: () => 'all' },
+		view: { extend: object => object }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' },
 		'aether-proxy.model.advanced': load_model()
 	}, { window: {}, document: {} });
@@ -386,6 +386,8 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	const real = load_model();
 	const calls = [];
 	const spy = {
+		revoke_supported: real.revoke_supported,
+		revoke_validate: (value) => { calls.push(['revoke_transparent_tcp', value]); return true; },
 		validate: (field, value) => { calls.push([ field, value ]); return true; },
 		credentials: main => real.credentials(main),
 		authentication: main => real.authentication(main),
@@ -398,7 +400,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 
 	const { form, state, created } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: (o) => o }, form, uci: { get: () => 'all' },
+		view: { extend: (o) => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' },
 		'aether-proxy.model.advanced': spy, 'aether-proxy.common': {}
 	}, { window: {}, document: {} });
@@ -517,7 +519,7 @@ async () => {
 	const model = load_model();
 	const { form, created } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
@@ -561,18 +563,29 @@ test('T16.128: old configs stay off; enable, reopen, and disable using main', as
 	const { renderPage } = require('./form-defaults-harness');
 	const key = 'revoke_transparent_tcp';
 	try {
-		for (const saved of [undefined, '1']) {
-			const main = saved ? { [key]: saved } : {};
-			const h = await renderPage('advanced', false, undefined, { data: { main } });
-			const flag = h.options.find(o => o.option === key);
-			assert.equal(flag.kind, h.form.Flag);
-			assert.equal(flag.formvalue('main'), saved ?? '0');
-			await h.parse();
-			assert.deepEqual(h.calls, []);
-			flag.inputs.main = saved ? '0' : '1';
-			await h.parse();
-			assert.deepEqual(h.calls, [saved ? ['unset', 'aetherproxy', 'main', key] :
-				['set', 'aetherproxy', 'main', key, '1']]);
+		const supported = { status: 'supported', supported: true, source: '/proc/config.gz', disconnect_attempted: false,
+			symbols: { CONFIG_INET_DIAG_DESTROY: 'y', CONFIG_INET_DIAG: 'm', CONFIG_INET_TCP_DIAG: 'y' } };
+		const ok = { ok: true, tcp_revoke_capability: supported };
+		const rpcError = () => { throw Error('RPC unavailable'); };
+		for (const denied of [{ tcp_revoke_capability: { ...supported, status: 'unsupported' } },
+			{ tcp_revoke_capability: { status: 'unknown' } }, { ...ok, ok: false }, {}, rpcError]) {
+			for (const [main, initial, next, allowed] of [[{}, denied, denied, false], [{}, ok, denied, false],
+				[{}, ok, ok, true], [{ [key]: '1' }, denied, denied, true], [{ tcp_revoke: '1' }, denied, denied, true]]) {
+				let reply = initial;
+				const status = () => typeof reply === 'function' ? reply() : reply;
+				const h = await renderPage('advanced', false, undefined, { data: { main }, status });
+				const flag = h.options.find(o => o.option === key);
+				const saved = main[key] ?? main.tcp_revoke ?? '0';
+				assert.equal(flag.formvalue('main'), saved);
+				assert.equal(flag.readonly, saved === '0' && initial !== ok);
+				await h.parse();
+				assert.deepEqual(h.calls, []);
+				reply = next;
+				const value = saved === '1' ? '0' : '1';
+				flag.inputs.main = value;
+				if (allowed) await h.parse(); else await assert.rejects(h.parse());
+				assert.deepEqual(h.calls, allowed ? [['set', 'aetherproxy', 'main', key, value]] : []);
+			}
 		}
 	}
 	finally { globalThis._ = s => PO[s] ?? s; }
@@ -801,7 +814,7 @@ test('T16.4 view: experimental tab follows components, has notice and exactly on
 	const { form, state, created } = build_form();
 	const model = load_model();
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
@@ -829,7 +842,7 @@ test('T16.4 view: feature metadata drives the Flag declaration', async () => {
 		title: 'Test title', description: 'Test description' };
 	model.experimental_features = () => [feature];
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
@@ -846,7 +859,7 @@ test('T16.4 view: feature metadata drives the Flag declaration', async () => {
 test('T16.111: shared proxy tab warns about pending credentials before either protocol is enabled', async () => {
 	const { form, state } = build_form();
 	const view = loadModule(VIEW, {
-		view: { extend: o => o }, form, uci: { get: () => 'all' },
+		view: { extend: o => o }, form, uci: { get: (_, section, key) => key === 'port_scope' ? 'all' : undefined },
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': load_model()
 	}, { window: {}, document: {} });
 	await view.render();

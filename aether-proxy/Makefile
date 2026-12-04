@@ -39,6 +39,7 @@ define Build/Compile
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -fPIC -shared \
 		-o $(PKG_BUILD_DIR)/aetherproxy_guard.so \
 		$(PKG_BUILD_DIR)/native/fd-guard.c $(PKG_BUILD_DIR)/native/ucode-guard.c \
+		$(PKG_BUILD_DIR)/native/tcp-observe.c \
 		$(TARGET_LDFLAGS) -lucode
 endef
 

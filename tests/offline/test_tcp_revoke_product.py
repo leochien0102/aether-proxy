@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Local product controller tests; no network, root, Xray or native destroy.
+
+UCODE=/path/to/ucode python3 -m unittest discover -s tests/offline \
+    -p test_tcp_revoke_product.py -v
+Native owner/ACK and OpenWrt package compilation remain separate Lead gates.
+"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+LIB = ROOT / 'aether-proxy/src/lib'
+
+
+class ProductCalls(unittest.TestCase):
+    def test_controller_and_proof(self):
+        binary = os.environ.get('UCODE') or shutil.which('ucode')
+        if not binary:
+            self.skipTest('ucode unavailable: product call tests NOT executed')
+        with tempfile.TemporaryDirectory(prefix='tcp-revoke-product-') as temporary:
+            modules = Path(temporary) / 'aetherproxy'
+            modules.mkdir()
+
+            def imports(source):
+                return re.sub(r"'aetherproxy\.([a-z0-9_.]+)'",
+                              lambda m: "'" + str(modules / (m[1].replace('.', '/') + '.uc')) + "'",
+                              source)
+
+            for name in ('const', 'net', 'node_failover', 'schema', 'config', 'tcp_policy', 'tcp_revoke'):
+                (modules / f'{name}.uc').write_text(imports((LIB / f'{name}.uc').read_text()))
+            # Any accidental default reporter invocation fails instead of touching logd.
+            (modules / 'log.uc').write_text("export function event() { die('unexpected real log boundary'); };\n")
+            script = Path(temporary) / 'calls.uc'
+            script.write_text(imports(Path(__file__).with_suffix('.uc').read_text()))
+            result = subprocess.run([binary, '-S', str(script)], text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('product controller/proof: PASS', result.stdout)
+
+    def test_production_wiring_boundaries(self):
+        """Source guards, not a claim of executing daemon/uloop integration."""
+        supervisor = (LIB / 'supervise.uc').read_text()
+        spawn = supervisor.index('pid = proc.pid();')
+        pin = supervisor.index('tcp_generation = opts.tcp_revoke.track(')
+        self.assertLess(spawn, pin)
+        self.assertLess(pin, supervisor.index("emit(cb, 'started'"))
+        self.assertIn('opts.tcp_revoke.forget(tcp_generation)', supervisor)
+        for filename, caller in (('daemon.uc', 'ctx.tcp_revoke'),
+                                 ('reload.uc', 'daemon.ctx.tcp_revoke'),
+                                 ('monitor.uc', 'daemon.ctx.tcp_revoke')):
+            self.assertIn('tcp_revoke:', (LIB / filename).read_text())
+            self.assertIn(caller, (LIB / filename).read_text())
+        daemon = (LIB / 'daemon.uc').read_text()
+        shutdown = daemon[daemon.index('function shutdown('):daemon.index('function retry_delay(')]
+        self.assertLess(shutdown.index('apply.nft_delete('), shutdown.index('ctx.tcp_revoke.stop('))
+        self.assertLess(shutdown.index('apply.route_del('), shutdown.index('ctx.tcp_revoke.stop('))
+        self.assertLess(shutdown.index('ctx.tcp_revoke.stop('), shutdown.index('stop_children('))
+        self.assertIn('if (normal_stop && ctx.tcp_revoke != null)', shutdown)
+        self.assertIn('stop(table.ok && deleted.ok && routed.ok)', shutdown)
+        reload = (LIB / 'reload.uc').read_text()
+        apply_start = reload.index('let ticket = revoker == null')
+        region = reload[apply_start:reload.index('steps.actions =', apply_start)]
+        self.assertLess(region.index('revoker.prepare('), region.index('applied = apply_plan('))
+        self.assertLess(region.index('applied = apply_plan('), region.index('revoker.finish(ticket, applied.ok'))
+        self.assertIn('revoker.finish(ticket, false', region)
+        native = (ROOT / 'aether-proxy/src/native/ucode-guard.c').read_text()
+        self.assertIn('aether_tcp_owner_open(', native)
+        self.assertNotIn('pidfd_getfd', native)
+        self.assertNotIn('aether_tcp_observe(', native)
+
+
+if __name__ == '__main__':
+    unittest.main()
