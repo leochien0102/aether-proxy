@@ -73,7 +73,7 @@ const FIELD_TEXT = {
 	degrade_gfw: _('When the node is unavailable, Bypass China temporarily proxies only blocked sites; '
 		+ 'other traffic goes direct. Routing is restored automatically when the node recovers. '
 		+ 'Global mode is unaffected.', 'aether-proxy'),
-	revoke_transparent_tcp: _('Disabled by default. Requires CONFIG_INET_DIAG_DESTROY=y and TCP inet_diag in the currently running kernel. Support must be confirmed from /proc/config.gz (CONFIG_IKCONFIG_PROC); missing evidence or RPC errors block enabling, but never disabling. After successful reload, close only transparent TCP flows that lose proxy permission; on normal shutdown, close eligible flows after interception rules are removed and before Xray exits.', 'aether-proxy'),
+	revoke_transparent_tcp: _('Disabled by default. After a device rule is disabled and successfully applied, disconnect its existing transparent proxy TCP connections, even if the new policy still proxies them. Direct connections, explicit proxies and UDP are unaffected. Normal service shutdown also disconnects eligible transparent proxy TCP connections. Requires CONFIG_INET_DIAG_DESTROY=y and TCP inet_diag in the running kernel, confirmed via /proc/config.gz (CONFIG_IKCONFIG_PROC). Unknown support or RPC errors block enabling, but never disabling.', 'aether-proxy'),
 	sniffing: _('Xray inbound sniffing for http/tls/quic with routeOnly=false (the node connects by domain).', 'aether-proxy'),
 	url: _('URL polled by the health check; must start with http:// or https:// and contain no whitespace.', 'aether-proxy'),
 	boot_wait_timeout: _('Seconds to wait for the network at boot; 0 disables the wait.', 'aether-proxy'),

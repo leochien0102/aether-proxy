@@ -123,7 +123,7 @@ return view.extend({
 
 		const revokeSaved = uci.get('aetherproxy', 'main', 'revoke_transparent_tcp')
 			?? uci.get('aetherproxy', 'main', 'tcp_revoke');
-		const revokeOption = option(s, 'intercept', form.Flag, 'revoke_transparent_tcp', _('Actively close transparent TCP connections', 'aether-proxy'));
+		const revokeOption = option(s, 'experimental', form.Flag, 'revoke_transparent_tcp', _('Actively disconnect existing proxied TCP connections', 'aether-proxy'));
 		revokeOption.cfgvalue = () => revokeSaved;
 		revokeOption.default = '0';
 		revokeOption.rmempty = false;
