@@ -17,7 +17,25 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
+
+#define COMMIT_BUDGET_MS 1500
+
+static int64_t monotonic_ms(void)
+{
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts)) return -1;
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int budget_left(int64_t deadline)
+{
+	int64_t now = monotonic_ms();
+	if (now < 0) return -1;
+	if (now >= deadline) { errno = ETIMEDOUT; return -1; }
+	return (int)(deadline - now);
+}
 
 /* Bound both work and memory. Overflow is an error, not a partial snapshot. */
 #define MAX_SOCKETS 8192
@@ -108,7 +126,7 @@ static int link_inode(const char *link, uint32_t *inode)
 	return 1;
 }
 
-static int owned_fds(int proc, struct proof *proofs, size_t *count)
+static int owned_fds(int proc, struct proof *proofs, size_t *count, int64_t deadline)
 {
 	int fd = openat(proc, "fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (fd < 0) return -1;
@@ -118,6 +136,7 @@ static int owned_fds(int proc, struct proof *proofs, size_t *count)
 	size_t scanned = 0;
 	*count = 0;
 	for (;;) {
+		if (deadline && budget_left(deadline) < 0) break;
 		errno = 0;
 		struct dirent *entry = readdir(dir);
 		if (!entry) { if (!errno) result = 0; break; }
@@ -196,7 +215,7 @@ static int still_owned(const struct aether_tcp_row *row, const struct proof *pro
 }
 
 static int dump(int fd, int family, const struct proof *proofs, size_t count,
-                struct aether_tcp_snapshot *out, int *saw_sockopt)
+                struct aether_tcp_snapshot *out, int *saw_sockopt, int64_t deadline)
 {
 	struct { struct nlmsghdr h; struct inet_diag_req_v2 req; } request = {
 		.h = { .nlmsg_len = NLMSG_LENGTH(sizeof(struct inet_diag_req_v2)),
@@ -218,7 +237,15 @@ static int dump(int fd, int family, const struct proof *proofs, size_t count,
 		struct iovec iov = { buffer.data, sizeof(buffer.data) };
 		struct msghdr hdr = { .msg_name = &sender, .msg_namelen = sizeof(sender),
 		                     .msg_iov = &iov, .msg_iovlen = 1 };
-		ssize_t n = recvmsg(fd, &hdr, 0);
+		if (deadline) {
+			int left = budget_left(deadline);
+			struct pollfd p = { .fd = fd, .events = POLLIN };
+			if (left < 0) return -1;
+			int rc = poll(&p, 1, left);
+			if (rc < 0 && errno == EINTR) continue;
+			if (rc <= 0) return rc ? -1 : fail(ETIMEDOUT);
+		}
+		ssize_t n = recvmsg(fd, &hdr, deadline ? MSG_DONTWAIT : 0);
 		if (n < 0)
 			return -1;
 		if (!n || hdr.msg_flags & (MSG_TRUNC | MSG_CTRUNC) ||
@@ -228,6 +255,7 @@ static int dump(int fd, int family, const struct proof *proofs, size_t count,
 		int remaining = n;
 		for (struct nlmsghdr *h = (void *)buffer.data; NLMSG_OK(h, remaining);
 		     h = NLMSG_NEXT(h, remaining)) {
+			if (deadline && budget_left(deadline) < 0) return -1;
 			if (h->nlmsg_seq != (unsigned)family || h->nlmsg_flags & NLM_F_DUMP_INTR)
 				return fail(EPROTO);
 			if (h->nlmsg_type == NLMSG_DONE) {
@@ -301,7 +329,7 @@ static int observe(bool enabled, const struct aether_tcp_identity *id,
 	out->rows = calloc(MAX_SOCKETS, sizeof(*out->rows));
 	again.rows = calloc(MAX_SOCKETS, sizeof(*again.rows));
 	if (!proofs || !out->rows || !again.rows) goto done;
-	if (owned_fds(proc, proofs, &count) || identity_ok(proc, pidfd, id)) goto done;
+	if (owned_fds(proc, proofs, &count, 0) || identity_ok(proc, pidfd, id)) goto done;
 	netlink = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
 	if (netlink < 0) goto done;
 	struct timeval timeout = { .tv_sec = 3 };
@@ -309,17 +337,17 @@ static int observe(bool enabled, const struct aether_tcp_identity *id,
 	if (setsockopt(netlink, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
 	    setsockopt(netlink, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
 	    bind(netlink, (void *)&local, sizeof(local)) ||
-	    dump(netlink, AF_INET, proofs, count, out, &saw_sockopt) ||
-	    dump(netlink, AF_INET6, proofs, count, out, &saw_sockopt)) goto done;
+	    dump(netlink, AF_INET, proofs, count, out, &saw_sockopt, 0) ||
+	    dump(netlink, AF_INET6, proofs, count, out, &saw_sockopt, 0)) goto done;
 	/* A captured session already proved SOCKOPT support; an empty recheck
 	 * can then mean all candidates are gone. Nonempty missing attrs still fail. */
 	if (!saw_sockopt && !allow_empty) { errno = EOPNOTSUPP; goto done; }
-	if (identity_ok(proc, pidfd, id) || owned_fds(proc, proofs, &count)) goto done;
+	if (identity_ok(proc, pidfd, id) || owned_fds(proc, proofs, &count, 0)) goto done;
 	for (size_t i = 0; i < out->count; i++)
 		if (!still_owned(&out->rows[i], proofs, count)) { errno = ESTALE; goto done; }
 	saw_sockopt = 0;
-	if (dump(netlink, AF_INET, proofs, count, &again, &saw_sockopt) ||
-	    dump(netlink, AF_INET6, proofs, count, &again, &saw_sockopt)) goto done;
+	if (dump(netlink, AF_INET, proofs, count, &again, &saw_sockopt, 0) ||
+	    dump(netlink, AF_INET6, proofs, count, &again, &saw_sockopt, 0)) goto done;
 	if (!saw_sockopt && !allow_empty) { errno = EOPNOTSUPP; goto done; }
 	if (out->count != again.count) { errno = ESTALE; goto done; }
 	for (size_t i = 0; i < out->count; i++) {
@@ -328,7 +356,7 @@ static int observe(bool enabled, const struct aether_tcp_identity *id,
 			if (same_row(&out->rows[i], &again.rows[j])) found = 1;
 		if (!found) { errno = ESTALE; goto done; }
 	}
-	if (owned_fds(proc, proofs, &count) || identity_ok(proc, pidfd, id)) goto done;
+	if (owned_fds(proc, proofs, &count, 0) || identity_ok(proc, pidfd, id)) goto done;
 	for (size_t i = 0; i < out->count; i++)
 		if (!still_owned(&out->rows[i], proofs, count)) { errno = ESTALE; goto done; }
 	result = 0;
@@ -534,61 +562,77 @@ static int ack_error(const void *data, size_t size, const struct nlmsghdr *reque
 	return ack.error ? fail(-ack.error) : 0;
 }
 
-/* One unicast request, one ACK. No broad destroy request or tuple fallback. */
-static int destroy_one(struct aether_tcp_session *s, const struct aether_tcp_row *row,
-                       bool *sent, bool *acked)
+static struct nlmsghdr destroy_header(size_t index)
 {
-	struct { struct nlmsghdr h; struct inet_diag_req_v2 req; } request = {
-		.h = { .nlmsg_len = NLMSG_LENGTH(sizeof(struct inet_diag_req_v2)),
-		       .nlmsg_type = SOCK_DESTROY, .nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK,
-		       .nlmsg_seq = 1 },
-		.req = { .sdiag_family = row->family, .sdiag_protocol = IPPROTO_TCP,
-		         .idiag_states = 1U << TCP_ESTABLISHED_STATE, .id = row->id }
+	return (struct nlmsghdr){
+		.nlmsg_len = NLMSG_LENGTH(sizeof(struct inet_diag_req_v2)),
+		.nlmsg_type = SOCK_DESTROY, .nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK,
+		.nlmsg_seq = (uint32_t)index + 1
 	};
-	struct sockaddr_nl kernel = { .nl_family = AF_NETLINK }, local = { .nl_family = AF_NETLINK };
-	struct timeval timeout = { .tv_sec = 3 };
-	struct proof *proofs = NULL;
-	int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_SOCK_DIAG), rc = -1, error;
-	if (fd < 0) return -1;
-	if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
-	    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) ||
-	    bind(fd, (void *)&local, sizeof(local))) goto done;
-	proofs = calloc(MAX_SOCKETS, sizeof(*proofs));
-	if (!proofs) goto done;
-	size_t count;
-	if (owned_fds(s->proc, proofs, &count) || identity_ok(s->proc, s->pidfd, &s->identity)) goto done;
-	if (!still_owned(row, proofs, count)) { errno = ESTALE; goto done; }
-	ssize_t n = sendto(fd, &request, request.h.nlmsg_len, 0, (void *)&kernel, sizeof(kernel));
-	if (n < 0) goto done;
-	*sent = n > 0;
-	if (n != (ssize_t)request.h.nlmsg_len) { errno = EIO; goto done; }
-	union { struct nlmsghdr align; unsigned char data[4096]; } buffer;
-	struct sockaddr_nl sender = {0};
-	struct iovec iov = { buffer.data, sizeof(buffer.data) };
-	struct msghdr hdr = { .msg_name = &sender, .msg_namelen = sizeof(sender),
-	                     .msg_iov = &iov, .msg_iovlen = 1 };
-	n = recvmsg(fd, &hdr, 0);
-	if (n < 0) goto done;
-	if (!n || hdr.msg_flags & (MSG_TRUNC | MSG_CTRUNC) || hdr.msg_namelen != sizeof(sender) ||
-	    sender.nl_family != AF_NETLINK || sender.nl_pid || sender.nl_groups) { errno = EPROTO; goto done; }
-	rc = ack_error(buffer.data, n, &request.h, acked);
-done:
-	error = errno;
-	free(proofs);
-	close(fd);
-	errno = error;
-	return rc;
 }
 
-static int fresh(struct aether_tcp_session *s, struct aether_tcp_snapshot *out)
+/* Reuse the enumeration, but re-read this fd immediately before sending. */
+static int owner_row_ok(int proc, const struct aether_tcp_row *row,
+                        const struct proof *proofs, size_t count)
 {
-	if (identity_ok(s->proc, s->pidfd, &s->identity)) return -1;
-	if (observe(true, &s->identity, out, true)) return -1;
-	if (identity_ok(s->proc, s->pidfd, &s->identity)) {
-		int error = errno;
-		free(out->rows);
-		*out = (struct aether_tcp_snapshot){0};
-		return fail(error);
+	char path[64], link[256];
+	uint32_t inode;
+	if (!still_owned(row, proofs, count)) return fail(ESTALE);
+	snprintf(path, sizeof(path), "fd/%d", row->fd);
+	ssize_t n = readlinkat(proc, path, link, sizeof(link) - 1);
+	if (n < 0) return errno == ENOENT ? fail(ESTALE) : -1;
+	if (n == (ssize_t)sizeof(link) - 1) return fail(EOVERFLOW);
+	link[n] = 0;
+	return link_inode(link, &inode) == 1 && inode == row->inode ? 0 : fail(ESTALE);
+}
+
+/* One datagram can contain several ACKs; one batch can span many datagrams.
+ * A bad/duplicate/foreign ACK never confirms a pending request. */
+static int batch_acks(void *data, int length, struct aether_tcp_item_result *items,
+                       size_t count, size_t *pending)
+{
+	int remaining = length;
+	for (struct nlmsghdr *h = data; NLMSG_OK(h, remaining); h = NLMSG_NEXT(h, remaining)) {
+		if (!h->nlmsg_seq || h->nlmsg_seq > count) return fail(EPROTO);
+		size_t i = h->nlmsg_seq - 1;
+		if (!items[i].sent || items[i].acked) return fail(EPROTO);
+		struct nlmsghdr request = destroy_header(i);
+		bool valid;
+		int rc = ack_error(h, NLMSG_ALIGN(h->nlmsg_len), &request, &valid);
+		if (!valid) return -1;
+		items[i].acked = true;
+		items[i].error = rc ? errno : 0;
+		items[i].state = rc ? error_state(errno) : AETHER_TCP_DESTROYED;
+		(*pending)--;
+	}
+	return remaining ? fail(EPROTO) : 0;
+}
+
+static int collect_acks(int fd, struct aether_tcp_item_result *items, size_t count,
+                         size_t pending, int64_t deadline)
+{
+	while (pending) {
+		int left = budget_left(deadline);
+		if (left < 0) return -1;
+		struct pollfd p = { .fd = fd, .events = POLLIN };
+		/* Short waits, but a single deadline across all fragments/interrupts. */
+		int rc = poll(&p, 1, left < 100 ? left : 100);
+		if (rc < 0) { if (errno == EINTR) continue; return -1; }
+		if (!rc) continue;
+		union { struct nlmsghdr align; unsigned char data[65536]; } buffer;
+		struct sockaddr_nl sender = {0};
+		struct iovec iov = { buffer.data, sizeof(buffer.data) };
+		struct msghdr hdr = { .msg_name = &sender, .msg_namelen = sizeof(sender),
+		                     .msg_iov = &iov, .msg_iovlen = 1 };
+		ssize_t n = recvmsg(fd, &hdr, MSG_DONTWAIT);
+		if (n < 0) {
+			if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+			return -1;
+		}
+		if (!n || hdr.msg_flags & (MSG_TRUNC | MSG_CTRUNC) ||
+		    hdr.msg_namelen != sizeof(sender) || sender.nl_family != AF_NETLINK ||
+		    sender.nl_pid || sender.nl_groups) return fail(EPROTO);
+		if (batch_acks(buffer.data, n, items, count, &pending)) return -1;
 	}
 	return 0;
 }
@@ -599,6 +643,22 @@ static int batch_failure(struct aether_tcp_commit_result *out, int error, bool u
 	out->state = out->destroyed || out->uncertain ? AETHER_TCP_PARTIAL :
 	             unsupported ? AETHER_TCP_BATCH_UNSUPPORTED : AETHER_TCP_BATCH_FAILED;
 	return fail(error);
+}
+
+static int finish_batch(struct aether_tcp_item_result *items, size_t count,
+                         struct aether_tcp_commit_result *out, int error)
+{
+	for (size_t i = 0; i < count; i++) {
+		if (items[i].sent && !items[i].acked) {
+			out->uncertain++;
+			items[i].state = AETHER_TCP_FAILED;
+			items[i].error = error ? error : ETIMEDOUT;
+		}
+		if (items[i].state == AETHER_TCP_DESTROYED) out->destroyed++;
+		else if (items[i].state == AETHER_TCP_GONE) out->gone++;
+		else if (!error) error = items[i].error ? items[i].error : EIO;
+	}
+	return error ? batch_failure(out, error, error_state(error) == AETHER_TCP_UNSUPPORTED) : 0;
 }
 
 int aether_tcp_commit(bool enabled, struct aether_tcp_session *s,
@@ -615,55 +675,84 @@ int aether_tcp_commit(bool enabled, struct aether_tcp_session *s,
 	s->consumed = true;
 	out->state = AETHER_TCP_COMPLETE;
 	if (!count) return 0;
-	struct aether_tcp_snapshot snapshot = {0};
-	/* Full preflight before any request; failure is never a successful no-op. */
-	if (fresh(s, &snapshot)) {
-		int error = errno;
-		return batch_failure(out, error, error_state(error) == AETHER_TCP_UNSUPPORTED);
+	int64_t started = monotonic_ms();
+	if (started < 0) return batch_failure(out, errno, false);
+	int64_t deadline = started + COMMIT_BUDGET_MS;
+	struct aether_tcp_snapshot snapshot = {0}, again = {0};
+	struct proof *proofs = calloc(MAX_SOCKETS, sizeof(*proofs));
+	snapshot.rows = calloc(MAX_SOCKETS, sizeof(*snapshot.rows));
+	again.rows = calloc(MAX_SOCKETS, sizeof(*again.rows));
+	int fd = -1, error = 0, saw_sockopt = 0;
+	size_t owners = 0, pending = 0;
+	if (!proofs || !snapshot.rows || !again.rows) { error = ENOMEM; goto done; }
+	if (identity_ok(s->proc, s->pidfd, &s->identity) ||
+	    owned_fds(s->proc, proofs, &owners, deadline) || budget_left(deadline) < 0) {
+		error = errno; goto done;
 	}
+	fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_SOCK_DIAG);
+	struct sockaddr_nl local = { .nl_family = AF_NETLINK }, kernel = { .nl_family = AF_NETLINK };
+	if (fd < 0 || bind(fd, (void *)&local, sizeof(local))) { error = errno; goto done; }
+	/* Two complete diag snapshots, but only one proc fd enumeration. */
+	if (dump(fd, AF_INET, proofs, owners, &snapshot, &saw_sockopt, deadline) ||
+	    dump(fd, AF_INET6, proofs, owners, &snapshot, &saw_sockopt, deadline) ||
+	    dump(fd, AF_INET, proofs, owners, &again, &saw_sockopt, deadline) ||
+	    dump(fd, AF_INET6, proofs, owners, &again, &saw_sockopt, deadline) ||
+	    identity_ok(s->proc, s->pidfd, &s->identity)) { error = errno; goto done; }
+	if (snapshot.count != again.count) { error = ESTALE; goto done; }
+	for (size_t j = 0; j < snapshot.count; j++) {
+		if (budget_left(deadline) < 0) { error = errno; goto done; }
+		bool found = false;
+		for (size_t k = 0; k < again.count; k++)
+			if (same_row(&snapshot.rows[j], &again.rows[k])) found = true;
+		if (!found) { error = ESTALE; goto done; }
+	}
+	/* Validate all selected live rows before the first destructive request. */
 	for (size_t i = 0; i < count; i++) {
+		if (budget_left(deadline) < 0) { error = errno; goto done; }
 		const struct aether_tcp_row *row = &s->captured.rows[indices[i]];
+		items[i].state = AETHER_TCP_GONE;
 		for (size_t j = 0; j < snapshot.count; j++) {
-			if (same_row(row, &snapshot.rows[j]) && row->fd != snapshot.rows[j].fd) {
-				free(snapshot.rows);
-				items[i] = (struct aether_tcp_item_result){ .state = AETHER_TCP_FAILED, .error = ESTALE };
-				return batch_failure(out, ESTALE, false);
-			}
-		}
-	}
-	free(snapshot.rows);
-	for (size_t i = 0; i < count; i++) {
-		const struct aether_tcp_row *row = &s->captured.rows[indices[i]];
-		snapshot = (struct aether_tcp_snapshot){0};
-		if (fresh(s, &snapshot)) {
-			items[i].error = errno;
-			/* Identity/proc failure isn't proof that an individual socket is gone. */
-			items[i].state = error_state(errno) == AETHER_TCP_UNSUPPORTED ?
-			                 AETHER_TCP_UNSUPPORTED : AETHER_TCP_FAILED;
-		} else {
-			const struct aether_tcp_row *found = NULL;
-			for (size_t j = 0; j < snapshot.count; j++)
-				if (same_row(row, &snapshot.rows[j])) found = &snapshot.rows[j];
-			if (!found) {
-				items[i].state = AETHER_TCP_GONE;
-			} else if (found->fd != row->fd) {
+			if (!same_row(row, &snapshot.rows[j])) continue;
+			items[i].state = AETHER_TCP_NOT_ATTEMPTED;
+			int rc = row->fd != snapshot.rows[j].fd ? fail(ESTALE) :
+			         owner_row_ok(s->proc, row, proofs, owners);
+			if (rc) {
 				items[i].state = AETHER_TCP_FAILED;
-				items[i].error = ESTALE;
-			} else if (destroy_one(s, row, &items[i].sent, &items[i].acked)) {
-				items[i].error = errno;
-				/* Only an actual kernel negative ACK can attest ENOENT/ESRCH. */
-				items[i].state = error_state(errno);
-				if (items[i].state == AETHER_TCP_GONE && !items[i].acked)
-					items[i].state = AETHER_TCP_FAILED;
-			} else {
-				items[i].state = AETHER_TCP_DESTROYED;
+				items[i].error = error = errno;
+				goto done;
 			}
 		}
-		free(snapshot.rows);
-		if (items[i].sent && !items[i].acked) out->uncertain++;
-		if (items[i].state == AETHER_TCP_DESTROYED) out->destroyed++;
-		else if (items[i].state == AETHER_TCP_GONE) out->gone++;
-		else return batch_failure(out, items[i].error, items[i].state == AETHER_TCP_UNSUPPORTED);
 	}
-	return 0;
+	for (size_t i = 0; i < count; i++) {
+		if (items[i].state == AETHER_TCP_GONE) continue;
+		const struct aether_tcp_row *row = &s->captured.rows[indices[i]];
+		if (budget_left(deadline) < 0 || owner_row_ok(s->proc, row, proofs, owners) ||
+		    identity_ok(s->proc, s->pidfd, &s->identity)) {
+			error = items[i].error = errno;
+			items[i].state = AETHER_TCP_FAILED;
+			break;
+		}
+		struct { struct nlmsghdr h; struct inet_diag_req_v2 req; } request = {
+			.h = destroy_header(i),
+			.req = { .sdiag_family = row->family, .sdiag_protocol = IPPROTO_TCP,
+			         .idiag_states = 1U << TCP_ESTABLISHED_STATE, .id = row->id }
+		};
+		ssize_t n = sendto(fd, &request, request.h.nlmsg_len, MSG_DONTWAIT,
+		                   (void *)&kernel, sizeof(kernel));
+		items[i].sent = n > 0;
+		if (items[i].sent) pending++;
+		if (n != (ssize_t)request.h.nlmsg_len) {
+			error = items[i].error = n < 0 ? errno : EIO;
+			items[i].state = AETHER_TCP_FAILED;
+			break;
+		}
+	}
+	/* Even after a send/identity failure, account for every earlier send. */
+	if (collect_acks(fd, items, count, pending, deadline) && !error) error = errno;
+done:
+	free(proofs);
+	free(snapshot.rows);
+	free(again.rows);
+	if (fd >= 0) close(fd);
+	return finish_batch(items, count, out, error);
 }

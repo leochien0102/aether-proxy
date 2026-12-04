@@ -117,12 +117,17 @@ static void proc_tests(void)
 	assert(symlinkat("/nonexistent/file", dir, "fd/9") == 0);
 	struct proof proofs[4];
 	size_t count = 0;
-	assert(owned_fds(dir, proofs, &count) == 0 && count == 2);
+	assert(owned_fds(dir, proofs, &count, 0) == 0 && count == 2);
+	assert(owned_fds(dir, proofs, &count, monotonic_ms() - 1) == -1 && errno == ETIMEDOUT);
+	assert(owned_fds(dir, proofs, &count, 0) == 0 && count == 2);
 	struct aether_tcp_row row = { .fd = 7, .inode = 123 };
 	assert(still_owned(&row, proofs, count));
+	assert(owner_row_ok(dir, &row, proofs, count) == 0);
 	assert(unlinkat(dir, "fd/7", 0) == 0);
 	assert(symlinkat("socket:[124]", dir, "fd/7") == 0);
-	assert(owned_fds(dir, proofs, &count) == 0 && count == 2);
+	/* Cached enumeration must not authorize a reused fd. */
+	assert(owner_row_ok(dir, &row, proofs, count) == -1 && errno == ESTALE);
+	assert(owned_fds(dir, proofs, &count, 0) == 0 && count == 2);
 	assert(!still_owned(&row, proofs, count));
 	assert(unlinkat(dir, "fd/7", 0) == 0);
 	assert(unlinkat(dir, "fd/8", 0) == 0);
@@ -142,8 +147,9 @@ static void owner_tests(void)
 	if (!child) {
 		close(channel[1]);
 		char byte;
-		(void)read(channel[0], &byte, 1);
-		_exit(0);
+		ssize_t n;
+		do { n = read(channel[0], &byte, 1); } while (n < 0 && errno == EINTR);
+		_exit(n < 0 ? 1 : 0);
 	}
 	close(channel[0]);
 	struct aether_tcp_owner *owner = NULL, *denied = NULL;
@@ -238,6 +244,67 @@ static void revoke_tests(void)
 	assert(ack_error(&packet, sizeof(packet) - 1, &request, &valid) == -1 && !valid);
 }
 
+static void batch_tests(void)
+{
+	struct { struct nlmsghdr h; struct nlmsgerr ack; } packets[3] = {0};
+	struct aether_tcp_item_result items[4] = {0};
+	/* Out-of-order multi-message ACK, followed by another datagram. */
+	unsigned order[] = {2, 0, 1};
+	for (size_t i = 0; i < 3; i++) {
+		packets[i].h = (struct nlmsghdr){ .nlmsg_len = sizeof(packets[i]),
+			.nlmsg_type = NLMSG_ERROR, .nlmsg_seq = order[i] + 1 };
+		packets[i].ack.msg = destroy_header(order[i]);
+		items[i].sent = true;
+	}
+	packets[0].ack.error = -ENOENT;
+	packets[2].ack.error = -EPERM;
+	size_t pending = 3;
+	assert(batch_acks(packets, 2 * sizeof(packets[0]), items, 4, &pending) == 0);
+	assert(pending == 1 && items[0].state == AETHER_TCP_DESTROYED && items[2].state == AETHER_TCP_GONE);
+	assert(batch_acks(&packets[2], sizeof(packets[2]), items, 4, &pending) == 0);
+	assert(!pending && items[1].state == AETHER_TCP_FAILED && items[1].error == EPERM);
+	struct aether_tcp_commit_result result = { .state = AETHER_TCP_COMPLETE };
+	items[3].state = AETHER_TCP_GONE;
+	assert(finish_batch(items, 4, &result, 0) == -1 && errno == EPERM);
+	assert(result.destroyed == 1 && result.gone == 2 && !result.uncertain && result.state == AETHER_TCP_PARTIAL);
+	assert(batch_acks(packets, sizeof(packets[0]), items, 4, &pending) == -1 && errno == EPROTO);
+	packets[0].h.nlmsg_seq = 99;
+	assert(batch_acks(packets, sizeof(packets[0]), items, 4, &pending) == -1 && errno == EPROTO);
+	packets[0].h.nlmsg_seq = 4; /* never sent */
+	assert(batch_acks(packets, sizeof(packets[0]), items, 4, &pending) == -1 && errno == EPROTO);
+	assert(batch_acks(packets, 3, items, 4, &pending) == -1 && errno == EPROTO);
+	memset(items, 0, sizeof(items));
+	for (size_t i = 0; i < 3; i++) {
+		packets[i].h.nlmsg_seq = order[i] + 1;
+		packets[i].ack.error = 0;
+		items[i].sent = true;
+	}
+	pending = 3;
+	assert(batch_acks(packets, sizeof(packets), items, 4, &pending) == 0 && !pending);
+	result = (struct aether_tcp_commit_result){ .state = AETHER_TCP_COMPLETE };
+	assert(finish_batch(items, 3, &result, 0) == 0 && result.destroyed == 3);
+
+	/* A silent peer must consume only the batch budget, not N timeouts. */
+	int channel[2];
+	assert(pipe(channel) == 0);
+	memset(items, 0, sizeof(items));
+	for (size_t i = 0; i < 3; i++) items[i].sent = true;
+	int64_t start = monotonic_ms();
+	assert(collect_acks(channel[0], items, 4, 3, start + 20) == -1 && errno == ETIMEDOUT);
+	assert(monotonic_ms() - start < 1000);
+	result = (struct aether_tcp_commit_result){ .state = AETHER_TCP_COMPLETE };
+	assert(finish_batch(items, 4, &result, ETIMEDOUT) == -1 && errno == ETIMEDOUT);
+	assert(result.uncertain == 3 && !result.destroyed && !result.gone && result.state == AETHER_TCP_PARTIAL);
+	assert(items[3].state == AETHER_TCP_NOT_ATTEMPTED && !items[3].sent);
+	/* ACKs already confirmed before expiry remain confirmed. */
+	items[0] = (struct aether_tcp_item_result){ .state = AETHER_TCP_DESTROYED, .sent = true, .acked = true };
+	result = (struct aether_tcp_commit_result){ .state = AETHER_TCP_COMPLETE };
+	assert(finish_batch(items, 4, &result, ETIMEDOUT) == -1);
+	assert(result.destroyed == 1 && result.uncertain == 2 && result.state == AETHER_TCP_PARTIAL);
+	close(channel[0]); close(channel[1]);
+	assert(budget_left(monotonic_ms() - 1) == -1 && errno == ETIMEDOUT);
+}
+
 int main(void)
 {
 	struct aether_tcp_snapshot out = {0};
@@ -252,6 +319,7 @@ int main(void)
 	selection_tests(AF_INET6);
 	proc_tests();
 	revoke_tests();
+	batch_tests();
 	owner_tests();
 	puts("tcp-observe unit predicates: PASS (not a kernel integration test)");
 	return 0;
