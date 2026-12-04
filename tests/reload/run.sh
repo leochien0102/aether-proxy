@@ -44,7 +44,13 @@ trap cleanup EXIT INT TERM
 ok() { pass=$((pass + 1)); echo "PASS  $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL  $1${2:+: $2}"; }
 expect() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "expected '$2', got '$3'"; }
-count_calls() { awk -v needle="$2" 'index($0,needle) { n++ } END { print n+0 }' "$1"; }
+count_calls() {
+	if [ "$1" = "$EVENTS" ]; then
+		python3 -c 'import json, sys; print(sum(json.loads(line)["code"] == sys.argv[1] for line in sys.stdin if line.strip()))' "$2" < "$1"
+	else
+		awk -v needle="$2" 'index($0,needle) { n++ } END { print n+0 }' "$1"
+	fi
+}
 wait_count() {
 	local file="$1" token="$2" expected="$3"
 	for _ in {1..200}; do
