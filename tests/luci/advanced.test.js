@@ -422,14 +422,14 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 
 	const expected = {
 		intercept: [ 'lan_ifaces', 'extra_ports', 'quic_block', 'dns_hijack', 'ipv6_filter', 'filter_https_rr',
-			'fail_open', 'degrade_gfw', 'sniffing', 'revoke_transparent_tcp' ],
+			'fail_open', 'degrade_gfw', 'sniffing' ],
 		explicit: [ '_proxy_lan', 'socks_enabled', 'socks_port', 'http_enabled', 'http_port',
 			'proxy_auth_enabled', 'proxy_username', 'proxy_password', '_proxy_clear_credentials' ],
 		log: [ 'log_level', 'xray_log_level' ],
 		boot: [ 'boot_wait_timeout', 'boot_check_targets', 'url', 'expect_code', 'timeout',
 			'fail_threshold', 'recover_threshold', 'node_timeout', 'node_concurrency' ],
 		components: [ 'xray_bin', 'chinadns_bin', 'dnsmasq_instance' ],
-		experimental: [ 'heatmap_enabled' ]
+		experimental: [ 'revoke_transparent_tcp', 'heatmap_enabled' ]
 	};
 
 	assert.deepEqual(created.map((o) => o.field).sort(),
@@ -446,7 +446,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	assert.equal(target('dnsmasq_instance'), 'dns');
 	assert.equal(target('heatmap_enabled'), 'stats');
 	for (const field of [ ...expected.intercept, ...expected.log, 'boot_wait_timeout',
-		'boot_check_targets', 'xray_bin', 'chinadns_bin' ])
+		'boot_check_targets', 'xray_bin', 'chinadns_bin', 'revoke_transparent_tcp' ])
 		assert.equal(target(field), null, field);
 
 	const lan = created.find((o) => o.field == 'lan_ifaces');
@@ -559,6 +559,27 @@ test('T10.68 scenario 3: absent degrade_gfw saves nothing, off writes 0, on remo
 	}
 });
 
+test('T16.128: experimental TCP wording describes device disable, exclusions and kernel gate in both languages', () => {
+	try {
+		for (const translate of [s => s, s => PO[s] ?? s]) {
+			globalThis._ = translate;
+			const text = load_model().description('revoke_transparent_tcp');
+			assert.match(text, /Disabled by default|默认关闭/);
+			assert.match(text, /device rule is disabled and successfully applied|停用设备规则并成功应用后/);
+			assert.match(text, /existing transparent proxy TCP connections|已有的透明代理 TCP 连接/);
+			assert.match(text, /even if the new policy still proxies|即使新策略仍代理/);
+			assert.match(text, /Direct connections, explicit proxies and UDP are unaffected|不影响直连、显式代理和 UDP/);
+			assert.match(text, /Normal service shutdown also disconnects eligible transparent proxy TCP|正常停止服务也会断开符合条件的透明代理 TCP/);
+			assert.match(text, /running kernel|当前运行内核/);
+			for (const requirement of ['CONFIG_INET_DIAG_DESTROY=y', 'TCP inet_diag', '/proc/config.gz', 'CONFIG_IKCONFIG_PROC'])
+				assert.ok(text.includes(requirement), requirement);
+			assert.match(text, /Unknown support or RPC errors block enabling, but never disabling|能力未知或 RPC 出错时不可开启，但可关闭/);
+			assert.doesNotMatch(text, /lose proxy permission|不再允许代理/);
+		}
+	}
+	finally { globalThis._ = s => PO[s] ?? s; }
+});
+
 test('T16.128: old configs stay off; enable, reopen, and disable using main', async () => {
 	const { renderPage } = require('./form-defaults-harness');
 	const key = 'revoke_transparent_tcp';
@@ -586,6 +607,28 @@ test('T16.128: old configs stay off; enable, reopen, and disable using main', as
 				if (allowed) await h.parse(); else await assert.rejects(h.parse());
 				assert.deepEqual(h.calls, allowed ? [['set', 'aetherproxy', 'main', key, value]] : []);
 			}
+		}
+	}
+	finally { globalThis._ = s => PO[s] ?? s; }
+});
+
+test('T16.128: saving another experimental feature never resets saved TCP or legacy values', async () => {
+	const { renderPage } = require('./form-defaults-harness');
+	try {
+		for (const main of [{ revoke_transparent_tcp: '1' }, { tcp_revoke: '1' },
+			{ revoke_transparent_tcp: '0', tcp_revoke: '1' }]) {
+			const h = await renderPage('advanced', false, undefined, { data: { main }, status: {} });
+			const flag = h.options.find(o => o.option === 'revoke_transparent_tcp');
+			const saved = main.revoke_transparent_tcp ?? main.tcp_revoke;
+			assert.equal(flag.formvalue('main'), saved);
+			h.options.find(o => o.option === 'heatmap_enabled').inputs.main = '1';
+			await h.parse();
+			assert.deepEqual(h.calls, [
+				['add', 'aetherproxy', 'stats', 'stats'],
+				['set', 'aetherproxy', 'stats', 'heatmap_enabled', '1']
+			]);
+			assert.equal(flag.formvalue('main'), saved);
+			assert.deepEqual(h.data.main, main);
 		}
 	}
 	finally { globalThis._ = s => PO[s] ?? s; }
@@ -810,7 +853,7 @@ test('T16.4 model: one stable pure feature entry with default off', () => {
 	assert.doesNotMatch(fs.readFileSync(MODEL, 'utf8'), /uci\.|ap\.|document\.|window\./);
 });
 
-test('T16.4 view: experimental tab follows components, has notice and exactly one heatmap Flag', async () => {
+test('T16.4 view: experimental tab keeps its notice and has one TCP Flag and one heatmap Flag', async () => {
 	const { form, state, created } = build_form();
 	const model = load_model();
 	const view = loadModule(VIEW, {
@@ -824,6 +867,15 @@ test('T16.4 view: experimental tab follows components, has notice and exactly on
 		title: '实验性功能',
 		description: '以下功能仍在验证中，可能随版本变化或移除；默认全部关闭，关闭时界面与正式版一致。'
 	});
+	assert.deepEqual(created.filter(o => o.tab === 'experimental').map(o => o.field),
+		['revoke_transparent_tcp', 'heatmap_enabled']);
+	const revoke = created.find(o => o.field === 'revoke_transparent_tcp');
+	assert.equal(revoke.title, '主动断开已有代理 TCP 连接');
+	assert.equal(revoke.type, form.Flag);
+	assert.equal(revoke.default, '0');
+	assert.equal(revoke.rmempty, false);
+	assert.equal(revoke.description, model.description('revoke_transparent_tcp'));
+	assert.equal(revoke.ucisection, null, 'still saved in main, not stats');
 	const flags = created.filter(o => o.field === 'heatmap_enabled');
 	assert.equal(flags.length, 1, 'no duplicate in boot or elsewhere');
 	const flag = flags[0];
@@ -846,7 +898,7 @@ test('T16.4 view: feature metadata drives the Flag declaration', async () => {
 		'tools.widgets': { DeviceSelect: 'DeviceSelect' }, 'aether-proxy.model.advanced': model
 	}, { window: {}, document: {} });
 	await view.render();
-	const flags = created.filter(o => o.tab === 'experimental');
+	const flags = created.filter(o => o.tab === 'experimental' && o.field !== 'revoke_transparent_tcp');
 	assert.equal(flags.length, 1);
 	assert.equal(flags[0].field, feature.option);
 	assert.equal(flags[0].ucisection, feature.section);

@@ -20,6 +20,21 @@ LIB = ROOT / 'aether-proxy/src/lib'
 
 
 class ProductCalls(unittest.TestCase):
+    def test_luci_experimental_tcp(self):
+        """Run the related LuCI contracts through the fixed offline gate."""
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node.js required for LuCI TCP regression')
+        result = subprocess.run(
+            [node, '--jitless', '--single-threaded', '--v8-pool-size=1',
+             '--test', '--test-name-pattern=T16\\.128|T16\\.4|T8\\.11b scenario 5',
+             str(ROOT / 'tests/luci/advanced.test.js')],
+            cwd=ROOT, text=True, capture_output=True, timeout=60)
+        if result.returncode:
+            atexit.register(print, 'LuCI TCP failure: ' + result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r'# skipped 0\b')
+        self.assertRegex(result.stdout, r'# tests [1-9][0-9]*\b')
+
     def test_user_event_visibility(self):
         node = shutil.which('node')
         self.assertIsNotNone(node, 'Node.js required for LuCI event regression')
