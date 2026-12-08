@@ -82,8 +82,7 @@ jobs:
     if: needs.detect.outputs.packages != ''
     name: packages · ${{ needs.detect.outputs.packages }} · ${{ matrix.sdk }} · ${{ matrix.package_arch }}
     runs-on: ubuntu-latest
-    # A normal build takes 10-15 minutes, but a slow OpenWrt mirror once took 21 minutes for the
-    # SDK download alone; a hung step otherwise runs to GitHub's 6 h limit.
+    # SDK archives have a separate bounded, visible download budget; retain the job ceiling.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -123,12 +122,15 @@ jobs:
             echo "- package arch: \`${{ matrix.package_arch }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Test SDK download fallback (offline)
+        run: python3 tests/ci/test_sdk_download.py
+
       - name: Build OpenWrt packages
-        uses: openwrt/gh-action-sdk@7fc2640243284ecc44f4a9c3f749a61746ee02cb # v11
         env:
           ARCH: ${{ matrix.arch }}
           FEEDNAME: aetherproxy
           PACKAGES: ${{ needs.detect.outputs.packages }}
+        run: bash tools/ci/build-sdk.sh
 
       - name: Verify package artifacts
         env:
