@@ -126,6 +126,44 @@ def fixture(tmp, entries):
 
 
 def main(tmp):
+    # T16.134: formal DNS must not fully parse namespace-wide peer noise.
+    dns_udp = dict(address='127.0.0.1', port=15353, protocol='udp', role='dns')
+    dns_tcp = dict(dns_udp, protocol='tcp')
+    required = [dns_udp, dns_tcp]
+    opts = dict(formal_dns=True, label='formal DNS', timeout_ms=10000)
+    root, p = fixture(tmp, [(dns_udp, None), (dns_tcp, None)])
+    noise_ep = dict(dns_udp, port=17000)
+    noise = ''.join(row(noise_ep, 900000 + i) for i in range(45000))
+    udp_table = p / 'net/udp'
+    udp_table.write_text(noise + row(dns_udp, 700))
+    result = run(tmp, 123, required, root=str(root), opts=opts)
+    check(result['ok'] and result['elapsed_ms'] < 5000,
+          'T16.134 45000 unrelated UDP rows: owned formal DNS ready within old budget')
+    check(result['fd_delta'] == 0, 'T16.134 large-table success closes FDs')
+    for text, label in [
+        (row(dns_udp, 999), 'foreign inode'),
+        (row(dns_udp, 700, state='01'), 'connected UDP state'),
+        (row(dns_udp, 700, remote='1.2.3.4', remote_port=53), 'UDP peer'),
+        (row(dns_udp, 700, address='127.0.0.2'), 'wrong local address'),
+        (row(dict(dns_udp, port=15354), 700), 'wrong local port'),
+        (row(dns_udp, 700).replace(' 0 0 700', ' bad 0 700'), 'malformed candidate'),
+    ]:
+        udp_table.write_text(noise + text)
+        result = run(tmp, 123, required, root=str(root), opts=opts, cancel_ms=300)
+        check(not result['ok'], 'T16.134 45000 unrelated UDP rows reject ' + label)
+    udp_table.unlink()
+    check(not run(tmp, 123, required, root=str(root), opts=opts, cancel_ms=100)['ok'],
+          'T16.134 unreadable table fails closed')
+    udp_table.write_text(noise + row(dns_udp, 999))
+    result = run(tmp, 123, required, root=str(root),
+                 opts=dict(formal_dns=True, label='formal DNS', timeout_ms=1000))
+    check(not result['ok'] and 'within 1000 ms' in result['detail'] and
+          'elapsed' in result['detail'] and 'child-owned' in result['detail'],
+          'T16.134 timeout reports actual formal DNS budget, elapsed and missing ownership')
+    result = run(tmp, 123, required, root=str(root), opts=dict(timeout_ms=10000))
+    check(not result['ok'] and result['detail'] == 'invalid readiness timeout',
+          'T16.134 ordinary Xray gate still rejects ten-second budget')
+
     # W1/W2 pure cases use actual published renderer formats; failures are fatal.
     pure = subprocess.run([str(UCODE), '-e',
         "import * as t from './tests/unit/xray_ready.uc'; "

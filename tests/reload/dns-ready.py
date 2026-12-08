@@ -409,7 +409,7 @@ def scenario_forward_fail_rollback_success(base):
         prior_at = f.state().get('last_reload', {}).get('at', 0)
         offset = len(f.calls())
 
-        # Forward DNS has only impostor sockets (never owned -> 5s timeout); rollback DNS has controllable barrier.
+        # Forward DNS has only impostor sockets (never owned -> 10s timeout); rollback DNS has controllable barrier.
         rb_gate = f.root / 'rb-gate'
         rb_gate.write_text('hold')
         f.queue_behaviors([
@@ -421,7 +421,7 @@ def scenario_forward_fail_rollback_success(base):
 
         # Wait until rollback DNS has forked (which proves forward failed after old DNS stopped).
         wait_for(lambda: sum(1 for l in f.calls()[offset:] if l.startswith('dns-forked ')) >= 2,
-                 timeout=10, label='rollback dns forked after forward timeout')
+                 timeout=15, label='rollback dns forked after forward timeout')
         time.sleep(0.30)
         mid_calls = f.calls()[offset:]
         check('killall -HUP dnsmasq' not in mid_calls,
@@ -467,7 +467,7 @@ def scenario_port_selection_published_vs_restored(base):
         proc.send_signal(signal.SIGHUP)
 
         wait_for(lambda: f.state().get('last_reload', {}).get('at', 0) > prior_at,
-                 timeout=12, label='port-selection reload completion')
+                 timeout=15, label='port-selection reload completion')
         last = f.state()['last_reload']
         after_calls = f.calls()[offset:]
         check(last['ok'] is False and 'rollback_chinadns' not in (last.get('error') or ''),

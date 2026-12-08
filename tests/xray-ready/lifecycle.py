@@ -78,6 +78,8 @@ class Fixture:
         # supervision, published artifact selection, readiness and events remain real.
         self.modules = self.base / 'modules/aetherproxy'
         shutil.copytree(ROOT / 'aether-proxy/src/lib', self.modules)
+        # Match tests/host/ucode: use this worktree's bootstrapped host tool paths.
+        shutil.copyfile(ROOT / 'tests/host/prefix/rpcd-fixture/aetherproxy/const.uc', self.modules / 'const.uc')
         path = self.modules / 'monitor.uc'
         source = path.read_text()
         needle = '\tlet obs = observe(daemon);'

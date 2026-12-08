@@ -432,3 +432,6 @@ export const RPCD_GUARD_SEARCH_PATH = '/usr/lib/aether-proxy/*.so';
 
 // T16.133: bypass BusyBox and the alternatives-managed /usr/bin/timeout link.
 export const GNU_TIMEOUT = '/usr/libexec/timeout-coreutils';
+
+// T16.134: only formal DNS reload/rollback, not startup or Xray gates.
+export const DNS_RELOAD_READY_MS = 10000;

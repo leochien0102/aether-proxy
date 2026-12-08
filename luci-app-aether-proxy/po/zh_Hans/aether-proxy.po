@@ -17,6 +17,14 @@ msgid "Running-kernel support is not confirmed. Cannot enable transparent TCP re
 msgstr "无法确认当前内核支持此功能，不能开启主动关闭透明 TCP 连接；仍可关闭此功能。"
 
 msgctxt "aether-proxy"
+msgid "Game mode resource warning"
+msgstr "游戏模式资源消耗提示"
+
+msgctxt "aether-proxy"
+msgid "Also proxy UDP traffic that matches rules for this device. Multi-peer applications such as BT/DHT may consume more resources. Enable only when needed."
+msgstr "同时代理该设备命中规则的 UDP 流量。BT/DHT 等多对端应用可能占用较多资源，建议按需启用。"
+
+msgctxt "aether-proxy"
 msgid "Clear input"
 msgstr "清空输入"
 
