@@ -42,8 +42,8 @@ function delta(current, previous) {
 }
 
 function trim_days(days) {
-	// Keep the same 90-date window the persisted history will use (docs §3): the live day
-	// lives outside `days`, so only the last 89 completed dates stay in memory.
+	// Match the persisted 183-date bound: the live day lives outside `days`,
+	// so only the last USAGE_DAYS_KEEP - 1 completed dates stay in memory.
 	let keep = C.USAGE_DAYS_KEEP - 1;
 	let dates = sort(keys(days));
 	while (length(dates) > keep)

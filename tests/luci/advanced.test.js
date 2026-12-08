@@ -262,7 +262,7 @@ test('T8.11b scenario 4: switch descriptions and the debug hint carry the requir
 	/* T12.2 B25: the heatmap switch carries the docs/05 closed-path clause. */
 	assert.match(model.experimental_features()[0].title, /热力图/);
 	assert.match(model.description('heatmap_enabled'), /不采样/);
-	assert.equal(model.description('heatmap_enabled'), '在概览页『流量与连接』里显示最近 90 天的每日代理流量与健康度（按月度额度着色）。关闭时不采样、不写历史，概览页与正式版一致。');
+	assert.equal(model.description('heatmap_enabled'), '在概览页『流量与连接』里显示最近 183 天的每日代理流量与健康度（按月度额度着色）。关闭时不采样、不写历史，概览页与正式版一致。');
 
 	const levels = model.log_level_choices();
 	assert.deepEqual(levels.map((c) => c.value), [ 'error', 'warn', 'notice', 'info', 'debug' ]);
@@ -843,7 +843,7 @@ test('T16.4 model: one stable pure feature entry with default off', () => {
 	const model = load_model();
 	const expected = [{
 		option: 'heatmap_enabled', section: 'stats', default: '0', title: '使用热力图',
-		description: '在概览页『流量与连接』里显示最近 90 天的每日代理流量与健康度（按月度额度着色）。关闭时不采样、不写历史，概览页与正式版一致。'
+		description: '在概览页『流量与连接』里显示最近 183 天的每日代理流量与健康度（按月度额度着色）。关闭时不采样、不写历史，概览页与正式版一致。'
 	}];
 	assert.deepEqual(model.experimental_features(), expected);
 	const first = model.experimental_features();

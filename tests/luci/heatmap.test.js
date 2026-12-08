@@ -185,25 +185,17 @@ test('heatmap: reply mapping — error and off', () => {
 	assert.deepEqual(vm, { state: 'off' }, 'the disabled reply hides the card');
 });
 
-test('T16.6 model: the grid is 5×18 = 90 cells — the last 90 days ending today, no leading blank', () => {
+test('T16.135 model: 183 dates ending today, newest top right without padding dates', () => {
 	const model = dashboardModel();
-	const vm = model.heatmap_view({ ok: true, enabled: true, days: [
-		{ date: '2026-08-04', tx: 1, rx: 0, observed: 60, healthy: 60 },
-		...weekReply().days,
-		{ date: '2026-11-01', tx: 100, rx: 0, observed: 60, healthy: 60 }
-	] }, '2026-11-01');
-
+	const first = new Date(parse_local('2026-11-01') - 182 * 86400000).toISOString().slice(0, 10);
+	const vm = model.heatmap_view(history([entry(first, 1), ...weekReply().days, entry('2026-11-01', 100)]), '2026-11-01');
 	assert.equal(vm.state, 'ok');
-	assert.equal(vm.cells.length, 90, '5 rows × 18 columns of cells');
-	assert.equal(vm.cells[0].date, '2026-08-04',
-		'the window opens on the 89th day before today — no leading blank cell');
-	assert.equal(vm.cells[88], null, '2026-10-31 has no entry in this sample and stays blank');
-	/* Zero-based row-major layout: index 89 is row 4, column 17 —
-	   the fifth row's bottom-right corner holds today. */
-	assert.equal(model.heatmap_columns, 18);
-	assert.equal(Math.floor(89 / model.heatmap_columns), 4);
-	assert.equal(89 % model.heatmap_columns, 17);
-	assert.equal(vm.cells[89].date, '2026-11-01', 'today is the bottom-right cell');
+	assert.equal(vm.cells.length, 183);
+	assert.equal(vm.cells[0].date, first, 'the window opens 182 days before today');
+	assert.equal(vm.cells[181], null, '2026-10-31 has no entry and stays blank');
+	assert.equal(vm.cells[182].date, '2026-11-01');
+	assert.deepEqual(model.heatmap_position(182), { row: 1, column: 27 });
+	assert.deepEqual(model.heatmap_position(181), { row: 7, column: 26 });
 });
 
 test('heatmap: no history still yields the full grid of blank cells', () => {
@@ -211,7 +203,7 @@ test('heatmap: no history still yields the full grid of blank cells', () => {
 	const vm = model.heatmap_view({ ok: true, enabled: true, days: [] }, '2026-11-01');
 
 	assert.equal(vm.state, 'ok');
-	assert.equal(vm.cells.length, 90);
+	assert.equal(vm.cells.length, 183);
 	assert.ok(vm.cells.every((cell) => cell === null), 'every cell is blank');
 });
 
@@ -219,51 +211,33 @@ test('heatmap: days without entries stay blank, wherever they fall in the grid',
 	const model = dashboardModel();
 	const vm = model.heatmap_view(weekReply(), '2026-11-01');
 
-	/* Data spans 2026-10-26..10-29, i.e. cell indices 83..86 of the 90-day
-	   window that starts on 2026-08-04. */
-	assert.equal(vm.cells[83].date, '2026-10-26');
-	assert.equal(vm.cells[84], null, '2026-10-27 has no entry and stays blank');
-	assert.equal(vm.cells[85].date, '2026-10-28');
-	assert.equal(vm.cells[86].date, '2026-10-29');
-	assert.equal(vm.cells[87], null);
-	assert.equal(vm.cells[88], null, 'past days without data are blank, not zero-filled');
-	assert.equal(vm.cells[89], null, '2026-11-01 itself has no entry and stays blank');
+	assert.equal(vm.cells[176].date, '2026-10-26');
+	assert.equal(vm.cells[177], null, '2026-10-27 has no entry and stays blank');
+	assert.equal(vm.cells[178].date, '2026-10-28');
+	assert.equal(vm.cells[179].date, '2026-10-29');
+	assert.equal(vm.cells[180], null);
+	assert.equal(vm.cells[181], null, 'past days without data are blank, not zero-filled');
+	assert.equal(vm.cells[182], null, 'today itself has no entry and stays blank');
 });
 
-test('heatmap: short and long histories both render the full 90-day window', () => {
+test('heatmap: short, legacy 90, full 183 and oversized 184 histories keep a fixed calendar window', () => {
 	const model = dashboardModel();
-	const day = (i) => {
-		const d = new Date(Date.UTC(2026, 7, 4) + i * 86400000);
-		const part = (n) => String(n).padStart(2, '0');
-		return d.getUTCFullYear() + '-' + part(d.getUTCMonth() + 1) + '-' + part(d.getUTCDate());
-	};
-	const entries = (n) => Array.from({ length: n }, (_, i) =>
-		({ date: day(i), tx: 1, rx: 0, observed: 60, healthy: 60 }));
-
-	/* 3 days and 90 consecutive days give the same full grid: the window never
-	   shrinks to the data span (docs/tasks/m12.md T12.7). */
-	for (const days of [ 3, 90 ]) {
-		const vm = model.heatmap_view({ ok: true, enabled: true, days: entries(days) }, '2026-11-01');
-		assert.equal(vm.cells.length, 90);
+	const day = i => new Date(Date.UTC(2026, 0, 1) + i * 86400000).toISOString().slice(0, 10);
+	for (const count of [3, 90, 183, 184]) {
+		const days = Array.from({ length: count }, (_, i) => entry(day(i), i));
+		const vm = model.heatmap_view(history(days), day(count - 1));
+		assert.equal(vm.cells.length, 183);
+		assert.equal(vm.cells.filter(Boolean).length, Math.min(count, 183));
+		assert.equal(vm.cells[182].date, day(count - 1));
+		if (count < 183) assert.ok(vm.cells.slice(0, 183 - count).every(c => c === null));
+		else {
+			assert.equal(vm.cells[0].date, day(count - 183));
+			for (let i = 1; i < 183; i++)
+				assert.equal(parse_local(vm.cells[i].date) - parse_local(vm.cells[i - 1].date), 86400000);
+		}
 	}
-	const full = model.heatmap_view({ ok: true, enabled: true, days: entries(90) }, '2026-11-01');
-	assert.equal(full.cells[0].date, '2026-08-04', 'the first cell is a date, not a leading blank');
-	assert.equal(full.cells[89].date, '2026-11-01');
-	assert.ok(full.cells.every(Boolean), 'a full 90-day history fills every cell');
-
-	/* The cells are consecutive calendar days ending today — the grid is
-	   continuous dates, not aligned to weeks (2026-08-04 is a Tuesday). */
-	for (let i = 1; i < full.cells.length; i++)
-		assert.equal((parse_local(full.cells[i].date) - parse_local(full.cells[i - 1].date)) / 86400000, 1,
-			`${full.cells[i - 1].date} -> ${full.cells[i].date} is consecutive`);
-
-	/* Entries older than the fixed window drop off. */
-	const sparse = [ day(0), day(1), ...Array.from({ length: 20 }, (_, i) => day(160 + i)) ];
-	const capped = model.heatmap_view({ ok: true, enabled: true,
-		days: sparse.map((date) => ({ date, tx: 1, rx: 0, observed: 60, healthy: 60 })) }, day(179));
-	assert.equal(capped.cells.length, 90);
-	assert.ok(capped.cells.filter(Boolean).every((cell) => cell.date >= day(90)),
-		'entries older than the shown 90 days drop off');
+	const sparse = model.heatmap_view(history([entry(day(0), 1), entry(day(1), 1), entry(day(199), 1)]), day(199));
+	assert.deepEqual(sparse.cells.filter(Boolean).map(c => c.date), [day(199)], 'old dates drop off, gaps are not zeros');
 });
 
 test('heatmap: future dates never render, invalid entries are skipped', () => {
@@ -294,7 +268,7 @@ function history(days = [], bytes = null) {
 }
 
 function cell(date, total, bytes) {
-	return dashboardModel().heatmap_view(history([ entry(date, total) ], bytes), date).cells[89];
+	return dashboardModel().heatmap_view(history([ entry(date, total) ], bytes), date).cells[182];
 }
 
 test('T16.5 model: six quota levels use left-closed boundaries', () => {
@@ -322,7 +296,7 @@ test('T16.7 model: eight equally spaced positive days split into four equal quan
 	for (const quota of [ undefined, null, { bytes: null } ]) {
 		const vm = dashboardModel().heatmap_view({ ...history(days), quota }, '2026-11-17');
 		assert.deepEqual(vm.cells.slice(-8).map((c) => c.level), [ 1, 1, 2, 2, 3, 3, 4, 4 ]);
-		assert.equal(vm.cells[89].tip.split('\n').length, 4, 'relative tooltip still omits quota share');
+		assert.equal(vm.cells[182].tip.split('\n').length, 4, 'relative tooltip still omits quota share');
 	}
 });
 
@@ -331,8 +305,8 @@ test('T16.7 model: n=0 keeps recorded zero at level zero and missing dates blank
 		entry('2026-11-14', 0), entry('2026-11-16', 0)
 	]), '2026-11-16');
 	assert.deepEqual(vm.cells.filter(Boolean).map((c) => c.level), [ 0, 0 ]);
-	assert.ok(vm.cells[89].tip, 'recorded zero has a tooltip');
-	assert.equal(vm.cells[88], null, 'absent record stays blank');
+	assert.ok(vm.cells[182].tip, 'recorded zero has a tooltip');
+	assert.equal(vm.cells[181], null, 'absent record stays blank');
 });
 
 test('T16.7 model: n=1 is level one; n=2 unequal days are levels one and three', () => {
@@ -354,15 +328,17 @@ test('T16.7 model: equal totals share the strictly-lower rank, all equal days st
 });
 
 test('T16.7 model: out-of-window entries affect neither n nor the strictly-lower rank', () => {
-	const days = [ entry('2026-08-19', 10), entry('2026-11-16', 20) ];
+	const first = new Date(parse_local('2026-11-16') - 182 * 86400000).toISOString().slice(0, 10);
+	const before = new Date(parse_local(first) - 86400000).toISOString().slice(0, 10);
+	const days = [ entry(first, 10), entry('2026-11-16', 20) ];
 	const model = dashboardModel();
 	const baseline = model.heatmap_view(history(days), '2026-11-16');
 	const vm = model.heatmap_view(history([
-		entry('2026-08-18', 1), entry('2026-08-17', 1e12), ...days,
+		entry(before, 1), entry('2025-01-01', 1e12), ...days,
 		entry('2026-11-17', 1)
 	]), '2026-11-16');
 	assert.deepEqual(vm, baseline, 'older and future entries must not change cells, levels or tooltips');
-	assert.equal(vm.cells[0].date, '2026-08-19', 'first window date still participates');
+	assert.equal(vm.cells[0].date, first, 'first window date still participates');
 	assert.deepEqual(vm.cells.filter(Boolean).map((c) => c.level), [ 1, 3 ]);
 });
 
@@ -370,12 +346,12 @@ test('T16.5 model: tooltip five lines and observed zero never changes traffic co
 	const vm = dashboardModel().heatmap_view(history([
 		entry('2026-11-16', 2e9, 86400, 70800)
 	], 30e9), '2026-11-16');
-	assert.deepEqual(vm.cells[89].tip.split('\n'), [ '2026-11-16',
+	assert.deepEqual(vm.cells[182].tip.split('\n'), [ '2026-11-16',
 		tr('Proxy traffic %s', '1.9 GB'), tr('Healthy share %s', '82% (70800/86400 ' + tr('seconds') + ')'),
 		tr('Observed %s', tr('%s days', 1)), tr('Daily quota share %s', '200%') ]);
 	const unobserved = dashboardModel().heatmap_view(history([
 		entry('2026-11-16', 2e9, 0, 0)
-	], 30e9), '2026-11-16').cells[89];
+	], 30e9), '2026-11-16').cells[182];
 	assert.equal(unobserved.level, 5);
 	assert.equal(unobserved.tip.split('\n')[2], tr('Healthy share %s', '—'));
 	assert.equal('health' in unobserved, false, 'health has no visual encoding');
@@ -409,16 +385,16 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	assert.deepEqual(view.trafficLive.children.map((n) => n.tag), [ 'table', 'div' ]);
 	assert.equal(view.heatmapContainer.children[0].attrs.class, 'ap-heat-caption');
 	assert.equal(view.heatmapContainer.children[2], view.heatmapGridNode);
-	assert.equal(view.heatmapContainer.children.length, 4);
+	assert.equal(view.heatmapContainer.children.length, 5);
 	const caption = view.heatmapContainer.children[0];
-	assert.deepEqual(caption.children.map((n) => n.tag), [ 'span', 'span' ]);
+	assert.deepEqual(caption.children.map((n) => n.tag), [ 'span', 'select' ]);
 	assert.equal(caption.children[0].children[0].children.at(-1), view.quotaControl);
 	assert.equal(caption.children[0].textContent.startsWith(tr('Monthly quota')), true);
 	assert.equal(caption.children[0].children.at(-1), view.heatmapInfo, 'neutral info sits directly after quota');
-	assert.equal(caption.children[1], view.heatmapSettings);
+	assert.equal(caption.children[1], view.heatmapPalette);
 	assert.equal(view.heatmapCaption, undefined, 'no separate title line');
-	const clearActions = findAll(view.heatmapContainer, 'button').filter(n => n !== view.heatmapSettingsButton);
-	assert.equal(clearActions.length, 1, 'only draft-clear and display actions, no quota submit button');
+	const clearActions = findAll(view.heatmapContainer, 'button');
+	assert.equal(clearActions.length, 1, 'only draft-clear, no display or quota submit button');
 	assert.equal(clearActions[0].getAttribute('aria-label'), tr('Clear input'));
 	assert.equal(clearActions[0].hidden, true);
 	assert.equal(clearActions[0].disabled, true);
@@ -428,13 +404,11 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	assert.ok(view.heatmapCells.every((n) => n.attrs.title === undefined));
 	assert.equal(view.quotaSelect.children.length, 7);
 	const css = view.heatmapStyle.textContent;
-	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\)/);
-	assert.equal(view.heatmapContainer.attrs.style, 'width:805px'); // Fixture stores 25px.
-	for (const pattern of [ /grid-template-rows:repeat\(7, minmax\(0, 1fr\)\); gap:5px; width:100%/,
-		/aspect-ratio:1; border-radius:3px/,
-		/\.ap-heat-wrap \{ flex:0 1 auto; max-width:100%; min-width:0; overflow-wrap:anywhere/,
-		/flex-wrap:wrap; min-width:0/,
-		/\.ap-heat-caption > \*, \.ap-heat-settings label \{ min-width:0; max-width:100%/,
+	for (const pattern of [ /grid-template-columns:repeat\(27, 18px\); grid-template-rows:repeat\(7, 18px\); gap:5px; width:616px/,
+		/width:18px; height:18px; border-radius:3px/,
+		/\.ap-heat-wrap \{ flex:0 0 auto; width:616px; max-width:100%; min-width:0; overflow-x:auto/,
+		/\.ap-heat-caption \{[^}]*width:616px; box-sizing:border-box/,
+		/\.ap-heat-palette \{ width:auto; margin:0 0 0 auto; flex-shrink:0/,
 		/\.ap-quota-control \{[^}]*min-width:0; max-width:100%/,
 		/\.ap-traffic-live \{ flex:1 1 auto; min-width:0/,
 		/gap:1.5em; align-items:flex-start; flex-wrap:wrap/,
@@ -578,8 +552,8 @@ test('T16.5 view: history failure keeps last grid, shows error below grid and wa
 	await view.fetchRefresh();
 	assert.equal(view.heatmapGridNode, grid);
 	assert.deepEqual(view.heatmapCells.map((n) => n.attrs.title), tips);
-	assert.equal(view.heatmapContainer.children.at(-1), view.historyErrorNode);
-	assert.equal(view.heatmapContainer.children.at(-2), view.heatmapGridNode);
+	assert.equal(view.heatmapContainer.children[3], view.historyErrorNode);
+	assert.equal(view.heatmapContainer.children[2], view.heatmapGridNode);
 	assert.equal(view.historyErrorNode.textContent, tr('Reading the usage history failed (%s)', 'TIMEOUT'));
 	assert.equal(warns.length, 1);
 	const fresh = await mounted({ stats_history: { ok: false, code: 'RPC_FAILED' } });
@@ -673,9 +647,9 @@ test('T16.5 view: Escape restores preset or custom without RPC and blur commits 
 });
 
 test('T16.7 model: relative levels stay in zero through four for every window population, never red', () => {
-	const start = parse_local('2026-08-19');
-	for (let n = 0; n <= 90; n++) {
-		const days = Array.from({ length: 90 }, (_, i) => entry(
+	const start = parse_local('2026-11-16') - 182 * 86400000;
+	for (let n = 0; n <= 183; n++) {
+		const days = Array.from({ length: 183 }, (_, i) => entry(
 			new Date(start + i * 86400000).toISOString().slice(0, 10), i < n ? 2 ** (i % 40) : 0));
 		const vm = dashboardModel().heatmap_view(history(days), '2026-11-16');
 		assert.ok(vm.cells.every((c) => [ 0, 1, 2, 3, 4 ].includes(c.level)), 'n=' + n);
@@ -747,13 +721,11 @@ test('T16.135: display defaults and invalid or legacy preferences are safe', () 
 	for (const value of [null, undefined, {}, 'legacy', { count: 0, size: -1, palette: 'dark' },
 		{ count: 1000000, size: Infinity }, { count: '189', size: '25' },
 		{ count: 7, size: 13 }, { count: 188, size: 24 }, { count: 189.5, size: 25.5 }])
-		assert.deepEqual(model.heatmap_options(value), { count: 183, size: 18, palette: 'mono' });
-	assert.deepEqual(model.heatmap_sizes, [12, 18, 25, 32, 40]);
-	for (const count of [7, 28, 90, 183, 189, 365, '365', null])
-		assert.deepEqual(model.heatmap_options({ count, size: 25, palette: 'multi' }),
-			{ count: 183, size: 25, palette: 'multi' }, 'old count is ignored');
-	for (let size = 12; size <= 40; size++)
-		assert.equal(model.heatmap_options({ size }).size, model.heatmap_sizes.includes(size) ? size : 18);
+		assert.deepEqual(model.heatmap_options(value), { palette: 'mono' });
+	for (const count of [7, 90, 183, 365, null])
+		for (const size of [12, 18, 25, 40, '40', null])
+			assert.deepEqual(model.heatmap_options({ count, size, palette: 'multi' }),
+				{ palette: 'multi' }, 'old count and size are ignored');
 });
 
 test('T16.135: 183 dates cross columns and months without six padding dates', () => {
@@ -763,19 +735,19 @@ test('T16.135: 183 dates cross columns and months without six padding dates', ()
 		const days = Array.from({ length: 90 }, (_, i) => entry(
 			new Date(parse_local(today) - (89 - i) * 86400000).toISOString().slice(0, 10), i * 1e6));
 		const future = new Date(parse_local(today) + 86400000).toISOString().slice(0, 10);
-		const vm = model.heatmap_view(history([...days, entry(future, 1e12)], 30e9), today, count);
+		const vm = model.heatmap_view(history([...days, entry(future, 1e12)], 30e9), today);
 		const legacy = model.heatmap_view(history(days, 30e9), today);
 		assert.equal(vm.cells.length, count);
 		const positions = new Set();
 		vm.cells.forEach((cell, i) => {
-			const p = model.heatmap_position(i, count);
+			const p = model.heatmap_position(i);
 			assert.ok(p.row >= 1 && p.row <= 7 && p.column >= 1 && p.column <= Math.ceil(count / 7));
 			positions.add(p.row + ':' + p.column);
 			if (cell) {
 				const expected = new Date(parse_local(today) - (count - 1 - i) * 86400000).toISOString().slice(0, 10);
 				assert.equal(cell.date, expected);
 				assert.equal(cell.tip.split('\n')[0], expected);
-				assert.deepEqual(cell, legacy.cells[i - 93], 'date, tooltip and quota level match the collected window');
+				assert.deepEqual(cell, legacy.cells[i], 'date, tooltip and quota level match the collected window');
 			}
 		});
 		assert.equal(positions.size, count);
@@ -795,36 +767,33 @@ test('T16.135: default 27×7 grid, saved settings, both palettes and poll identi
 	view.render(await view.load());
 	await view.initialRequest;
 	assert.equal(view.heatmapCells.length, 183);
-	const model = dashboardModel();
 	assert.equal(view.heatmapCount, undefined);
-	assert.deepEqual(view.heatmapSize.children.map(n => n.attrs.value), model.heatmap_sizes.map(String));
-	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\)/);
-	assert.equal(view.heatmapContainer.attrs.style, 'width:616px');
-	assert.equal(view.heatmapSize.value, '18');
+	assert.equal(view.heatmapSize, undefined);
+	assert.equal(view.heatmapSettingsButton, undefined);
+	assert.equal(view.heatmapSettingsPanel, undefined);
+	assert.match(view.heatmapStyle.textContent, /grid-template-columns:repeat\(27, 18px\)/);
 	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
 	assert.equal(view.heatmapCells[182].attrs.style, 'grid-row:1; grid-column:27');
 	assert.equal(view.heatmapCells[181].attrs.style, 'grid-row:7; grid-column:26');
 	assert.match(view.heatmapCells[182].attrs.title, /^2026-11-16\n/);
 	assert.ok(view.heatmapCells.slice(0, 182).every(n => n.attrs.title === undefined));
 	assert.equal(view.heatmapCells.filter(n => /grid-column:27$/.test(n.attrs.style)).length, 1);
-	const controls = [view.quotaInput, view.quotaSelect, view.heatmapSize, view.heatmapPalette];
+	const controls = [view.quotaInput, view.quotaSelect, view.heatmapPalette];
 	const before = calls.length;
 	const originalCells = [...view.heatmapCells];
-	view.heatmapSize.value = '25';
 	view.heatmapPalette.value = 'multi';
 	view.heatmapPalette.attrs.change();
 	assert.equal(view.heatmapCells.length, 183);
-	assert.equal(view.heatmapContainer.attrs.style, 'width:805px');
 	originalCells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
 	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap');
-	assert.deepEqual(view.readHeatmapOptions(), { count: 183, size: 25, palette: 'multi' });
+	assert.deepEqual(view.readHeatmapOptions(), { palette: 'multi' });
 	assert.equal(calls.length, before, 'display settings never write UCI, quota or service');
 	const tip = view.heatmapCells[182].attrs.title;
 	const cells = [...view.heatmapCells];
 	view.heatmapPalette.value = 'mono';
 	view.heatmapPalette.attrs.change();
 	await view.fetchRefresh();
-	assert.deepEqual([view.quotaInput, view.quotaSelect, view.heatmapSize, view.heatmapPalette], controls);
+	assert.deepEqual([view.quotaInput, view.quotaSelect, view.heatmapPalette], controls);
 	cells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
 	assert.equal(view.heatmapCells[182].attrs.title, tip, 'palette never changes traffic or tooltip');
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saved in this browser.'));
@@ -836,17 +805,17 @@ test('T16.135: storage write failure keeps last rendered settings and reports fa
 		replies: { stats_history: history() } });
 	view.render(await view.load());
 	await view.initialRequest;
-	view.heatmapSize.value = '40';
-	view.heatmapSize.attrs.change();
+	view.heatmapPalette.value = 'multi';
+	view.heatmapPalette.attrs.change();
 	assert.equal(view.heatmapCells.length, 183);
-	assert.equal(view.heatmapContainer.attrs.style, 'width:616px');
-	assert.equal(view.heatmapOptions.size, 18);
+	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
+	assert.deepEqual(view.heatmapOptions, { palette: 'mono' });
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saving display settings failed.'));
-	assert.equal(view.heatmapSettingsStatus.className, 'ap-heat-status ap-heat-error', 'failure stays visible in the panel');
+	assert.equal(view.heatmapSettingsStatus.className, 'ap-heat-status ap-heat-error', 'failure stays visible below the grid');
 });
 
 for (const language of ['en', 'zh']) {
-	test('T16.135 toolbar: ' + language + ' overlay, hint, keyboard, touch and stable flow contract', async () => {
+	test('T16.135 toolbar: ' + language + ' direct palette, fixed squares, exact hint and stable flow contract', async () => {
 		const previousTranslate = globalThis._;
 		const translate = language === 'zh' ? tr : s => s;
 		globalThis._ = translate;
@@ -855,26 +824,26 @@ for (const language of ['en', 'zh']) {
 				state: { heatmap: '1' }, replies: { stats_history: history() } });
 			view.render(await view.load());
 			await view.initialRequest;
-			const button = view.heatmapSettingsButton, panel = view.heatmapSettingsPanel;
+			const select = view.heatmapPalette;
 			const toolbar = view.heatmapContainer.children[0];
 			const grid = view.heatmapGridNode, table = view.trafficTable;
 			const cells = [...view.heatmapCells];
 			const flowNodes = [...view.heatmapContainer.children];
 			const gridStyle = grid.attrs.style;
-			assert.equal(button.textContent, translate('Display'));
-			assert.equal(button.tag, 'button', 'native Enter/Space activation, not a click-only span');
-			assert.equal(button.attrs.type, 'button');
-			assert.equal(button.attrs['aria-controls'], panel.attrs.id);
-			assert.equal(panel.hidden, true);
-			assert.deepEqual(findAll(panel, 'label').map(n => n.children[0].textContent),
-				[translate('Size'), translate('Colour scale')]);
+			assert.equal(select.tag, 'select');
+			assert.equal(toolbar.children.at(-1), select);
+			assert.equal(select.attrs['aria-label'], translate('Colour scale'));
+			assert.deepEqual(select.children.map(n => n.textContent), [translate('Monochrome'), translate('Multicolour')]);
+			assert.equal(view.heatmapSettingsButton, undefined);
+			assert.equal(view.heatmapSettingsPanel, undefined);
+			assert.equal(view.heatmapSize, undefined);
 			assert.equal(findAll(view.heatmapContainer, 'details').length, 0);
 			assert.equal(view.heatmapSettingsStatus.attrs.role, 'status');
 			assert.equal(view.heatmapSettingsStatus.attrs['aria-live'], 'polite');
 
 			const info = view.heatmapInfo;
 			assert.equal(info.attrs['aria-label'], translate('Heatmap information'));
-			assert.equal(info.attrs.title, translate('183 days · More intense = more usage. History retains 90 days; missing dates stay blank.'));
+			assert.equal(info.attrs.title, translate('Retains the last 183 days of history. More intense colour means more usage; missing dates stay blank.'));
 			assert.equal(info.children[0].textContent, 'ⓘ', 'neutral existing hint glyph');
 			info.emit({ type: 'focus' });
 			assert.equal(info.attrs['aria-expanded'], 'true');
@@ -886,37 +855,21 @@ for (const language of ['en', 'zh']) {
 			info.emit({ type: 'blur' });
 			assert.equal(info.attrs['aria-expanded'], 'false');
 
-			button.focus();
-			button.emit('click');
-			assert.equal(panel.hidden, false);
-			assert.equal(button.attrs['aria-expanded'], 'true');
-			assert.equal(windowListeners.get('pointerdown').size, 1);
-			view.heatmapSize.focus();
-			assert.equal(panel.hidden, false, 'Tab into the controls keeps it open');
-			emitWindow('pointerdown', { target: view.heatmapPalette, pointerType: 'touch' });
-			assert.equal(panel.hidden, false, 'touch inside does not dismiss controls');
-			view.heatmapSize.emit({ type: 'keydown', key: 'Escape', bubbles: true });
-			assert.equal(panel.hidden, true);
-			assert.equal(modalDocument.activeElement, button, 'Escape restores trigger focus');
-			assert.equal(windowListeners.get('pointerdown').size, 0);
-
-			button.emit('click');
-			emitWindow('pointerdown', { target: grid, pointerType: 'touch' });
-			assert.equal(panel.hidden, true, 'outside touch closes without needing focus');
-			button.emit('click');
-			button.emit('click');
-			assert.equal(panel.hidden, true, 'trigger always remains available to close');
-			button.emit('click');
-			view.quotaSelect.focus();
-			assert.equal(panel.hidden, true, 'Tab out dismisses without trapping focus');
-			assert.equal(windowListeners.get('pointerdown').size, 0);
-
-			// This DOM double has no geometry: assert the out-of-flow contract,
-			// not fabricated y coordinates. Real browser y checks remain external.
+			if (language === 'zh') assert.equal(info.attrs.title, '保留近 183 天历史，颜色越浓用量越大，缺失日期留空。');
+			select.focus();
+			select.value = 'multi';
+			select.emit('change');
+			assert.equal(modalDocument.activeElement, select, 'native selector retains keyboard focus');
+			assert.deepEqual(view.readHeatmapOptions(), { palette: 'multi' });
+			assert.equal(windowListeners.get('pointerdown')?.size ?? 0, 0, 'no obsolete outside listener');
+			// The DOM double has no layout engine: check fixed geometry/scroll contracts, not fabricated pixel coordinates.
 			const css = view.heatmapStyle.textContent;
-			assert.match(css, /\.ap-heat-caption \{ position:relative;/);
-			assert.match(css, /\.ap-heat-panel \{ position:absolute; top:100%; left:0;[^}]*max-width:100%; max-height:60vh; overflow:auto/);
-			assert.match(css, /\.ap-heat-panel\[hidden\] \{ display:none!important/);
+			assert.match(css, /\.ap-heat-caption \{[^}]*width:616px/);
+			assert.match(css, /\.ap-heat-grid \{[^}]*width:616px/);
+			assert.match(css, /\.ap-heat-palette \{[^}]*margin:0 0 0 auto/);
+			assert.match(css, /overflow-x:auto/);
+			assert.match(css, /\.ap-heat-cell \{ width:18px; height:18px/);
+			assert.doesNotMatch(css, /ap-heat-panel|ap-heat-display|ap-heat-settings/);
 			assert.match(css, /\.ap-heat-info \{ position:static!important/);
 			assert.match(css, /\.ap-heat-info > span \{[^}]*max-width:100%!important/);
 			assert.match(css, /\.ap-heat-status:not\(\.ap-heat-error\) \{ position:absolute;/);
@@ -927,11 +880,10 @@ for (const language of ['en', 'zh']) {
 			assert.equal(grid.attrs.style, gridStyle);
 			assert.equal(view.trafficTable, table);
 			cells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
-			button.emit('click');
 			state.heatmap = '0';
 			await view.fetchRefresh();
-			assert.equal(panel.hidden, true);
-			assert.equal(windowListeners.get('pointerdown').size, 0, 'disabling cleans up outside listener');
+			assert.equal(view.heatmapContainer.children.length, 0);
+			assert.equal(windowListeners.get('pointerdown')?.size ?? 0, 0);
 		}
 		finally {
 			globalThis._ = previousTranslate;
