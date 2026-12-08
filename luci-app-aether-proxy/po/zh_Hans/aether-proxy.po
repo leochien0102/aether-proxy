@@ -3075,10 +3075,6 @@ msgid "Custom…"
 msgstr "自定义…"
 
 msgctxt "aether-proxy"
-msgid "Last 90 days · Redder = more usage"
-msgstr "近 90 天 · 越红 = 用量越大"
-
-msgctxt "aether-proxy"
 msgid "Monthly quota"
 msgstr "月额度"
 

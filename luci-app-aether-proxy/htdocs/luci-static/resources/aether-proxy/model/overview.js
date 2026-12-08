@@ -762,17 +762,19 @@ return baseclass.extend({
 		return d.getFullYear() + '-' + part(d.getMonth() + 1) + '-' + part(d.getDate());
 	},
 
-	/* docs/design/b25-quota-heatmap-20261116 §4–6: 90 consecutive days,
-	   row-major in 18 columns; quota uses each date's own calendar month. */
+	/* Legacy layout metadata; the view now places dates bottom-right, then up
+	   and left in seven-row columns. Quota uses each date's calendar month. */
 	heatmap_columns: 18,
+
+	heatmap_counts: [28, 49, 90, 140, 189, 280, 365],
+	heatmap_sizes: [12, 18, 25, 32, 40],
 
 	// Display preferences only: the collector still retains 90 local dates.
 	heatmap_options: function(value) {
 		const v = value && typeof value === 'object' ? value : {};
-		const integer = (n, min, max, fallback) => Number.isInteger(n) && n >= min && n <= max ? n : fallback;
 		return {
-			count: integer(v.count, 7, 365, 189),
-			size: integer(v.size, 12, 40, 25),
+			count: this.heatmap_counts.includes(v.count) ? v.count : 189,
+			size: this.heatmap_sizes.includes(v.size) ? v.size : 25,
 			palette: v.palette === 'multi' ? 'multi' : 'mono'
 		};
 	},
@@ -805,7 +807,7 @@ return baseclass.extend({
 
 		/* An unparseable today falls back to the newest entry, so the window
 		   still covers the data; with neither, every cell is blank anyway and
-		   the anchor only picks which blank 90 days are shown. */
+		   the anchor only picks which blank display dates are shown. */
 		const anchor = today_day ?? entries[entries.length - 1]?.day
 			?? parse_date('1970-01-01');
 		const first = add_days(anchor, -(count - 1));
