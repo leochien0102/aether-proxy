@@ -23,11 +23,17 @@ def check(name, condition):
 
 # The child signals readiness only after flock succeeds; the CLI cannot race lock acquisition.
 HOLDER = '''
-import fcntl, sys, time
+import fcntl, json, os, sys, time
 with open(sys.argv[1], 'a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     print('locked', flush=True)
-    if sys.argv[2] == 'forever':
+    if sys.argv[2] == 'handshake':
+        print(json.dumps({'holder_pid': os.getpid(), 'hold_ready': time.monotonic()}), flush=True)
+        assert sys.stdin.readline() == 'release\\n'
+        before = time.monotonic()
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        print(json.dumps({'unlock_before': before, 'unlock_after': time.monotonic()}), flush=True)
+    elif sys.argv[2] == 'forever':
         sys.stdin.readline()
     else:
         time.sleep(float(sys.argv[2]))
@@ -115,11 +121,80 @@ with tempfile.TemporaryDirectory(prefix='.cleanup-wait-', dir=ROOT / 'tests/cli'
 				and 1.8 <= elapsed < 4.5 and busy_events() == [] and cleaned())
 			print(f'INFO  T9.25 cleanup: release-after-2s elapsed {elapsed:.2f}s', flush=True)
 
-	seed()
-	with hold_lock(lock, 0.2):
-		result, elapsed = invoke('--wait', '5')
-		check('released lock is retried at the next one-second tick',
-			result.returncode == 0 and 0.9 <= elapsed < 1.9 and busy_events() == [] and cleaned())
+	# Observe real flock results in a private module copy, never a production hook.
+	# The holder remains locked until the parent has observed the first refusal.
+	observed = base / 'observed/aetherproxy'
+	observed.mkdir(parents=True)
+	trace = base / 'lock-attempts.jsonl'
+	source = (ROOT / 'aether-proxy/src/lib/sys.uc').read_text()
+	old = "\tif (!fp.lock('xn')) {\n\t\tlet detail = fs_err();"
+	new = """	let acquired = fp.lock('xn');
+	let observed_at = clock(true);
+	let detail = acquired ? null : fs_err();
+	let record = fs.open(%s, 'a');
+	if (record == null) die('cannot open fixture lock trace');
+	record.write(sprintf('%%J\\n', { acquired, at: observed_at[0] + observed_at[1] / 1000000000.0 }));
+	record.close();
+	if (!acquired) {""" % json.dumps(str(trace))
+	assert source.count(old) == 1, 'lock observer must match exactly one real flock call'
+	(observed / 'sys.uc').write_text(source.replace(old, new))
+	observed_command = [COMMAND[0], '-L', str(base / 'observed/*.uc'), *COMMAND[1:]]
+
+	def attempts():
+		return [json.loads(line) for line in trace.read_text().splitlines()]
+
+	print('INFO  T9.25 runner: ' + json.dumps({
+		'pid': os.getpid(), 'ppid': os.getppid(), 'python': sys.executable,
+		'command': COMMAND, 'cwd': os.getcwd(),
+		'clock': vars(time.get_clock_info('monotonic')),
+		'environment': {key: os.environ.get(key) for key in
+			('PATH', 'LD_LIBRARY_PATH', 'LC_ALL', 'TZ', 'SYSROOT', 'STUB_LOG')}
+	}), flush=True)
+	for startup_delay in (0, 0.3):
+		seed()
+		trace.write_text('')
+		with hold_lock(lock, 'handshake') as holder:
+			ready = json.loads(holder.stdout.readline())
+			# Deliberately delay exec, not the lock release, to regress slow CLI startup.
+			launcher = [sys.executable, '-c',
+				'import os,sys,time; time.sleep(float(sys.argv[1])); os.execv(sys.argv[2], sys.argv[2:])',
+				str(startup_delay), *observed_command]
+			started = time.monotonic()
+			with subprocess.Popen(launcher + ['cleanup', *options, '--wait', '5'], env=env,
+					stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as pending:
+				deadline = started + 10
+				while trace.stat().st_size == 0:
+					assert pending.poll() is None, 'CLI exited before first flock: ' + repr(pending.communicate())
+					assert time.monotonic() < deadline, 'no first flock observed'
+					time.sleep(0.001)
+				first = attempts()[0]
+				assert not first['acquired'], 'first flock must be refused while holder owns lock'
+				release_sent = time.monotonic()
+				holder.stdin.write('release\n')
+				holder.stdin.flush()
+				released = json.loads(holder.stdout.readline())
+				stdout, stderr = pending.communicate(timeout=12)
+				finished = time.monotonic()
+				records = attempts()
+				successes = [item for item in records if item['acquired']]
+				elapsed = successes[0]['at'] - first['at'] if successes else None
+				busy = busy_events()
+				did_clean = cleaned()
+				print('INFO  T9.25 tick: ' + json.dumps({
+					**ready, **released, 'cli_pid': pending.pid, 'startup_delay': startup_delay,
+					'invoke': started, 'release_sent': release_sent, 'finished': finished,
+					'attempts': records, 'rc': pending.returncode, 'elapsed': elapsed,
+					'invoke_elapsed': finished - started, 'startup_elapsed': first['at'] - started,
+					'busy': busy, 'cleaned': did_clean, 'stdout': stdout, 'stderr': stderr
+				}), flush=True)
+				check('released lock is retried at the next one-second tick'
+					+ f' (startup delay {startup_delay}s)',
+					pending.returncode == 0 and stdout == 'cleanup: ok\n' and stderr == ''
+					and elapsed is not None and 0.9 <= elapsed < 1.9
+					and len(records) == 2 and started <= first['at'] <= release_sent
+					and first['at'] <= released['unlock_before']
+					and released['unlock_after'] < successes[0]['at']
+					and busy == [] and did_clean)
 
 	seed()
 	with hold_lock(lock):
