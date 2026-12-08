@@ -189,11 +189,11 @@ config global 'main'
 | `node_timeout` | `3` | 节点 TCP 检测超时，秒 |
 | `node_concurrency` | `8` | |
 
-## `config stats 'stats'`（使用统计开关，B25，实验分支 `experiment/b25-heatmap`）
+## `config stats 'stats'`（使用统计开关）
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `heatmap_enabled` | bool | `0` | 是否记录每日代理流量与服务健康度，供概览页热力图使用（[b25-heatmap](b25-heatmap.md)）。开启后 monitor 在现有轮询内采样，跨天/停止时写 `/etc/aether-proxy/usage.json`（最近 90 天，0600）；历史经 `aether-proxy stats history` 与 rpcd `stats_history` 只读查询（[10](10-cli-luci.md)「Dashboard」）；关闭时不采样、不写文件、不提供历史（API 返回 `enabled:false` 且不打开 usage 文件），已有文件保留但停止更新，重新开启继续累计。与其他 bool 不同，本项取值**缺省、空、非 `1` 均视为关闭且不报错**（手改的坏值不允许让整个配置失效）；升级旧配置没有此段时按关闭处理，不自动开启。开关走普通配置的 apply/reload，不新增 rpcd 写接口 |
+| `heatmap_enabled` | bool | `0` | 是否记录每日代理流量与服务健康度，供「概览 → 流量与连接」使用；开关在「高级 → 实验性功能 → 使用热力图」。开启后 monitor 在现有轮询内采样，跨天/停止时写 `/etc/aether-proxy/usage.json`（最近 183 天，0600）；历史经 `aether-proxy stats history` 与 rpcd `stats_history` 只读查询（[10](10-cli-luci.md)「Dashboard」）；关闭时不采样、不写文件、不提供历史（API 返回 `enabled:false` 且不打开 usage 文件），已有文件保留但停止更新，重新开启继续累计。与其他 bool 不同，本项取值**缺省、空、非 `1` 均视为关闭且不报错**（手改的坏值不允许让整个配置失效）；升级旧配置没有此段时按关闭处理，不自动开启。开关走普通配置的 apply/reload，不新增 rpcd 写接口 |
 
 ## 文件
 
