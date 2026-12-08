@@ -77,7 +77,7 @@ const HEATMAP_CSS = [
 	'.ap-heat-panel { position:absolute; top:100%; left:0; z-index:20; box-sizing:border-box; '
 		+ 'width:18em; max-width:100%; max-height:60vh; overflow:auto; padding:0.5em; '
 		+ 'background:var(--background-color, Canvas); color:var(--text-color, CanvasText); '
-		+ 'border:1px solid currentColor; border-radius:0.25em; display:flex; flex-wrap:wrap; gap:0.5em }',
+		+ 'border:1px solid currentColor; border-radius:0.25em; display:flex; align-items:center; flex-wrap:wrap; gap:0.5em }',
 	'.ap-heat-panel[hidden] { display:none!important }',
 	'.ap-heat-panel select { width:auto; min-width:0; max-width:100% }',
 	'.ap-heat-status:not(.ap-heat-error) { position:absolute; width:1px; height:1px; padding:0; '
