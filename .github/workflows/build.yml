@@ -82,7 +82,7 @@ jobs:
     if: needs.detect.outputs.packages != ''
     name: packages · ${{ needs.detect.outputs.packages }} · ${{ matrix.sdk }} · ${{ matrix.package_arch }}
     runs-on: ubuntu-latest
-    # SDK archives have a separate bounded, visible download budget; retain the job ceiling.
+    # Use pinned, pre-initialized SDK images; retain the overall build ceiling.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -90,18 +90,22 @@ jobs:
         include:
           - sdk: 24.10.8
             arch: x86_64-24.10.8
+            sdk_image: ghcr.io/openwrt/sdk@sha256:b28d5e4087dbd3f815a8bf5440a11e54e6bbd3d7400c3729d872e7940a4a77c1
             package_arch: x86_64
             package_ext: ipk
           - sdk: 25.12.5
             arch: x86_64-25.12.5
+            sdk_image: ghcr.io/openwrt/sdk@sha256:e916b7cc555890bdc4725c926e139b888294f0c8f56561b88d8da3a6348616a2
             package_arch: x86_64
             package_ext: apk
           - sdk: 24.10.8
             arch: armsr-armv8-24.10.8
+            sdk_image: ghcr.io/openwrt/sdk@sha256:6e63408098ef89036bd7a49ff70101279affc4db212931a8d528b197f7a48681
             package_arch: aarch64_generic
             package_ext: ipk
           - sdk: 25.12.5
             arch: armsr-armv8-25.12.5
+            sdk_image: ghcr.io/openwrt/sdk@sha256:2f787eb8673ca6bd5b408154486590ad60770f3ac4e8a85de929cf3f76dbe24d
             package_arch: aarch64_generic
             package_ext: apk
     steps:
@@ -122,12 +126,13 @@ jobs:
             echo "- package arch: \`${{ matrix.package_arch }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Test SDK download fallback (offline)
+      - name: Test initialized SDK contract (offline)
         run: python3 tests/ci/test_sdk_download.py
 
       - name: Build OpenWrt packages
         env:
           ARCH: ${{ matrix.arch }}
+          SDK_IMAGE: ${{ matrix.sdk_image }}
           FEEDNAME: aetherproxy
           PACKAGES: ${{ needs.detect.outputs.packages }}
         run: bash tools/ci/build-sdk.sh
