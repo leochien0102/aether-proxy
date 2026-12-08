@@ -766,7 +766,25 @@ return baseclass.extend({
 	   row-major in 18 columns; quota uses each date's own calendar month. */
 	heatmap_columns: 18,
 
-	heatmap_view: function(reply, today) {
+	// Display preferences only: the collector still retains 90 local dates.
+	heatmap_options: function(value) {
+		const v = value && typeof value === 'object' ? value : {};
+		const integer = (n, min, max, fallback) => Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+		return {
+			count: integer(v.count, 7, 365, 189),
+			size: integer(v.size, 12, 40, 25),
+			palette: v.palette === 'multi' ? 'multi' : 'mono'
+		};
+	},
+
+	// Chronological cell index -> visual position, newest at bottom right.
+	heatmap_position: function(index, count) {
+		const age = count - 1 - index;
+		return { row: 7 - age % 7, column: Math.ceil(count / 7) - Math.floor(age / 7) };
+	},
+
+	heatmap_view: function(reply, today, count = HEATMAP_DAYS) {
+		count = Number.isInteger(count) && count >= 7 && count <= 365 ? count : HEATMAP_DAYS;
 		if (!reply || reply.ok === false)
 			return { state: 'error',
 				text: fmt(_('Reading the usage history failed (%s)', 'aether-proxy'),
@@ -790,14 +808,14 @@ return baseclass.extend({
 		   the anchor only picks which blank 90 days are shown. */
 		const anchor = today_day ?? entries[entries.length - 1]?.day
 			?? parse_date('1970-01-01');
-		const first = add_days(anchor, -(HEATMAP_DAYS - 1));
+		const first = add_days(anchor, -(count - 1));
 		const shown = entries.filter((entry) => entry.day >= first);
 		const totals = shown.map((entry) => entry.tx + entry.rx).filter((total) => total > 0)
 			.sort((a, b) => a - b);
 		const by_date = new Map(shown.map((entry) => [ entry.date, entry ]));
 		const quota = reply.quota?.bytes ?? null;
 		const cells = [];
-		for (let i = 0; i < HEATMAP_DAYS; i++) {
+		for (let i = 0; i < count; i++) {
 			const date = date_key(add_days(first, i));
 			const entry = by_date.get(date);
 			if (!entry) {

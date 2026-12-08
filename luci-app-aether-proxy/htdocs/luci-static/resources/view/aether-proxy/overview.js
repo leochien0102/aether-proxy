@@ -51,7 +51,7 @@ function switchFormat(text, ...args) {
    survive every refresh; only cell classes/titles and value text are patched. */
 const QUOTA_PRESETS = [ 50, 100, 200, 500, 1000 ];
 const HEATMAP_CSS = [
-	'.ap-traffic-columns { display:flex; gap:1.5em; align-items:flex-start; flex-wrap:nowrap }',
+	'.ap-traffic-columns { display:flex; gap:1.5em; align-items:flex-start; flex-wrap:wrap }',
 	'.ap-heat-wrap { flex:0 0 auto; max-width:100%; min-width:0; overflow-x:auto; '
 		+ '--ap-heat-void:#eef1f4; --ap-heat-0:#dbe7f3; --ap-heat-1:#9ec9e8; '
 		+ '--ap-heat-2:#74b3d8; --ap-heat-3:#f2c14e; --ap-heat-4:#ef8c3c; --ap-heat-5:#d9463f }',
@@ -67,10 +67,19 @@ const HEATMAP_CSS = [
 		+ 'align-items:center; background:Field; color:FieldText }',
 	'.ap-quota-control input { width:100%; min-width:0; box-sizing:border-box }',
 	'.ap-quota-control [hidden] { display:none }',
-	// 18 × 26px + 17 × 3px fixes the column width; five rows stay 142px tall without stretching.
-	'.ap-heat-grid { display:grid; grid-template-columns: repeat(18, minmax(0, 1fr)); gap:3px; '
-		+ 'width:519px; max-width:100% }',
-	'.ap-heat-cell { width:100%; aspect-ratio:1; border-radius:20% }',
+	'.ap-heat-grid { display:grid; gap:5px; max-width:100% }',
+	'.ap-heat-cell { width:100%; min-width:0; aspect-ratio:1; border-radius:3px }',
+	'.ap-heat-settings { margin-bottom:0.5em }',
+	'.ap-heat-settings > div { display:flex; flex-wrap:wrap; align-items:center; gap:0.5em }',
+	'.ap-heat-settings select { width:auto }',
+	// currentColor follows the active LuCI theme, rather than forcing a dark card.
+	'.ap-heat-mono { --ap-heat-void:color-mix(in srgb, currentColor 4%, transparent); '
+		+ '--ap-heat-0:color-mix(in srgb, currentColor 10%, transparent); '
+		+ '--ap-heat-1:color-mix(in srgb, currentColor 22%, transparent); '
+		+ '--ap-heat-2:color-mix(in srgb, currentColor 38%, transparent); '
+		+ '--ap-heat-3:color-mix(in srgb, currentColor 54%, transparent); '
+		+ '--ap-heat-4:color-mix(in srgb, currentColor 72%, transparent); '
+		+ '--ap-heat-5:currentColor }',
 	'.ap-heat-void { background:var(--ap-heat-void) }',
 	...[0, 1, 2, 3, 4, 5].map((n) => '.ap-heat-l' + n + ' { background:var(--ap-heat-' + n + ') }'),
 	'@media (max-width:719px) { .ap-traffic-columns { flex-direction:column; align-items:stretch } '
@@ -491,7 +500,7 @@ return view.extend({
 				return;
 			if (revision !== (this.quotaRevision ?? 0) && this.heatmapReply)
 				reply = { ...reply, quota: this.heatmapReply.quota };
-			const vm = model.heatmap_view(reply, model.heatmap_today(Date.now()));
+			const vm = model.heatmap_view(reply, model.heatmap_today(Date.now()), this.heatmapOptions.count);
 			if (vm.state === 'error') {
 				if (!this.heatmapFailed)
 					console.warn('aether-proxy: reading the usage history failed:', reply?.code ?? 'RPC_FAILED');
@@ -545,6 +554,51 @@ return view.extend({
 		return this.saveQuota(gb * 1e9);
 	},
 
+	readHeatmapOptions: function() {
+		try {
+			return model.heatmap_options(JSON.parse(window.localStorage.getItem('aether-proxy.heatmap')));
+		}
+		catch (e) {
+			console.warn('Unable to read heatmap preference:', e);
+			return model.heatmap_options(null);
+		}
+	},
+
+	saveHeatmapOptions: function() {
+		const options = model.heatmap_options({ count: +this.heatmapCount.value,
+			size: +this.heatmapSize.value, palette: this.heatmapPalette.value });
+		try {
+			window.localStorage.setItem('aether-proxy.heatmap', JSON.stringify(options));
+		}
+		catch (e) {
+			this.heatmapSettingsStatus.textContent = _('Saving display settings failed.', 'aether-proxy');
+			return;
+		}
+		this.heatmapOptions = options;
+		this.layoutHeatmap();
+		if (this.heatmapReply)
+			this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()), options.count);
+		this.updateHeatmap();
+		this.heatmapSettingsStatus.textContent = _('Saved in this browser.', 'aether-proxy');
+	},
+
+	layoutHeatmap: function() {
+		const { count, size, palette } = this.heatmapOptions;
+		const columns = Math.ceil(count / 7);
+		if (this.heatmapCells?.length !== count) {
+			this.heatmapCells = Array.from({ length: count }, (_, i) => {
+				const position = model.heatmap_position(i, count);
+				return E('div', { 'class': 'ap-heat-cell ap-heat-void',
+					style: 'grid-row:' + position.row + '; grid-column:' + position.column });
+			});
+			dom.content(this.heatmapGridNode, this.heatmapCells);
+		}
+		this.heatmapGridNode.setAttribute('style', 'grid-template-columns:repeat(' + columns
+			+ ', minmax(0, 1fr)); width:' + (columns * size + (columns - 1) * 5) + 'px');
+		this.heatmapContainer.className = 'ap-heat-wrap' + (palette === 'mono' ? ' ap-heat-mono' : '');
+		this.heatmapCaption.textContent = _('Last %s days · More intense = more usage', 'aether-proxy').replace('%s', count);
+	},
+
 	createHeatmap: function() {
 		this.quotaSelect = E('select', { change: () => {
 			// Even the first slow history reply must not overwrite user edits.
@@ -586,15 +640,37 @@ return view.extend({
 		}, [ quotaCell, ' ', _('GB', 'aether-proxy') ]);
 		this.quotaControl = E('span', { 'class': 'ap-quota-control' }, [ this.quotaSelect, this.quotaCustom ]);
 		this.quotaErrorNode = E('p', { hidden: true, style: this.colorStyle('warn') });
-		this.heatmapCells = Array.from({ length: 90 }, () => E('div', { 'class': 'ap-heat-cell ap-heat-void' }));
-		this.heatmapGridNode = E('div', { 'class': 'ap-heat-grid' }, this.heatmapCells);
+		this.heatmapGridNode = E('div', { 'class': 'ap-heat-grid' });
+		this.heatmapCaption = E('span');
+		const preference = (values, selected) => {
+			const select = E('select', { change: () => this.saveHeatmapOptions() },
+				values.map(([value, label]) => E('option', { value: String(value) }, [label])));
+			select.value = String(selected);
+			return select;
+		};
+		this.heatmapCount = preference([28, 49, 90, 140, 189, 280, 365].map(n => [n, String(n)]), this.heatmapOptions.count);
+		this.heatmapSize = preference([12, 18, 25, 32, 40].map(n => [n, n + ' px']), this.heatmapOptions.size);
+		this.heatmapPalette = preference([['mono', _('Monochrome', 'aether-proxy')],
+			['multi', _('Multicolour', 'aether-proxy')]], this.heatmapOptions.palette);
+		this.heatmapSettingsStatus = E('small', { 'aria-live': 'polite' });
+		const settings = E('details', { 'class': 'ap-heat-settings' }, [
+			E('summary', {}, [_('Heatmap display', 'aether-proxy')]),
+			E('div', {}, [
+				E('label', {}, [_('Cell count', 'aether-proxy'), ' ', this.heatmapCount]),
+				E('label', {}, [_('Cell size', 'aether-proxy'), ' ', this.heatmapSize]),
+				E('label', {}, [_('Colour scale', 'aether-proxy'), ' ', this.heatmapPalette]),
+				this.heatmapSettingsStatus
+			]),
+			E('small', {}, [_('History retains 90 days. Missing dates stay blank. Newest is at bottom right, then upwards and leftwards.', 'aether-proxy')])
+		]);
 		this.historyErrorNode = E('p', { hidden: true, style: this.colorStyle('warn') });
 		dom.content(this.heatmapContainer, [
 			E('div', { 'class': 'ap-heat-caption' }, [
 				E('label', {}, [ _('Monthly quota', 'aether-proxy'), ' ', this.quotaControl ]),
-				E('span', {}, [ _('Last 90 days · Redder = more usage', 'aether-proxy') ])
+				E('span', {}, [ this.heatmapCaption, settings ])
 			]), this.quotaErrorNode, this.heatmapGridNode, this.historyErrorNode
 		]);
+		this.layoutHeatmap();
 		this.quotaSynced = false;
 		this.quotaCommitted = null;
 	},
@@ -619,7 +695,7 @@ return view.extend({
 				this.heatmapReply = {
 					...(this.heatmapReply ?? { ok: true, enabled: true, days: [] }), quota: reply.quota
 				};
-				this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()));
+				this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()), this.heatmapOptions.count);
 				this.quotaCommitted = reply.quota.bytes;
 				this.quotaSelection(reply.quota.bytes);
 				this.quotaErrorNode.hidden = true;
@@ -652,7 +728,6 @@ return view.extend({
 				this.quotaSelection(vm.quota);
 				this.quotaSynced = true;
 			}
-			this.heatmapContainer.className = 'ap-heat-wrap';
 			vm.cells.forEach((cell, i) => {
 				const node = this.heatmapCells[i];
 				node.className = 'ap-heat-cell ' + (cell ? 'ap-heat-l' + cell.level : 'ap-heat-void');
@@ -1415,6 +1490,7 @@ return view.extend({
 		/* The raw UCI switch gates both the split layout and history reads.
 		   Controls and a neutral grid are mounted before asynchronous history. */
 		this.heatmapCfg = data.heatmap;
+		this.heatmapOptions = this.readHeatmapOptions();
 		this.heatmapGood = null;
 		this.heatmapError = null;
 		this.heatmapOff = false;
