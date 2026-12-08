@@ -64,8 +64,8 @@
 
 ### 硬依赖闭包与支持窗口
 
-[1.3.2-r2 候选版](releases/1.3.2-r2.md) 仅递增包修订号，沿用 1.3.2-r1 的核心依赖契约；候选版不代表稳定通道已经更新。
-核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗，当前为 **1.3.2 + 1.3.1**；1.3.0 及更早版本为 **manual-only**，不承诺通道直升。
+[1.3.3-r1](releases/1.3.3-r1.md) 的上一正式版为 1.3.2-r1；[1.3.2-r2](releases/1.3.2-r2.md) 为未发布草稿。
+核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗，当前为 **1.3.3 + 1.3.2**；1.3.1 及更早版本为 **manual-only**，不承诺通道直升。
 页面/RPC 的兼容与包安装的兼容是两件事：T9.39 中旧页面调用新后端成功，
 不代表旧更新器有能力安装新后端的硬依赖。
 
@@ -92,8 +92,9 @@
 
 | 客户端 | 路径 | 必须手工安装/核实的通道依赖 |
 |---|---|---|
+| 1.3.3 | direct | — |
 | 1.3.2 | direct | — |
-| 1.3.1 | direct | — |
+| 1.3.1 | manual-only | — |
 | 1.3.0 | manual-only | — |
 | 1.2.2 | manual-only | — |
 | 1.2.1 | manual-only | — |
@@ -108,7 +109,7 @@
 | 0.6.2 | manual-only | chinadns-ng |
 | 0.3.1 | manual-only | aether-xray, chinadns-ng |
 
-1.3.2、1.3.1 的契约已知包与 1.0.0 相同，都是四个 `UPDATE_PACKAGES` 加 `aether-dns`（前置事务管理，不加入更新页主列表）。1.3.0 及更早版本已滑出窗口，为 **manual-only**。
+1.3.3、1.3.2 的契约已知包与 1.0.0 相同，都是四个 `UPDATE_PACKAGES` 加 `aether-dns`（前置事务管理，不加入更新页主列表）。1.3.1 及更早版本已滑出窗口，为 **manual-only**。
 0.6.3 / 0.7.0 的冻结已知包仍是上述四个 `UPDATE_PACKAGES`。
 0.x 不能跨过迁移步骤直升 1.0.0：先满足手工前置并升级到 0.7.0，再由其前置事务升级到 1.0.0。
 **0.3.1 只认识 `xray-core` 和三个应用/页面包，不认识 `aether-xray`、
