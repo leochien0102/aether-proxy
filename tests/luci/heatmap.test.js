@@ -408,22 +408,26 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	assert.deepEqual(caption.children.map((n) => n.tag), [ 'label', 'span' ]);
 	assert.equal(caption.children[0].children.at(-1), view.quotaControl);
 	assert.equal(caption.children[0].textContent.startsWith(tr('Monthly quota')), true);
-	assert.equal(view.heatmapCaption.textContent, tr('Last %s days · More intense = more usage', 90));
+	assert.equal(view.heatmapCaption.textContent, tr('Last 183 days · More intense = more usage'));
 	const clearActions = findAll(view.heatmapContainer, 'button');
 	assert.equal(clearActions.length, 1, 'only the new draft-clear action, no quota submit button');
 	assert.equal(clearActions[0].getAttribute('aria-label'), tr('Clear input'));
 	assert.equal(clearActions[0].hidden, true);
 	assert.equal(clearActions[0].disabled, true);
 	assert.equal(clearActions[0].tabIndex, -1);
-	assert.equal(view.heatmapGridNode.children.length, 90);
+	assert.equal(view.heatmapGridNode.children.length, 183);
 	assert.ok(view.heatmapCells.every((n) => n.className === 'ap-heat-cell ap-heat-void'));
 	assert.ok(view.heatmapCells.every((n) => n.attrs.title === undefined));
 	assert.equal(view.quotaSelect.children.length, 7);
 	const css = view.heatmapStyle.textContent;
-	assert.match(view.heatmapGridNode.attrs.style, /repeat\(13, minmax\(0, 1fr\)\); width:385px/);
-	for (const pattern of [ /gap:5px; max-width:100%/,
-		/aspect-ratio:1; border-radius:3px/, /overflow-x:auto/,
-		/\.ap-heat-wrap \{ flex:0 0 auto; max-width:100%; min-width:0/,
+	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\)/);
+	assert.equal(view.heatmapContainer.attrs.style, 'width:805px'); // Fixture stores 25px.
+	for (const pattern of [ /grid-template-rows:repeat\(7, minmax\(0, 1fr\)\); gap:5px; width:100%/,
+		/aspect-ratio:1; border-radius:3px/,
+		/\.ap-heat-wrap \{ flex:0 1 auto; max-width:100%; min-width:0; overflow-wrap:anywhere/,
+		/flex-wrap:wrap; min-width:0/,
+		/\.ap-heat-caption > \*, \.ap-heat-settings, \.ap-heat-settings label \{ min-width:0; max-width:100%/,
+		/\.ap-quota-control \{[^}]*min-width:0; max-width:100%/,
 		/\.ap-traffic-live \{ flex:1 1 auto; min-width:0/,
 		/gap:1.5em; align-items:flex-start; flex-wrap:wrap/,
 		/\.ap-heat-caption \{ display:flex; align-items:center; justify-content:space-between/,
@@ -455,22 +459,22 @@ test('T16.5 view: polling preserves caption, dropdown, custom input, grid and ta
 	let total = 1e8;
 	const { view, calls } = await mounted({ stats_history: () => history([ entry('2026-11-16', total) ], bytes) });
 	const nodes = [ view.heatmapContainer.children[0], view.quotaSelect, view.quotaInput, view.quotaControl,
-		view.heatmapGridNode, view.heatmapCells[89], view.trafficTable, view.trafficValues.proxy.tx ];
+		view.heatmapGridNode, view.heatmapCells[182], view.trafficTable, view.trafficValues.proxy.tx ];
 	view.quotaSelect.value = 'custom';
 	view.quotaSelect.attrs.change();
 	view.quotaInput.value = '321';
-	const oldTip = view.heatmapCells[89].attrs.title;
+	const oldTip = view.heatmapCells[182].attrs.title;
 	total = 2e9;
 	t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12, 1).getTime());
 	const mark = htmlWriteMark();
 	await view.fetchRefresh();
 	const after = [ view.heatmapContainer.children[0], view.quotaSelect, view.quotaInput, view.quotaControl,
-		view.heatmapGridNode, view.heatmapCells[89], view.trafficTable, view.trafficValues.proxy.tx ];
+		view.heatmapGridNode, view.heatmapCells[182], view.trafficTable, view.trafficValues.proxy.tx ];
 	nodes.forEach((node, i) => assert.equal(after[i], node, 'strict node identity at index ' + i));
 	assert.equal(view.quotaSelect.value, 'custom');
 	assert.equal(view.quotaInput.value, '321', 'editing text is not overwritten');
-	assert.equal(view.heatmapCells[89].className, 'ap-heat-cell ap-heat-l5');
-	assert.notEqual(view.heatmapCells[89].attrs.title, oldTip);
+	assert.equal(view.heatmapCells[182].className, 'ap-heat-cell ap-heat-l5');
+	assert.notEqual(view.heatmapCells[182].attrs.title, oldTip);
 	assert.equal(calls.filter((m) => m === 'stats_history').length, 2, 'TTL expiry reads fresh history');
 	assert.ok(htmlWritesSince(mark).every((s) => !s.includes('2026-11-16') && !s.includes('200%')),
 		'dynamic tooltip never takes the HTML path');
@@ -503,11 +507,11 @@ test('T16.5 view: presets, custom endpoints and clear only write quota and recol
 		await view.quotaInput.attrs.keydown({ key: 'Enter', preventDefault() {} });
 		assert.deepEqual(requests.at(-1).params, { action: 'set', bytes: gb * 1e9 });
 	}
-	assert.equal(view.heatmapCells[89].className, 'ap-heat-cell ap-heat-l1');
+	assert.equal(view.heatmapCells[182].className, 'ap-heat-cell ap-heat-l1');
 	select.value = 'none';
 	await select.attrs.change();
 	assert.deepEqual(requests.at(-1).params, { action: 'clear' });
-	assert.equal(view.heatmapCells[89].className, 'ap-heat-cell ap-heat-l1');
+	assert.equal(view.heatmapCells[182].className, 'ap-heat-cell ap-heat-l1');
 	assert.ok(calls.every((m) => m === 'stats_quota'), 'no page refresh, service or UCI RPC');
 	assert.equal(view.quotaSelect, select);
 	assert.equal(view.quotaControl, control);
@@ -545,7 +549,7 @@ test('T16.5 view: invalid custom and failed write keep selection, input and prev
 	assert.equal(view.quotaErrorNode.hidden, false);
 	assert.equal(view.quotaSelect.value, 'custom');
 	assert.equal(view.quotaInput.value, '123');
-	assert.equal(view.heatmapCells[89].className, 'ap-heat-cell ap-heat-l5', 'recorded over-quota colour survives');
+	assert.equal(view.heatmapCells[182].className, 'ap-heat-cell ap-heat-l5', 'recorded over-quota colour survives');
 	assert.deepEqual(view.heatmapCells.map((n) => n.className), before);
 	assert.equal(view.heatmapGood.quota, 100e9);
 	assert.equal(view.quotaInput.disabled, false);
@@ -571,7 +575,7 @@ test('T16.5 view: history failure keeps last grid, shows error below grid and wa
 	assert.equal(view.historyErrorNode.textContent, tr('Reading the usage history failed (%s)', 'TIMEOUT'));
 	assert.equal(warns.length, 1);
 	const fresh = await mounted({ stats_history: { ok: false, code: 'RPC_FAILED' } });
-	assert.equal(fresh.view.heatmapCells.length, 90);
+	assert.equal(fresh.view.heatmapCells.length, 183);
 	assert.equal(fresh.view.historyErrorNode.hidden, false);
 });
 
@@ -580,7 +584,7 @@ test('T16.5 view: switch changes and backend disabled hide heatmap without repla
 	const table = h.view.trafficTable;
 	h.state.heatmap = '1';
 	await h.view.fetchRefresh();
-	assert.equal(h.view.heatmapCells.length, 90);
+	assert.equal(h.view.heatmapCells.length, 183);
 	assert.equal(h.view.trafficTable, table);
 	h.state.heatmap = '0';
 	h.calls.length = 0;
@@ -691,7 +695,7 @@ test('T16.8 view: 60000ms TTL skips five-second polls and refreshes today colour
 	const { view, calls } = await mounted({
 		stats_history: () => history([entry('2026-11-16', total)], 30e9)
 	});
-	const cell = view.heatmapCells[89], oldTip = cell.attrs.title;
+	const cell = view.heatmapCells[182], oldTip = cell.attrs.title;
 	assert.equal(cell.className, 'ap-heat-cell ap-heat-l1');
 	total = 2e9;
 	for (let elapsed = 5000; elapsed < 60000; elapsed += 5000) {
@@ -705,7 +709,7 @@ test('T16.8 view: 60000ms TTL skips five-second polls and refreshes today colour
 	now += 1;
 	await view.fetchRefresh();
 	assert.equal(calls.filter((m) => m === 'stats_history').length, 2, '60000ms expires');
-	assert.equal(view.heatmapCells[89], cell);
+	assert.equal(view.heatmapCells[182], cell);
 	assert.equal(cell.className, 'ap-heat-cell ap-heat-l5');
 	assert.notEqual(cell.attrs.title, oldTip);
 });
@@ -726,7 +730,7 @@ test('T16.8 view: local midnight bypasses TTL and only one history request stays
 	assert.equal(calls.filter((m) => m === 'stats_history').length, 2);
 	resolve(history([entry('2026-11-17', 123)]));
 	await reading;
-	assert.equal(view.heatmapGood.cells[89].date, '2026-11-17');
+	assert.equal(view.heatmapGood.cells[182].date, '2026-11-17');
 	assert.equal(view.heatmapRequest, null);
 });
 
@@ -735,25 +739,24 @@ test('T16.135: display defaults and invalid or legacy preferences are safe', () 
 	for (const value of [null, undefined, {}, 'legacy', { count: 0, size: -1, palette: 'dark' },
 		{ count: 1000000, size: Infinity }, { count: '189', size: '25' },
 		{ count: 7, size: 13 }, { count: 188, size: 24 }, { count: 189.5, size: 25.5 }])
-		assert.deepEqual(model.heatmap_options(value), { count: 189, size: 25, palette: 'mono' });
-	assert.deepEqual(model.heatmap_options({ count: 90, size: 18, palette: 'multi' }),
-		{ count: 90, size: 18, palette: 'multi' });
-	assert.deepEqual(model.heatmap_counts, [28, 49, 90, 140, 189, 280, 365]);
+		assert.deepEqual(model.heatmap_options(value), { count: 183, size: 18, palette: 'mono' });
 	assert.deepEqual(model.heatmap_sizes, [12, 18, 25, 32, 40]);
-	for (let count = 7; count <= 365; count++)
-		assert.equal(model.heatmap_options({ count }).count, model.heatmap_counts.includes(count) ? count : 189);
+	for (const count of [7, 28, 90, 183, 189, 365, '365', null])
+		assert.deepEqual(model.heatmap_options({ count, size: 25, palette: 'multi' }),
+			{ count: 183, size: 25, palette: 'multi' }, 'old count is ignored');
 	for (let size = 12; size <= 40; size++)
-		assert.equal(model.heatmap_options({ size }).size, model.heatmap_sizes.includes(size) ? size : 25);
-	assert.deepEqual(model.heatmap_options({ count: 49, size: 13 }), { count: 49, size: 25, palette: 'mono' });
-	assert.deepEqual(model.heatmap_options({ count: 8, size: 32 }), { count: 189, size: 32, palette: 'mono' });
+		assert.equal(model.heatmap_options({ size }).size, model.heatmap_sizes.includes(size) ? size : 18);
 });
 
-test('T16.135: cross-column calendar positions preserve dates, tooltip and levels for every count', () => {
+test('T16.135: 183 dates cross columns and months without six padding dates', () => {
 	const model = dashboardModel();
-	for (const count of [7, 28, 49, 90, 140, 189, 280, 365]) {
+	const count = model.heatmap_days;
+	for (const today of ['2026-11-16', '2027-01-01', '2028-03-01']) {
 		const days = Array.from({ length: 90 }, (_, i) => entry(
-			new Date(parse_local('2026-08-19') + i * 86400000).toISOString().slice(0, 10), i * 1e6));
-		const vm = model.heatmap_view(history([...days, entry('2026-11-17', 1e12)], 30e9), '2026-11-16', count);
+			new Date(parse_local(today) - (89 - i) * 86400000).toISOString().slice(0, 10), i * 1e6));
+		const future = new Date(parse_local(today) + 86400000).toISOString().slice(0, 10);
+		const vm = model.heatmap_view(history([...days, entry(future, 1e12)], 30e9), today, count);
+		const legacy = model.heatmap_view(history(days, 30e9), today);
 		assert.equal(vm.cells.length, count);
 		const positions = new Set();
 		vm.cells.forEach((cell, i) => {
@@ -761,17 +764,19 @@ test('T16.135: cross-column calendar positions preserve dates, tooltip and level
 			assert.ok(p.row >= 1 && p.row <= 7 && p.column >= 1 && p.column <= Math.ceil(count / 7));
 			positions.add(p.row + ':' + p.column);
 			if (cell) {
-				const expected = new Date(parse_local('2026-11-16') - (count - 1 - i) * 86400000).toISOString().slice(0, 10);
+				const expected = new Date(parse_local(today) - (count - 1 - i) * 86400000).toISOString().slice(0, 10);
 				assert.equal(cell.date, expected);
 				assert.equal(cell.tip.split('\n')[0], expected);
+				assert.deepEqual(cell, legacy.cells[i - 93], 'date, tooltip and quota level match the collected window');
 			}
 		});
 		assert.equal(positions.size, count);
-		assert.deepEqual(model.heatmap_position(count - 1, count), { row: 7, column: Math.ceil(count / 7) });
-		assert.deepEqual(model.heatmap_position(count - 7, count), { row: 1, column: Math.ceil(count / 7) });
-		if (count > 7)
-			assert.deepEqual(model.heatmap_position(count - 8, count), { row: 7, column: Math.ceil(count / 7) - 1 });
-		if (count > 90) assert.ok(vm.cells.slice(0, count - 90).every(c => c === null));
+		assert.deepEqual(model.heatmap_position(182), { row: 1, column: 27 });
+		assert.deepEqual(model.heatmap_position(181), { row: 7, column: 26 });
+		assert.deepEqual(model.heatmap_position(175), { row: 1, column: 26 });
+		assert.deepEqual(model.heatmap_position(174), { row: 7, column: 25 });
+		for (let row = 2; row <= 7; row++) assert.equal(positions.has(row + ':27'), false);
+		assert.ok(vm.cells.slice(0, 93).every(c => c === null));
 	}
 });
 
@@ -781,34 +786,39 @@ test('T16.135: default 27×7 grid, saved settings, both palettes and poll identi
 		replies: { stats_history: history([entry('2026-11-16', 123)]) } });
 	view.render(await view.load());
 	await view.initialRequest;
-	assert.equal(view.heatmapCells.length, 189);
+	assert.equal(view.heatmapCells.length, 183);
 	const model = dashboardModel();
-	assert.deepEqual(view.heatmapCount.children.map(n => n.attrs.value), model.heatmap_counts.map(String));
+	assert.equal(view.heatmapCount, undefined);
 	assert.deepEqual(view.heatmapSize.children.map(n => n.attrs.value), model.heatmap_sizes.map(String));
-	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\); width:805px/);
+	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\)/);
+	assert.equal(view.heatmapContainer.attrs.style, 'width:616px');
+	assert.equal(view.heatmapSize.value, '18');
 	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
-	assert.equal(view.heatmapCells[188].attrs.style, 'grid-row:7; grid-column:27');
+	assert.equal(view.heatmapCells[182].attrs.style, 'grid-row:1; grid-column:27');
 	assert.equal(view.heatmapCells[181].attrs.style, 'grid-row:7; grid-column:26');
-	assert.match(view.heatmapCells[188].attrs.title, /^2026-11-16\n/);
-	assert.ok(view.heatmapCells.slice(0, 188).every(n => n.attrs.title === undefined));
-	const controls = [view.quotaInput, view.quotaSelect, view.heatmapCount, view.heatmapPalette];
+	assert.match(view.heatmapCells[182].attrs.title, /^2026-11-16\n/);
+	assert.ok(view.heatmapCells.slice(0, 182).every(n => n.attrs.title === undefined));
+	assert.equal(view.heatmapCells.filter(n => /grid-column:27$/.test(n.attrs.style)).length, 1);
+	const controls = [view.quotaInput, view.quotaSelect, view.heatmapSize, view.heatmapPalette];
 	const before = calls.length;
-	view.heatmapCount.value = '90';
-	view.heatmapSize.value = '18';
+	const originalCells = [...view.heatmapCells];
+	view.heatmapSize.value = '25';
 	view.heatmapPalette.value = 'multi';
 	view.heatmapPalette.attrs.change();
-	assert.equal(view.heatmapCells.length, 90);
+	assert.equal(view.heatmapCells.length, 183);
+	assert.equal(view.heatmapContainer.attrs.style, 'width:805px');
+	originalCells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
 	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap');
-	assert.deepEqual(view.readHeatmapOptions(), { count: 90, size: 18, palette: 'multi' });
+	assert.deepEqual(view.readHeatmapOptions(), { count: 183, size: 25, palette: 'multi' });
 	assert.equal(calls.length, before, 'display settings never write UCI, quota or service');
-	const tip = view.heatmapCells[89].attrs.title;
+	const tip = view.heatmapCells[182].attrs.title;
 	const cells = [...view.heatmapCells];
 	view.heatmapPalette.value = 'mono';
 	view.heatmapPalette.attrs.change();
 	await view.fetchRefresh();
-	assert.deepEqual([view.quotaInput, view.quotaSelect, view.heatmapCount, view.heatmapPalette], controls);
+	assert.deepEqual([view.quotaInput, view.quotaSelect, view.heatmapSize, view.heatmapPalette], controls);
 	cells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
-	assert.equal(view.heatmapCells[89].attrs.title, tip, 'palette never changes traffic or tooltip');
+	assert.equal(view.heatmapCells[182].attrs.title, tip, 'palette never changes traffic or tooltip');
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saved in this browser.'));
 });
 
@@ -817,8 +827,10 @@ test('T16.135: storage write failure keeps last rendered settings and reports fa
 		replies: { stats_history: history() } });
 	view.render(await view.load());
 	await view.initialRequest;
-	view.heatmapCount.value = '28';
-	view.heatmapCount.attrs.change();
-	assert.equal(view.heatmapCells.length, 189);
+	view.heatmapSize.value = '40';
+	view.heatmapSize.attrs.change();
+	assert.equal(view.heatmapCells.length, 183);
+	assert.equal(view.heatmapContainer.attrs.style, 'width:616px');
+	assert.equal(view.heatmapOptions.size, 18);
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saving display settings failed.'));
 });

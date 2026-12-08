@@ -762,27 +762,27 @@ return baseclass.extend({
 		return d.getFullYear() + '-' + part(d.getMonth() + 1) + '-' + part(d.getDate());
 	},
 
-	/* Legacy layout metadata; the view now places dates bottom-right, then up
-	   and left in seven-row columns. Quota uses each date's calendar month. */
+	/* Legacy layout metadata; the view now shows 183 dates in seven-row
+	   columns, newest at the top right; the six slots below it have no dates.
+	   Quota uses each date's calendar month. */
 	heatmap_columns: 18,
 
-	heatmap_counts: [28, 49, 90, 140, 189, 280, 365],
+	heatmap_days: 183,
 	heatmap_sizes: [12, 18, 25, 32, 40],
 
 	// Display preferences only: the collector still retains 90 local dates.
 	heatmap_options: function(value) {
 		const v = value && typeof value === 'object' ? value : {};
 		return {
-			count: this.heatmap_counts.includes(v.count) ? v.count : 189,
-			size: this.heatmap_sizes.includes(v.size) ? v.size : 25,
+			count: this.heatmap_days,
+			size: this.heatmap_sizes.includes(v.size) ? v.size : 18,
 			palette: v.palette === 'multi' ? 'multi' : 'mono'
 		};
 	},
 
-	// Chronological cell index -> visual position, newest at bottom right.
-	heatmap_position: function(index, count) {
-		const age = count - 1 - index;
-		return { row: 7 - age % 7, column: Math.ceil(count / 7) - Math.floor(age / 7) };
+	// Chronological dates fill columns top to bottom; no padding dates.
+	heatmap_position: function(index) {
+		return { row: index % 7 + 1, column: Math.floor(index / 7) + 1 };
 	},
 
 	heatmap_view: function(reply, today, count = HEATMAP_DAYS) {
