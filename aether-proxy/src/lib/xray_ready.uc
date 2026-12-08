@@ -290,7 +290,7 @@ function wait_sockets(ctx, child, required, on_signal, opts) {
 	let deadline = start + timeout_ms;
 	let last_detail = 'required child-owned listeners absent';
 	function timed_out() {
-		return failure(formal_dns
+		return failure(formal_dns && timeout_ms != 5000
 			? `Xray required sockets not ready within ${timeout_ms} ms (elapsed ${int(now_ms() - start)} ms): ${last_detail}`
 			: 'Xray required sockets not ready within 5 seconds');
 	};
@@ -411,11 +411,12 @@ export function dns_requirements(chinadns_text) {
 	};
 };
 
-// Formal DNS readiness for reload forward/rollback: read current/chinadns.conf afresh
-// so each generation checks its own published or restored bind-addr and bind-port.
-export function published_dns(ctx, child, on_signal) {
+// Read each generation's published/restored endpoint afresh. Monitor keeps the
+// legacy 5s contract; only reload forward/rollback opts into the extended budget.
+export function published_dns(ctx, child, on_signal, opts) {
 	let dir = replace(ctx.root ?? '', /\/$/, '') + (ctx.run_dir ?? C.RUN_DIR) + '/' + C.DAEMON_CURRENT_DIR;
 	let result = dns_requirements(fs.readfile(`${dir}/${C.ARTIFACT_FILES.chinadns}`));
 	return result.ok ? wait(ctx, child, result.required, on_signal,
-		{ label: 'formal DNS', formal_dns: true, timeout_ms: C.DNS_RELOAD_READY_MS }) : result;
+		{ label: 'formal DNS', formal_dns: true,
+		  timeout_ms: opts?.timeout_ms ?? C.DAEMON_PORT_WAIT_SECS * 1000 }) : result;
 };

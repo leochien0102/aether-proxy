@@ -192,7 +192,8 @@ function start_child(daemon, key, name, argv) {
 			return ready.detail;
 	}
 	if (key == 'dns') {
-		let ready = xray_ready.published_dns(daemon.ctx, child);
+		let ready = xray_ready.published_dns(daemon.ctx, child, null,
+			{ timeout_ms: C.DNS_RELOAD_READY_MS });
 		if (!ready.ok)
 			return ready.detail;
 	}
