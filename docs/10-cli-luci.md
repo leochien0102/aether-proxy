@@ -648,10 +648,10 @@ chain traffic_in { type filter hook input priority filter - 2; policy accept; ip
 ```
 
 - 先读配置 `stats.heatmap_enabled`：关闭 → 恰好 `{ "ok": true, "enabled": false, "days": [], "quota": { "bytes": null, "set_at": null } }`（无 `updated_at`），且**不打开** `usage.json`；配置缺 `stats` 段同关闭。配置本身无效 → `CONFIG_INVALID`（退出码 2，与 `status` 相同）。
-- `days`：只返回最近 N 个**有数据的日期**，按日期升序；条目只含 `date/tx/rx/observed/healthy` 五个字段。`--days` 取 1–90（缺省 90）；0、91、负数、非正整数、重复给出 → `USAGE`（退出码 2）。
+- `days`：只返回最近 N 个**有数据的日期**，按日期升序；条目只含 `date/tx/rx/observed/healthy` 五个字段。`--days` 取 1–183（缺省 183）；0、184、负数、非正整数、重复给出 → `USAGE`（退出码 2）。
 - `updated_at`：`usage.json` 的写入时间（墙钟秒，来自 `usage.load`）。文件缺失、损坏或不可读 → `days: []`、`updated_at: null`，仍 `ok: true`（docs/b25-heatmap.md §5/§8：损坏按空历史处理，不报错、不阻塞；rpcd 不会因此失败）。
 - 只读：不修改 `usage.json`、不触发 monitor/采样；`--run-dir` 仅接受不使用（与其他只读命令的参数面一致）。
-- rpcd 方法 `stats_history`（参数 `{ days?: number }`，read，10 秒；`days` 非 1–90 的整数 → `USAGE`，缺省同 CLI 的 90；响应原样转发 CLI JSON）。
+- rpcd 方法 `stats_history`（参数 `{ days?: number }`，read，10 秒；`days` 非 1–183 的整数 → `USAGE`，缺省同 CLI 的 183；响应原样转发 CLI JSON）。
 - T16.2：顶层增加 `quota: { bytes: <整数>|null, set_at: <epoch 秒>|null }`。旧文件缺字段、
   `quota:null`、`bytes:null` 或文件不可读时返回未设置；关闭时仍不读取文件，返回未设置的 quota。
 
@@ -1392,30 +1392,17 @@ LuCI 的「应用」会把会话里**所有**暂存的改动一起提交。概�
 
 **复审结论（2026-10-27，T10.68 已合并）**：事件参数与 `reload.uc` 一致；09 目录行按例外与模板在同一提交里加。复审改了一处：提示和持续时间原来按两句拼接，中文译文末尾没有句号，读成「…分流已持续 5 分钟」，改为一句、持续时间放进括号（见第 1 条）。补了两项测试：`degraded_mode` 是别的值时不显示提示；09 目录里有这两个码的一行（原有测试只查「目录里的码都有模板」，不查反方向）。
 
-### B25：概览页使用热力图（T16.6 额度版，实验）
+### B25：概览页使用热力图
 
-额度版 UI（T16.6 第二轮试用调整，实验集成分支 `experiment/b25-heatmap-v2`）以
-[额度版设计](design/b25-quota-heatmap-20261116.md) §4、§5、§6.1 为准，不进 main。
+在「高级 → 实验性功能」启用「使用热力图」并保存应用；默认关闭。关闭时不采样、不写历史，概览也不显示热力图或请求历史。
 
-- **位置与结构**：「流量与连接」块的 h3 之后为左右两列（flex，gap 1.5em，align-items:flex-start，
-  左列 flex:0 0 auto、max-width:100%，宽度由 519px 网格决定；右列 flex:1 1 auto）。左列依次为 caption
-  （左月额度单槽位控件、右「近 90 天 · 越红 = 用量越大」，justify-content:space-between）、写入错误、网格、读取错误；无图例。
-  caption 与网格同列同宽，说明右端与网格右端自然对齐；caption 顶部与右侧表头顶部对齐。
-  右列保留原有上传/下载表格及代理/总连接行。网格约 142px 高，右列更高时左列仍停在顶部，
-  不拉伸格子；宽度 <720px 转单列且两列占满宽度，热力图在上，网格 width:100%、格子等比缩小。
-  删除 notice 之后的旧独立容器，其余概览页区域顺序不变。
-- **开关与读取**：只接受 UCI `stats.heatmap_enabled == '1'`。关闭时不挂载任何热力图元素，
-  不调用 `stats_history`；流量块仍为原有 h3 + table + 连接行。开启后随每次概览刷新在
-  status/stats/events 之后读取历史，取消旧 10 分钟 TTL；同一时刻只发一个历史请求。
-- **日期网格**：5 行 × 18 列 = 90 格，row-major，无前导空格，不按星期对齐；今天为 index 89（第 5 行最后一格）。
-  `repeat(18, minmax(0, 1fr))`、gap 3px、width:519px、max-width:100%；格子 aspect-ratio:1、border-radius:20%。
-  格子约 26px，`18×26+17×3=519px`、`5×26+4×3=142px`；不再保留 400px 或 inline-size 限制。
-  宽屏不放大，左列 overflow-x:auto 兜底。无记录为 void 色、无 title；记录为零为档 0、有 title。
+在「概览 → 流量与连接」查看最近 183 天。没有记录的日期留空（不会补零）；已有记录但流量为零的日期仍可查看详情。升级不会补回此前未保留的数据。固定大小的日期格在窄屏可横向滚动。网格上方左侧是月额度和说明，右侧直接选择色阶，不必打开设置面板，也没有格子尺寸开关。
+
 - **颜色**：有额度时 r=(tx+rx)/(quota.bytes/该格日期所在月天数)，以数值日期构造器
   `new Date(y,m,0).getDate()` 得天数，不用 Date.parse。0 流量档 0；正数按
   `<0.25 / <0.5 / <0.75 / <1 / ≥1` 分档 1–5（0.25→2、1→5）。
   空/0/1/2/3/4/5 共 7 档；无额度按
-  `min(4,1+floor(4*r/n))` 分位数分档：`n` 为 90 天窗口内有记录且流量 > 0 的天数，
+  `min(4,1+floor(4*r/n))` 分位数分档：`n` 为 183 天窗口内有记录且流量 > 0 的天数，
   `r` 为其中流量严格小于当天的天数；相同流量同档，窗口外条目不参与排名。
   正流量仅用 1–4 档，蓝→蓝→黄→橙、不出现红色；`n=1` 为档 1，`n=0` 时已记录日均为档 0，
   0 流量日为档 0 且不参与排名，无记录仍为空档。
@@ -1432,8 +1419,7 @@ LuCI 的「应用」会把会话里**所有**暂存的改动一起提交。概�
 - **tooltip**：日期、代理流量（1024 进位自动单位）、健康占比（百分比及 healthy/observed 秒）、
   观测时长、有额度时的占日均额度百分比，共四/五行。observed=0 显示「—」，仍按流量着色；
   超额比例不裁剪。动态内容仅用文本节点和 title，不传 HTML。
-- **说明与失败**：删除图例 DOM/CSS，由 caption「越红 = 用量越大」和 tooltip 说明。
-  历史读取失败保留最后网格，在网格下显示错误；连续失败只 console.warn 一次，空历史仍为完整中性网格。
+- **说明与失败**：月额度旁的信息提示说明保留近 183 天、颜色越浓用量越大、缺失日期留空。历史读取失败保留最后网格并显示错误。
 - **RPC**：`common.js` 声明 `stats_quota(action,bytes)`，ACL 属 write。rpcd 校验 action 为
   show/set/clear；set 的 bytes 为整数 1 GB–100000 GB，以 int64 policy 接收大额度。
   show → 裸 `stats quota`（没有 show 子命令），set/clear → 对应 CLI；JSON 包括错误原样返回。
