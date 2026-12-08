@@ -52,7 +52,7 @@ function switchFormat(text, ...args) {
 const QUOTA_PRESETS = [ 50, 100, 200, 500, 1000 ];
 const HEATMAP_CSS = [
 	'.ap-traffic-columns { display:flex; gap:1.5em; align-items:flex-start; flex-wrap:wrap }',
-	'.ap-heat-wrap { flex:0 1 auto; max-width:100%; min-width:0; overflow-wrap:anywhere; '
+	'.ap-heat-wrap { flex:0 0 auto; width:616px; max-width:100%; min-width:0; overflow-x:auto; '
 		+ '--ap-heat-void:#eef1f4; --ap-heat-0:#dbe7f3; --ap-heat-1:#9ec9e8; '
 		+ '--ap-heat-2:#74b3d8; --ap-heat-3:#f2c14e; --ap-heat-4:#ef8c3c; --ap-heat-5:#d9463f }',
 	'.ap-traffic-live { flex:1 1 auto; min-width:0 }',
@@ -60,9 +60,9 @@ const HEATMAP_CSS = [
 		+ '--ap-heat-0:#1f2a33; --ap-heat-1:#2c4a63; --ap-heat-2:#4b8ab5; '
 		+ '--ap-heat-3:#b08a2e; --ap-heat-4:#c66a25; --ap-heat-5:#d0453b } }',
 	'.ap-heat-caption { position:relative; display:flex; align-items:center; gap:0.5em; '
-		+ 'flex-wrap:wrap; min-width:0; margin-bottom:0.5em }',
-	'.ap-heat-caption > *, .ap-heat-settings label { min-width:0; max-width:100% }',
-	'.ap-heat-quota, .ap-heat-quota label, .ap-heat-settings label { display:flex; flex-wrap:wrap; align-items:center; gap:0.25em; min-width:0; max-width:100% }',
+		+ 'width:616px; box-sizing:border-box; margin-bottom:0.5em }',
+	'.ap-heat-quota, .ap-heat-quota label { display:flex; align-items:center; gap:0.25em; min-width:0 }',
+	'.ap-heat-palette { width:auto; margin:0 0 0 auto; flex-shrink:0 }',
 	'.ap-heat-info { position:static!important; color:inherit }',
 	'.ap-heat-info > span { box-sizing:border-box; max-width:100%!important }',
 	'.ap-quota-control { display:inline-flex; position:relative; align-items:center; min-width:0; max-width:100% }',
@@ -71,15 +71,8 @@ const HEATMAP_CSS = [
 		+ 'align-items:center; background:Field; color:FieldText }',
 	'.ap-quota-control input { width:100%; min-width:0; box-sizing:border-box }',
 	'.ap-quota-control [hidden] { display:none }',
-	'.ap-heat-grid { display:grid; grid-template-rows:repeat(7, minmax(0, 1fr)); gap:5px; width:100% }',
-	'.ap-heat-cell { width:100%; min-width:0; aspect-ratio:1; border-radius:3px }',
-	'.ap-heat-display { margin:0; padding:0.25em 0.5em; color:inherit; font:inherit }',
-	'.ap-heat-panel { position:absolute; top:100%; left:0; z-index:20; box-sizing:border-box; '
-		+ 'width:18em; max-width:100%; max-height:60vh; overflow:auto; padding:0.5em; '
-		+ 'background:var(--background-color, Canvas); color:var(--text-color, CanvasText); '
-		+ 'border:1px solid currentColor; border-radius:0.25em; display:flex; align-items:center; flex-wrap:wrap; gap:0.5em }',
-	'.ap-heat-panel[hidden] { display:none!important }',
-	'.ap-heat-panel select { width:auto; min-width:0; max-width:100% }',
+	'.ap-heat-grid { display:grid; grid-template-columns:repeat(27, 18px); grid-template-rows:repeat(7, 18px); gap:5px; width:616px }',
+	'.ap-heat-cell { width:18px; height:18px; border-radius:3px }',
 	'.ap-heat-status:not(.ap-heat-error) { position:absolute; width:1px; height:1px; padding:0; '
 		+ 'margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }',
 	'.ap-heat-error { color:var(--error-color, #b33) }',
@@ -94,8 +87,7 @@ const HEATMAP_CSS = [
 	'.ap-heat-void { background:var(--ap-heat-void) }',
 	...[0, 1, 2, 3, 4, 5].map((n) => '.ap-heat-l' + n + ' { background:var(--ap-heat-' + n + ') }'),
 	'@media (max-width:719px) { .ap-traffic-columns { flex-direction:column; align-items:stretch } '
-		+ '.ap-heat-wrap, .ap-traffic-live { flex-basis:auto; max-width:100% } '
-		+ '.ap-heat-grid { width:100% } }'
+		+ '.ap-heat-wrap, .ap-traffic-live { flex-basis:auto; max-width:100% } }'
 ].join('\n');
 
 return view.extend({
@@ -511,7 +503,7 @@ return view.extend({
 				return;
 			if (revision !== (this.quotaRevision ?? 0) && this.heatmapReply)
 				reply = { ...reply, quota: this.heatmapReply.quota };
-			const vm = model.heatmap_view(reply, model.heatmap_today(Date.now()), this.heatmapOptions.count);
+			const vm = model.heatmap_view(reply, model.heatmap_today(Date.now()));
 			if (vm.state === 'error') {
 				if (!this.heatmapFailed)
 					console.warn('aether-proxy: reading the usage history failed:', reply?.code ?? 'RPC_FAILED');
@@ -576,9 +568,9 @@ return view.extend({
 	},
 
 	saveHeatmapOptions: function() {
-		const options = model.heatmap_options({ size: +this.heatmapSize.value, palette: this.heatmapPalette.value });
+		const options = model.heatmap_options({ palette: this.heatmapPalette.value });
 		try {
-			window.localStorage.setItem('aether-proxy.heatmap', JSON.stringify({ size: options.size, palette: options.palette }));
+			window.localStorage.setItem('aether-proxy.heatmap', JSON.stringify(options));
 		}
 		catch (e) {
 			this.heatmapSettingsStatus.className = 'ap-heat-status ap-heat-error';
@@ -586,46 +578,9 @@ return view.extend({
 			return;
 		}
 		this.heatmapOptions = options;
-		this.layoutHeatmap();
-		if (this.heatmapReply)
-			this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()), options.count);
-		this.updateHeatmap();
+		this.heatmapContainer.className = 'ap-heat-wrap' + (options.palette === 'mono' ? ' ap-heat-mono' : '');
 		this.heatmapSettingsStatus.className = 'ap-heat-status';
 		this.heatmapSettingsStatus.textContent = _('Saved in this browser.', 'aether-proxy');
-	},
-
-	closeHeatmapSettings: function(focus = false) {
-		if (!this.heatmapSettingsPanel)
-			return;
-		this.heatmapSettingsPanel.hidden = true;
-		this.heatmapSettingsButton.setAttribute('aria-expanded', 'false');
-		window.removeEventListener('pointerdown', this.heatmapOutside, true);
-		if (focus)
-			this.heatmapSettingsButton.focus();
-	},
-
-	toggleHeatmapSettings: function() {
-		if (!this.heatmapSettingsPanel.hidden)
-			return this.closeHeatmapSettings();
-		this.heatmapSettingsPanel.hidden = false;
-		this.heatmapSettingsButton.setAttribute('aria-expanded', 'true');
-		window.addEventListener('pointerdown', this.heatmapOutside, true);
-	},
-
-	layoutHeatmap: function() {
-		const { count, size, palette } = this.heatmapOptions;
-		const columns = Math.ceil(count / 7);
-		if (this.heatmapCells?.length !== count) {
-			this.heatmapCells = Array.from({ length: count }, (_, i) => {
-				const position = model.heatmap_position(i, count);
-				return E('div', { 'class': 'ap-heat-cell ap-heat-void',
-					style: 'grid-row:' + position.row + '; grid-column:' + position.column });
-			});
-			dom.content(this.heatmapGridNode, this.heatmapCells);
-		}
-		this.heatmapGridNode.setAttribute('style', 'grid-template-columns:repeat(' + columns + ', minmax(0, 1fr))');
-		this.heatmapContainer.setAttribute('style', 'width:' + (columns * size + (columns - 1) * 5) + 'px');
-		this.heatmapContainer.className = 'ap-heat-wrap' + (palette === 'mono' ? ' ap-heat-mono' : '');
 	},
 
 	createHeatmap: function() {
@@ -669,46 +624,21 @@ return view.extend({
 		}, [ quotaCell, ' ', _('GB', 'aether-proxy') ]);
 		this.quotaControl = E('span', { 'class': 'ap-quota-control' }, [ this.quotaSelect, this.quotaCustom ]);
 		this.quotaErrorNode = E('p', { hidden: true, style: this.colorStyle('warn') });
-		this.heatmapGridNode = E('div', { 'class': 'ap-heat-grid' });
-		const preference = (values, selected) => {
-			const select = E('select', { change: () => this.saveHeatmapOptions() },
-				values.map(([value, label]) => E('option', { value: String(value) }, [label])));
-			select.value = String(selected);
-			return select;
-		};
-		this.heatmapSize = preference(model.heatmap_sizes.map(n => [n, n + ' px']), this.heatmapOptions.size);
-		this.heatmapPalette = preference([['mono', _('Monochrome', 'aether-proxy')],
-			['multi', _('Multicolour', 'aether-proxy')]], this.heatmapOptions.palette);
+		this.heatmapCells = Array.from({ length: model.heatmap_days }, (_, i) => {
+			const position = model.heatmap_position(i);
+			return E('div', { 'class': 'ap-heat-cell ap-heat-void',
+				style: 'grid-row:' + position.row + '; grid-column:' + position.column });
+		});
+		this.heatmapGridNode = E('div', { 'class': 'ap-heat-grid' }, this.heatmapCells);
+		this.heatmapPalette = E('select', { 'class': 'ap-heat-palette',
+			'aria-label': _('Colour scale', 'aether-proxy'), change: () => this.saveHeatmapOptions()
+		}, [ E('option', { value: 'mono' }, [_('Monochrome', 'aether-proxy')]),
+			E('option', { value: 'multi' }, [_('Multicolour', 'aether-proxy')]) ]);
+		this.heatmapPalette.value = this.heatmapOptions.palette;
 		this.heatmapSettingsStatus = E('small', { 'class': 'ap-heat-status', role: 'status', 'aria-live': 'polite' });
-		this.heatmapSettingsButton = E('button', { type: 'button', 'class': 'ap-heat-display',
-			'aria-expanded': 'false', 'aria-controls': 'ap-heat-display-panel',
-			click: () => this.toggleHeatmapSettings()
-		}, [_('Display', 'aether-proxy')]);
-		this.heatmapSettingsPanel = E('div', { id: 'ap-heat-display-panel', 'class': 'ap-heat-panel', hidden: true }, [
-			E('label', {}, [_('Size', 'aether-proxy'), ' ', this.heatmapSize]),
-			E('label', {}, [_('Colour scale', 'aether-proxy'), ' ', this.heatmapPalette]),
-			this.heatmapSettingsStatus
-		]);
-		this.heatmapSettings = E('span', { 'class': 'ap-heat-settings',
-			keydown: ev => {
-				if (ev.key === 'Escape' && !this.heatmapSettingsPanel.hidden) {
-					ev.preventDefault();
-					ev.stopPropagation();
-					this.closeHeatmapSettings(true);
-				}
-			},
-			focusout: ev => {
-				if (!this.heatmapSettings.contains(ev.relatedTarget))
-					this.closeHeatmapSettings();
-			}
-		}, [this.heatmapSettingsButton, this.heatmapSettingsPanel]);
-		this.heatmapOutside = ev => {
-			if (!this.heatmapSettings.contains(ev.target))
-				this.closeHeatmapSettings();
-		};
 		this.heatmapInfo = ap.hint_icon({
 			label: _('Heatmap information', 'aether-proxy'),
-			text: _('183 days · More intense = more usage. History retains 90 days; missing dates stay blank.', 'aether-proxy')
+			text: _('Retains the last 183 days of history. More intense colour means more usage; missing dates stay blank.', 'aether-proxy')
 		});
 		this.heatmapInfo.setAttribute('class', 'ap-heat-info');
 		this.historyErrorNode = E('p', { hidden: true, style: this.colorStyle('warn') });
@@ -716,10 +646,10 @@ return view.extend({
 			E('div', { 'class': 'ap-heat-caption' }, [
 				E('span', { 'class': 'ap-heat-quota' }, [
 					E('label', {}, [ _('Monthly quota', 'aether-proxy'), ' ', this.quotaControl ]), this.heatmapInfo
-				]), this.heatmapSettings
-			]), this.quotaErrorNode, this.heatmapGridNode, this.historyErrorNode
+				]), this.heatmapPalette
+			]), this.quotaErrorNode, this.heatmapGridNode, this.historyErrorNode, this.heatmapSettingsStatus
 		]);
-		this.layoutHeatmap();
+		this.heatmapContainer.className = 'ap-heat-wrap' + (this.heatmapOptions.palette === 'mono' ? ' ap-heat-mono' : '');
 		this.quotaSynced = false;
 		this.quotaCommitted = null;
 	},
@@ -744,7 +674,7 @@ return view.extend({
 				this.heatmapReply = {
 					...(this.heatmapReply ?? { ok: true, enabled: true, days: [] }), quota: reply.quota
 				};
-				this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()), this.heatmapOptions.count);
+				this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()));
 				this.quotaCommitted = reply.quota.bytes;
 				this.quotaSelection(reply.quota.bytes);
 				this.quotaErrorNode.hidden = true;
@@ -764,7 +694,6 @@ return view.extend({
 		if (enabled && !this.heatmapContainer.children.length)
 			this.createHeatmap();
 		if (!enabled && this.heatmapContainer.children.length) {
-			this.closeHeatmapSettings();
 			dom.content(this.heatmapContainer, []);
 			this.heatmapCells = null;
 		}

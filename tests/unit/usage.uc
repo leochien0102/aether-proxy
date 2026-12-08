@@ -207,13 +207,19 @@ const T124_CASES = [
 		expect: null
 	},
 	{
-		name: 'T12.4 collect keeps the last 90 dates by local-date string order',
+		name: 'T16.135 collect keeps the last 183 dates by local-date string order',
 		run: 'trim-collect',
-		expect: { kept: 90, first_kept: true, last_kept: true }
+		expect: { kept: 183, first_kept: true, last_kept: true }
 	}
 ];
 
 export const cases = [ ...T124_CASES,
+	...map([90, 183, 184], count => ({
+		name: `T16.135 ${count} days cross year and leap February without padding or losing legacy totals`,
+		run: 'retention-boundary', count,
+		expect: { kept: min(count, 183), first_kept: true, last_kept: true,
+			roundtrip: true, quota_kept: true, sparse_kept: true }
+	})),
 	{
 		name: 'T12.3 first sample records the baseline only, whatever the elapsed',
 		run: 'one',
@@ -366,13 +372,34 @@ export const cases = [ ...T124_CASES,
 		expect: { day: D1, tx: 0, rx: 0, observed: 0, healthy: 0, last_tx: 1000, last_rx: 2000, days: {} }
 	},
 	{
-		name: 'T12.3 the in-memory window keeps only the last 89 completed dates',
+		name: 'T16.135 the in-memory window keeps only the last 182 completed dates',
 		run: 'trim',
-		expect: { completed: 89, today: 95, first_kept: 6 }
+		expect: { completed: 182, today: 188, first_kept: 6 }
 	}
 ];
 
 export function run(c) {
+	if (c.run == 'retention-boundary') {
+		let s = usage.create(), dates = [];
+		for (let i = 0; i < c.count; i++) {
+			let now = timelocal({ year: 2027, mon: 10, mday: 1 + i, hour: 12, min: 0, sec: 0 });
+			push(dates, usage.local_date(now));
+			usage.sample(s, { tx: i * 100, rx: i * 200, now, elapsed: 30, cap: CAP, state: RUNNING, proxy_ok: true });
+		}
+		let days = usage.collect(s, {}), kept = sort(keys(days));
+		let path = scratch(`boundary-${c.count}.json`, null);
+		usage.write(path, days, NOON1);
+		usage.set_quota(path, 100000000000, NOON2);
+		let written = usage.flush(path, s, days, NOON3);
+		let loaded = usage.load(path);
+		let sparse = usage.collect({ day: D3, tx: 5, rx: 6, observed: 7, healthy: 7, days: {} },
+			{ [D1]: { tx: 1, rx: 2, observed: 3, healthy: 2 } });
+		return { kept: length(kept), first_kept: kept[0] == dates[max(0, c.count - 183)],
+			last_kept: kept[length(kept) - 1] == s.day,
+			roundtrip: written.ok && sprintf('%J', loaded.days) == sprintf('%J', days),
+			quota_kept: usage.quota_of(loaded.document).bytes == 100000000000,
+			sparse_kept: length(keys(sparse)) == 2 && sparse[D2] == null && sparse[D1].tx == 1 };
+	}
 	if (c.run == 'one')
 		return one(c.input);
 	if (c.run == 'series')
@@ -431,13 +458,13 @@ export function run(c) {
 		return usage.collect(c.state, c.previous);
 	if (c.run == 'trim-collect') {
 		let previous = {};
-		for (let i = 1; i <= 95; i++)
+		for (let i = 1; i <= 188; i++)
 			previous[date_of_mday(i)] = { tx: i, rx: i, observed: 1, healthy: 1 };
 		let collected = usage.collect(
-			{ day: date_of_mday(96), tx: 0, rx: 0, observed: 0, healthy: 0, days: {} }, previous);
+			{ day: date_of_mday(189), tx: 0, rx: 0, observed: 0, healthy: 0, days: {} }, previous);
 		let kept = sort(keys(collected));
 		return { kept: length(kept), first_kept: kept[0] == date_of_mday(7),
-			last_kept: kept[89] == date_of_mday(96) };
+			last_kept: kept[182] == date_of_mday(189) };
 	}
 	die('unknown usage test kind');
 };

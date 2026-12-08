@@ -1067,9 +1067,10 @@ function scenario_stats_history() {
 	stub_ctrl({ exit: 0, stdout: show(data) });
 
 	let cases = [
-		{ name: 'no arguments (CLI default of 90)', args: {}, want: [ 'stats', 'history' ] },
+		{ name: 'no arguments (CLI default of 183)', args: {}, want: [ 'stats', 'history' ] },
 		{ name: 'days 1 (lower bound)', args: { days: 1 }, want: [ 'stats', 'history', '--days', '1' ] },
-		{ name: 'days 90 (upper bound)', args: { days: 90 }, want: [ 'stats', 'history', '--days', '90' ] },
+		{ name: 'days 90 (legacy range)', args: { days: 90 }, want: [ 'stats', 'history', '--days', '90' ] },
+		{ name: 'days 183 (upper bound)', args: { days: 183 }, want: [ 'stats', 'history', '--days', '183' ] },
 		{ name: 'days 7', args: { days: 7 }, want: [ 'stats', 'history', '--days', '7' ] }
 	];
 
@@ -1090,7 +1091,7 @@ function scenario_stats_history() {
 
 	let rejects = [
 		{ name: 'days 0', args: { days: 0 } },
-		{ name: 'days 91', args: { days: 91 } },
+		{ name: 'days 184', args: { days: 184 } },
 		{ name: 'negative days', args: { days: -1 } },
 		{ name: 'fractional days', args: { days: 1.5 } },
 		{ name: 'string days', args: { days: '7' } },
