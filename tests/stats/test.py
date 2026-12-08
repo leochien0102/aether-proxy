@@ -216,32 +216,38 @@ def history(base):
 	(root / 'etc/aether-proxy').mkdir(parents=True, exist_ok=True)
 	conf_on = confdir(base, True)
 	file = root / 'etc/aether-proxy/usage.json'
-	# 95 valid days: the persisted cap; --days must trim to the *last* N by date.
-	file.write_text(usage_document(95))
+	# 184 valid days: trim one beyond the 183-date bound, oldest first.
+	file.write_text(usage_document(184))
 
 	def run(*args):
 		return subprocess.run(HIST + ['--json', '--sys-root', str(root),
 			'--confdir', str(conf_on), *args], cwd=ROOT, text=True, capture_output=True, timeout=12)
 
 	value = json.loads(run().stdout)
-	check('6. history defaults to 90 days, oldest first, junk entries dropped',
-		value['ok'] is True and value['enabled'] is True and len(value['days']) == 90
-		and value['days'][0]['date'] == '2026-01-06' and value['days'][-1]['date'] == '2026-04-05'
+	check('6. history defaults to 183 days, oldest first, junk entries dropped',
+		value['ok'] is True and value['enabled'] is True and len(value['days']) == 183
+		and value['days'][0]['date'] == '2026-01-02' and value['days'][-1]['date'] == '2026-07-03'
 		and value['updated_at'] == 1790000000
 		and all(list(day.keys()) == ['date', 'tx', 'rx', 'observed', 'healthy'] for day in value['days']))
 	check('6. history trims to the newest --days entries',
 		json.loads(run('--days', '1').stdout)['days'] == [
-			{'date': '2026-04-05', 'tx': 94, 'rx': 1, 'observed': 86400, 'healthy': 86000}]
-		and len(json.loads(run('--days', '89').stdout)['days']) == 89)
+			{'date': '2026-07-03', 'tx': 183, 'rx': 1, 'observed': 86400, 'healthy': 86000}]
+		and len(json.loads(run('--days', '182').stdout)['days']) == 182
+		and len(json.loads(run('--days', '90').stdout)['days']) == 90)
 	original = file.read_bytes()
-	run('--days', '90')
+	run('--days', '183')
 	check('6. history leaves the usage file byte for byte unchanged', file.read_bytes() == original)
-	for invalid in [['--days', '0'], ['--days', '91'], ['--days', 'abc'], ['--days'], ['--days', '-1'],
+	for invalid in [['--days', '0'], ['--days', '184'], ['--days', 'abc'], ['--days'], ['--days', '-1'],
 			['--days', '1.5'], ['--days', '1', '--days', '2'], ['extra'], ['--bin-dir', str(base)]]:
 		result = run(*invalid)
 		check('6. history usage rejects ' + ' '.join(invalid), result.returncode == 2
 			and json.loads(result.stdout)['code'] == 'USAGE')
 
+	file.write_text(usage_document(90))
+	check('T16.135 old 90-day files retain every record without padding',
+		len(json.loads(run().stdout)['days']) == 90 and file.read_text() == usage_document(90))
+	file.write_text(usage_document(183))
+	check('T16.135 exactly 183 records all survive the API', len(json.loads(run('--days', '183').stdout)['days']) == 183)
 	file.unlink()
 	value = json.loads(run().stdout)
 	check('6. history with a missing file is an enabled empty history with null updated_at',
@@ -296,7 +302,7 @@ def live_history(base):
 	file.write_text(json.dumps(seed))
 	conf_on, conf_off = confdir(base, True), confdir(base, False)
 
-	def read(enabled=True, days=90):
+	def read(enabled=True, days=183):
 		result = subprocess.run(HIST + ['--json', '--sys-root', str(root), '--run-dir', str(run_dir),
 			'--confdir', str(conf_on if enabled else conf_off), '--days', str(days)],
 			cwd=ROOT, text=True, capture_output=True, timeout=12)
