@@ -3275,8 +3275,8 @@ msgid "Saved in this browser."
 msgstr "已保存在当前浏览器。"
 
 msgctxt "aether-proxy"
-msgid "Last %s days · More intense = more usage"
-msgstr "近 %s 天 · 颜色越浓，用量越大"
+msgid "Last 183 days · More intense = more usage"
+msgstr "近 183 天 · 颜色越浓，用量越大"
 
 msgctxt "aether-proxy"
 msgid "Monochrome"
@@ -3291,10 +3291,6 @@ msgid "Heatmap display"
 msgstr "热力图显示设置"
 
 msgctxt "aether-proxy"
-msgid "Cell count"
-msgstr "方块数量"
-
-msgctxt "aether-proxy"
 msgid "Cell size"
 msgstr "方块大小"
 
@@ -3303,5 +3299,5 @@ msgid "Colour scale"
 msgstr "色阶"
 
 msgctxt "aether-proxy"
-msgid "History retains 90 days. Missing dates stay blank. Newest is at bottom right, then upwards and leftwards."
-msgstr "历史保留 90 天，缺失日期留空。最新一天在右下角，向上回溯，再向左一列。"
+msgid "Shows 183 days; history retains 90 days. Missing dates stay blank. Newest is at the top right, with no dates below it. Yesterday is at the bottom of the previous column; go upwards, then leftwards."
+msgstr "显示近 183 天，历史仍保留 90 天，缺失日期留空。最新一天在最右列顶部，下方没有日期。昨天在左侧一列底部，向上回溯，再向左一列。"
