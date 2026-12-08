@@ -18,19 +18,12 @@ timeout 120 git -C "$upstream" fetch -q --depth=1 https://github.com/openwrt/gh-
 git -C "$upstream" checkout -q --detach FETCH_HEAD
 [ "$(git -C "$upstream" rev-parse HEAD)" = "$revision" ]
 timeout 300 docker build --build-arg "ARCH=$ARCH" -t "$image" "$upstream"
-entrypoint=$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image" | python3 -c '
-import json, sys
-entry = json.load(sys.stdin)
-assert isinstance(entry, list) and len(entry) == 1
-assert isinstance(entry[0], str) and entry[0].startswith("/") and "\n" not in entry[0]
-print(entry[0])
-')
 uid=$(docker run --rm --entrypoint id "$image" -u)
 gid=$(docker run --rm --entrypoint id "$image" -g)
 sudo chown -R -- "$uid:$gid" "$workspace"
 docker run --rm \
-    --volume "$workspace:/github/workspace" \
+    --volume "$workspace:/feed" \
+    --volume "$workspace:/artifacts" \
     --volume "$workspace/tools/ci:/ci:ro" \
-    --env GITHUB_WORKSPACE=/github/workspace \
     --env FEEDNAME --env PACKAGES --env ARCH \
-    --entrypoint /bin/bash "$image" /ci/sdk-container.sh "$entrypoint"
+    --entrypoint /bin/bash "$image" /ci/sdk-container.sh
