@@ -161,12 +161,25 @@ function native_byte_order(ctx) {
 	return { ok: true, little_endian: data == 1 };
 };
 
-function table_snapshot(path, little_endian) {
+function table_snapshot(path, little_endian, required) {
 	let rows = [];
 	for (let protocol in [ 'tcp', 'udp' ])
 		for (let suffix in [ '', '6' ]) {
-			let parsed = net.socket_rows(fs.readfile(`${path}/net/${protocol}${suffix}`),
-				suffix == '6', little_endian);
+			let text = fs.readfile(`${path}/net/${protocol}${suffix}`);
+			if (required != null && type(text) == 'string') {
+				// Namespace-wide UDP tables can contain tens of thousands of unrelated
+				// peers. This only selects candidates; the strict parser and ownership
+				// checks below remain the authority (including competing TCP listeners).
+				let ports = map(filter(required, r => r.protocol == protocol), r => sprintf(':%04X', r.port));
+				text = join('\n', filter(split(text, '\n'), line => {
+					let value = uc(line);
+					for (let port in ports)
+						if (index(value, port) >= 0)
+							return true;
+					return false;
+				}));
+			}
+			let parsed = net.socket_rows(text, suffix == '6', little_endian);
 			if (!parsed.ok)
 				return parsed;
 			for (let row in parsed.rows)
@@ -265,21 +278,29 @@ function satisfied(ctx, requirement, rows, owned, deadline, little_endian, stopp
 };
 
 function wait_sockets(ctx, child, required, on_signal, opts) {
+	let formal_dns = opts?.formal_dns == true;
 	let timeout_ms = opts?.timeout_ms ?? C.DAEMON_PORT_WAIT_SECS * 1000;
-	if (type(timeout_ms) != 'int' || timeout_ms < 1 || timeout_ms > 5000)
+	if (type(timeout_ms) != 'int' || timeout_ms < 1 ||
+	    timeout_ms > (formal_dns ? C.DNS_RELOAD_READY_MS : 5000))
 		return failure('invalid readiness timeout');
 	let start = now_ms(), pid = child?.pid();
 	if (start == null || type(pid) != 'int' || pid <= 0 || type(required) != 'array' || !length(required))
 		return failure('invalid child or readiness requirements');
 	let path = proc_path(ctx, pid), generation = identity(path);
 	let deadline = start + timeout_ms;
+	let last_detail = 'required child-owned listeners absent';
+	function timed_out() {
+		return failure(formal_dns
+			? `Xray required sockets not ready within ${timeout_ms} ms (elapsed ${int(now_ms() - start)} ms): ${last_detail}`
+			: 'Xray required sockets not ready within 5 seconds');
+	};
 	if (cancelled(ctx, on_signal))
 		return { ok: false, cancelled: true, detail: 'Xray readiness cancelled' };
 	let byte_order = native_byte_order(ctx);
 	if (cancelled(ctx, on_signal))
 		return { ok: false, cancelled: true, detail: 'Xray readiness cancelled' };
 	if (now_ms() >= deadline)
-		return failure('Xray required sockets not ready within 5 seconds');
+		return timed_out();
 	if (!byte_order.ok)
 		return byte_order;
 	while (true) {
@@ -291,8 +312,11 @@ function wait_sockets(ctx, child, required, on_signal, opts) {
 		// An initially unreadable rooted proc fixture is not-ready, never a reason
 		// to borrow host proc. Once verified, loss/change of identity is terminal.
 		generation ??= observed;
-		let owned = inodes(path), tables = table_snapshot(path, byte_order.little_endian);
+		let owned = inodes(path);
+		let tables = table_snapshot(path, byte_order.little_endian, formal_dns ? required : null);
 		let ready = generation != null && owned != null && tables.ok;
+		last_detail = !tables.ok ? tables.detail : owned == null ? 'cannot read child socket inodes'
+			: generation == null ? 'cannot verify child generation' : 'required child-owned listeners absent';
 		let diag_error = null;
 		if (ready)
 			for (let requirement in required) {
@@ -312,7 +336,7 @@ function wait_sockets(ctx, child, required, on_signal, opts) {
 		if (child.pid() != pid || (generation != null && identity(path) != generation))
 			return failure('Xray child exited or changed generation');
 		if (now_ms() >= deadline)
-			return failure('Xray required sockets not ready within 5 seconds');
+			return timed_out();
 		if (diag_error != null)
 			return diag_error;
 		if (ready)
@@ -392,5 +416,6 @@ export function dns_requirements(chinadns_text) {
 export function published_dns(ctx, child, on_signal) {
 	let dir = replace(ctx.root ?? '', /\/$/, '') + (ctx.run_dir ?? C.RUN_DIR) + '/' + C.DAEMON_CURRENT_DIR;
 	let result = dns_requirements(fs.readfile(`${dir}/${C.ARTIFACT_FILES.chinadns}`));
-	return result.ok ? wait(ctx, child, result.required, on_signal, { label: 'formal DNS' }) : result;
+	return result.ok ? wait(ctx, child, result.required, on_signal,
+		{ label: 'formal DNS', formal_dns: true, timeout_ms: C.DNS_RELOAD_READY_MS }) : result;
 };

@@ -11,13 +11,13 @@ try { loadstring("import * as s from 'struct'; return s;", options)(); }
 catch (e) { compiler_missing = index('' + e, 'struct') >= 0; }
 if (!runtime_missing || !compiler_missing)
 	die('struct negative control failed');
-let loaded = [];
-for (let name in [ 'net', 'config', 'render.xray', 'render.chinadns', 'socket_diag', 'xray_ready',
-	'daemon', 'reload', 'monitor', 'bootstrap_dns', 'bootstrap', 'apply' ]) {
-	loadstring("import * as m from 'aetherproxy." + name + "'; return m;", options)();
-	push(loaded, name);
-}
-let bootstrap = loadstring("import * as m from 'aetherproxy.bootstrap'; return m;", options)();
+let loaded = [ 'net', 'config', 'render.xray', 'render.chinadns', 'socket_diag', 'xray_ready',
+	'daemon', 'reload', 'monitor', 'bootstrap_dns', 'bootstrap', 'apply' ];
+// Compile shared static dependencies once instead of reopening them per module.
+let imports = [];
+for (let i = 0; i < length(loaded); i++)
+	push(imports, "import * as m" + i + " from 'aetherproxy." + loaded[i] + "';");
+let bootstrap = loadstring(join('\n', imports) + '\nreturn m10;', options)();
 if (!bootstrap.stop(null).ok || !bootstrap.recover({ run_dir: '/proc/nonexistent-aether-bootstrap-test' }).ok)
 	die('minimal bootstrap cleanup execution failed');
 let text = bootstrap.render({ dns: { china_dns: [ '127.0.0.1#40001' ] } },

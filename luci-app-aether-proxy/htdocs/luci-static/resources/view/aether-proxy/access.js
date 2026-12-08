@@ -201,6 +201,32 @@ return view.extend({
 		};
 	},
 
+	gameModeWarning: function(option) {
+		// Use the SDK description, just like Policy above, for the modal help.
+		option.description = _('Also proxy UDP traffic that matches rules for this device. Multi-peer applications such as BT/DHT may consume more resources. Enable only when needed.', 'aether-proxy');
+		const renderFrame = option.renderFrame;
+		option.renderFrame = function(id, in_table, index, nodes) {
+			const frame = renderFrame.call(this, id, in_table, index, nodes);
+			if (!in_table)
+				return frame;
+			const note = ap.hint_icon({
+				icon: E('span', {
+					'aria-hidden': 'true',
+					style: 'display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:14px; height:14px; border:1px solid currentColor; border-radius:50%; font-size:11px; line-height:1; font-weight:normal'
+				}, ['!']),
+				label: _('Game mode resource warning', 'aether-proxy'), text: this.description
+			});
+			note.setAttribute('style', 'position:relative; display:inline-flex; align-items:center; cursor:help; margin-left:6px; color:var(--text-color, #ccc)');
+			// Align siblings without changing the dependency field's hidden display contract.
+			const checkbox = frame.querySelector('.cbi-checkbox');
+			const parent = checkbox.parentNode;
+			parent.appendChild(E('span', {
+				style: 'display:inline-flex; align-items:center; vertical-align:middle'
+			}, [checkbox, note]));
+			return frame;
+		};
+	},
+
 	/* Capture before SDK click/Enter handlers: dropdown creation happens on the
 	   input itself, before a bubbling listener on DynamicList could reject it. */
 	listFeedback: function(option, validate) {
@@ -415,6 +441,7 @@ return view.extend({
 
 		o = s.option(form.Flag, 'udp', _('Game mode', 'aether-proxy'));
 		this.inlineFlag(o);
+		this.gameModeWarning(o);
 		o.editable = true;
 		o.default = '0';
 		for (const policy of [ 'follow', 'proxy', 'bypass_cn', 'gfw' ])
