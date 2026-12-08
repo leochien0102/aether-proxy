@@ -62,6 +62,7 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 	modalDocument.activeElement = null;
 	const calls = [];
 	const requests = [];
+	const windowListeners = new Map();
 	const ap = {
 		confirm: async () => true,
 		call: (method, params) => {
@@ -100,9 +101,14 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 				if (key === 'aether-proxy.heatmap') preferences = JSON.parse(value);
 			}
 		},
-		addEventListener() {}, removeEventListener() {}
+		addEventListener(type, fn) {
+			if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+			windowListeners.get(type).add(fn);
+		},
+		removeEventListener(type, fn) { windowListeners.get(type)?.delete(fn); }
 	}, document: modalDocument });
-	return { view, calls, requests, state };
+	return { view, calls, requests, state, windowListeners,
+		emitWindow: (type, event) => [...(windowListeners.get(type) ?? [])].forEach(fn => fn(event)) };
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -405,12 +411,14 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	assert.equal(view.heatmapContainer.children[2], view.heatmapGridNode);
 	assert.equal(view.heatmapContainer.children.length, 4);
 	const caption = view.heatmapContainer.children[0];
-	assert.deepEqual(caption.children.map((n) => n.tag), [ 'label', 'span' ]);
-	assert.equal(caption.children[0].children.at(-1), view.quotaControl);
+	assert.deepEqual(caption.children.map((n) => n.tag), [ 'span', 'span' ]);
+	assert.equal(caption.children[0].children[0].children.at(-1), view.quotaControl);
 	assert.equal(caption.children[0].textContent.startsWith(tr('Monthly quota')), true);
-	assert.equal(view.heatmapCaption.textContent, tr('Last 183 days · More intense = more usage'));
-	const clearActions = findAll(view.heatmapContainer, 'button');
-	assert.equal(clearActions.length, 1, 'only the new draft-clear action, no quota submit button');
+	assert.equal(caption.children[0].children.at(-1), view.heatmapInfo, 'neutral info sits directly after quota');
+	assert.equal(caption.children[1], view.heatmapSettings);
+	assert.equal(view.heatmapCaption, undefined, 'no separate title line');
+	const clearActions = findAll(view.heatmapContainer, 'button').filter(n => n !== view.heatmapSettingsButton);
+	assert.equal(clearActions.length, 1, 'only draft-clear and display actions, no quota submit button');
 	assert.equal(clearActions[0].getAttribute('aria-label'), tr('Clear input'));
 	assert.equal(clearActions[0].hidden, true);
 	assert.equal(clearActions[0].disabled, true);
@@ -426,11 +434,11 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 		/aspect-ratio:1; border-radius:3px/,
 		/\.ap-heat-wrap \{ flex:0 1 auto; max-width:100%; min-width:0; overflow-wrap:anywhere/,
 		/flex-wrap:wrap; min-width:0/,
-		/\.ap-heat-caption > \*, \.ap-heat-settings, \.ap-heat-settings label \{ min-width:0; max-width:100%/,
+		/\.ap-heat-caption > \*, \.ap-heat-settings label \{ min-width:0; max-width:100%/,
 		/\.ap-quota-control \{[^}]*min-width:0; max-width:100%/,
 		/\.ap-traffic-live \{ flex:1 1 auto; min-width:0/,
 		/gap:1.5em; align-items:flex-start; flex-wrap:wrap/,
-		/\.ap-heat-caption \{ display:flex; align-items:center; justify-content:space-between/,
+		/\.ap-heat-caption \{ position:relative; display:flex; align-items:center/,
 		/@media \(max-width:719px\)/, /prefers-color-scheme: dark/,
 		/color-mix\(in srgb, currentColor/, /\.ap-heat-mono/ ])
 		assert.match(css, pattern);
@@ -820,6 +828,7 @@ test('T16.135: default 27×7 grid, saved settings, both palettes and poll identi
 	cells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
 	assert.equal(view.heatmapCells[182].attrs.title, tip, 'palette never changes traffic or tooltip');
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saved in this browser.'));
+	assert.equal(view.heatmapSettingsStatus.className, 'ap-heat-status', 'success is screen-reader-only, not a persistent line');
 });
 
 test('T16.135: storage write failure keeps last rendered settings and reports failure', async () => {
@@ -833,4 +842,100 @@ test('T16.135: storage write failure keeps last rendered settings and reports fa
 	assert.equal(view.heatmapContainer.attrs.style, 'width:616px');
 	assert.equal(view.heatmapOptions.size, 18);
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saving display settings failed.'));
+	assert.equal(view.heatmapSettingsStatus.className, 'ap-heat-status ap-heat-error', 'failure stays visible in the panel');
 });
+
+for (const language of ['en', 'zh']) {
+	test('T16.135 toolbar: ' + language + ' overlay, hint, keyboard, touch and stable flow contract', async () => {
+		const previousTranslate = globalThis._;
+		const translate = language === 'zh' ? tr : s => s;
+		globalThis._ = translate;
+		try {
+			const { view, windowListeners, emitWindow, state } = loadView({ preferences: null,
+				state: { heatmap: '1' }, replies: { stats_history: history() } });
+			view.render(await view.load());
+			await view.initialRequest;
+			const button = view.heatmapSettingsButton, panel = view.heatmapSettingsPanel;
+			const toolbar = view.heatmapContainer.children[0];
+			const grid = view.heatmapGridNode, table = view.trafficTable;
+			const cells = [...view.heatmapCells];
+			const flowNodes = [...view.heatmapContainer.children];
+			const gridStyle = grid.attrs.style;
+			assert.equal(button.textContent, translate('Display'));
+			assert.equal(button.tag, 'button', 'native Enter/Space activation, not a click-only span');
+			assert.equal(button.attrs.type, 'button');
+			assert.equal(button.attrs['aria-controls'], panel.attrs.id);
+			assert.equal(panel.hidden, true);
+			assert.deepEqual(findAll(panel, 'label').map(n => n.children[0].textContent),
+				[translate('Size'), translate('Colour scale')]);
+			assert.equal(findAll(view.heatmapContainer, 'details').length, 0);
+			assert.equal(view.heatmapSettingsStatus.attrs.role, 'status');
+			assert.equal(view.heatmapSettingsStatus.attrs['aria-live'], 'polite');
+
+			const info = view.heatmapInfo;
+			assert.equal(info.attrs['aria-label'], translate('Heatmap information'));
+			assert.equal(info.attrs.title, translate('183 days · More intense = more usage. History retains 90 days; missing dates stay blank.'));
+			assert.equal(info.children[0].textContent, 'ⓘ', 'neutral existing hint glyph');
+			info.emit({ type: 'focus' });
+			assert.equal(info.attrs['aria-expanded'], 'true');
+			info.emit({ type: 'keydown', key: 'Escape' });
+			assert.equal(info.attrs['aria-expanded'], 'false');
+			info.emit({ type: 'pointerdown', pointerType: 'touch' });
+			info.emit({ type: 'click' });
+			assert.equal(info.attrs['aria-expanded'], 'true');
+			info.emit({ type: 'blur' });
+			assert.equal(info.attrs['aria-expanded'], 'false');
+
+			button.focus();
+			button.emit('click');
+			assert.equal(panel.hidden, false);
+			assert.equal(button.attrs['aria-expanded'], 'true');
+			assert.equal(windowListeners.get('pointerdown').size, 1);
+			view.heatmapSize.focus();
+			assert.equal(panel.hidden, false, 'Tab into the controls keeps it open');
+			emitWindow('pointerdown', { target: view.heatmapPalette, pointerType: 'touch' });
+			assert.equal(panel.hidden, false, 'touch inside does not dismiss controls');
+			view.heatmapSize.emit({ type: 'keydown', key: 'Escape', bubbles: true });
+			assert.equal(panel.hidden, true);
+			assert.equal(modalDocument.activeElement, button, 'Escape restores trigger focus');
+			assert.equal(windowListeners.get('pointerdown').size, 0);
+
+			button.emit('click');
+			emitWindow('pointerdown', { target: grid, pointerType: 'touch' });
+			assert.equal(panel.hidden, true, 'outside touch closes without needing focus');
+			button.emit('click');
+			button.emit('click');
+			assert.equal(panel.hidden, true, 'trigger always remains available to close');
+			button.emit('click');
+			view.quotaSelect.focus();
+			assert.equal(panel.hidden, true, 'Tab out dismisses without trapping focus');
+			assert.equal(windowListeners.get('pointerdown').size, 0);
+
+			// This DOM double has no geometry: assert the out-of-flow contract,
+			// not fabricated y coordinates. Real browser y checks remain external.
+			const css = view.heatmapStyle.textContent;
+			assert.match(css, /\.ap-heat-caption \{ position:relative;/);
+			assert.match(css, /\.ap-heat-panel \{ position:absolute; top:100%; left:0;[^}]*max-width:100%; max-height:60vh; overflow:auto/);
+			assert.match(css, /\.ap-heat-panel\[hidden\] \{ display:none!important/);
+			assert.match(css, /\.ap-heat-info \{ position:static!important/);
+			assert.match(css, /\.ap-heat-info > span \{[^}]*max-width:100%!important/);
+			assert.match(css, /\.ap-heat-status:not\(\.ap-heat-error\) \{ position:absolute;/);
+			assert.doesNotMatch(css, /\.ap-traffic-live \{[^}]*height:/);
+			assert.equal(view.heatmapContainer.children[0], toolbar);
+			assert.deepEqual(view.heatmapContainer.children, flowNodes);
+			assert.equal(view.heatmapGridNode, grid);
+			assert.equal(grid.attrs.style, gridStyle);
+			assert.equal(view.trafficTable, table);
+			cells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
+			button.emit('click');
+			state.heatmap = '0';
+			await view.fetchRefresh();
+			assert.equal(panel.hidden, true);
+			assert.equal(windowListeners.get('pointerdown').size, 0, 'disabling cleans up outside listener');
+		}
+		finally {
+			globalThis._ = previousTranslate;
+		}
+	});
+}
+
