@@ -648,8 +648,8 @@ return view.extend({
 			select.value = String(selected);
 			return select;
 		};
-		this.heatmapCount = preference([28, 49, 90, 140, 189, 280, 365].map(n => [n, String(n)]), this.heatmapOptions.count);
-		this.heatmapSize = preference([12, 18, 25, 32, 40].map(n => [n, n + ' px']), this.heatmapOptions.size);
+		this.heatmapCount = preference(model.heatmap_counts.map(n => [n, String(n)]), this.heatmapOptions.count);
+		this.heatmapSize = preference(model.heatmap_sizes.map(n => [n, n + ' px']), this.heatmapOptions.size);
 		this.heatmapPalette = preference([['mono', _('Monochrome', 'aether-proxy')],
 			['multi', _('Multicolour', 'aether-proxy')]], this.heatmapOptions.palette);
 		this.heatmapSettingsStatus = E('small', { 'aria-live': 'polite' });

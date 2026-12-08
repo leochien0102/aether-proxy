@@ -733,10 +733,19 @@ test('T16.8 view: local midnight bypasses TTL and only one history request stays
 test('T16.135: display defaults and invalid or legacy preferences are safe', () => {
 	const model = dashboardModel();
 	for (const value of [null, undefined, {}, 'legacy', { count: 0, size: -1, palette: 'dark' },
-		{ count: 1000000, size: Infinity }, { count: '189', size: '25' }])
+		{ count: 1000000, size: Infinity }, { count: '189', size: '25' },
+		{ count: 7, size: 13 }, { count: 188, size: 24 }, { count: 189.5, size: 25.5 }])
 		assert.deepEqual(model.heatmap_options(value), { count: 189, size: 25, palette: 'mono' });
 	assert.deepEqual(model.heatmap_options({ count: 90, size: 18, palette: 'multi' }),
 		{ count: 90, size: 18, palette: 'multi' });
+	assert.deepEqual(model.heatmap_counts, [28, 49, 90, 140, 189, 280, 365]);
+	assert.deepEqual(model.heatmap_sizes, [12, 18, 25, 32, 40]);
+	for (let count = 7; count <= 365; count++)
+		assert.equal(model.heatmap_options({ count }).count, model.heatmap_counts.includes(count) ? count : 189);
+	for (let size = 12; size <= 40; size++)
+		assert.equal(model.heatmap_options({ size }).size, model.heatmap_sizes.includes(size) ? size : 25);
+	assert.deepEqual(model.heatmap_options({ count: 49, size: 13 }), { count: 49, size: 25, palette: 'mono' });
+	assert.deepEqual(model.heatmap_options({ count: 8, size: 32 }), { count: 189, size: 32, palette: 'mono' });
 });
 
 test('T16.135: cross-column calendar positions preserve dates, tooltip and levels for every count', () => {
@@ -773,6 +782,9 @@ test('T16.135: default 27×7 grid, saved settings, both palettes and poll identi
 	view.render(await view.load());
 	await view.initialRequest;
 	assert.equal(view.heatmapCells.length, 189);
+	const model = dashboardModel();
+	assert.deepEqual(view.heatmapCount.children.map(n => n.attrs.value), model.heatmap_counts.map(String));
+	assert.deepEqual(view.heatmapSize.children.map(n => n.attrs.value), model.heatmap_sizes.map(String));
 	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\); width:805px/);
 	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
 	assert.equal(view.heatmapCells[188].attrs.style, 'grid-row:7; grid-column:27');
