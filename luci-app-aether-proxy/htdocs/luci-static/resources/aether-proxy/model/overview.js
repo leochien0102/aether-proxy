@@ -24,8 +24,8 @@
  * T10.68 presents docs/10 B19 degradation without changing effective selections
  * or the configured-versus-applied mode comparison;
  * T10.69 masks only the real-latency group's address text (docs/10 「地址脱敏」);
- * T16.5 follows docs/design/b25-quota-heatmap-20261116 §4–6: 90 dates in
- * 6×15 row-major order, per-month daily quota colours (or relative levels capped below red),
+ * T16.135: 183 dates in seven-row columns, newest at the top right,
+ * per-month daily quota colours (or relative levels capped below red),
  * health only in text tooltips and blank-versus-recorded-zero distinction;
  * nothing here issues requests or touches the DOM. The view only renders the
  * returned object and never looks at the rpc results' business fields.
@@ -384,7 +384,7 @@ function node_options(labels, current) {
 /* B25 usage heatmap (docs/b25-heatmap.md §7, docs/10 「B25：概览页使用热力图」).
    Dates are 'YYYY-MM-DD' strings in the router's local calendar — the backend
    aggregates by local date and the view passes today's local date in. */
-const HEATMAP_DAYS = 90;
+const HEATMAP_DAYS = 183;
 const HEATMAP_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /* Calendar-date parse that rejects impossible dates such as 2026-02-31. */
@@ -762,20 +762,13 @@ return baseclass.extend({
 		return d.getFullYear() + '-' + part(d.getMonth() + 1) + '-' + part(d.getDate());
 	},
 
-	/* Legacy layout metadata; the view now shows 183 dates in seven-row
-	   columns, newest at the top right; the six slots below it have no dates.
-	   Quota uses each date's calendar month. */
-	heatmap_columns: 18,
+	// Same 183-date window as backend USAGE_DAYS_KEEP; no padding dates.
+	heatmap_days: HEATMAP_DAYS,
 
-	heatmap_days: 183,
-	heatmap_sizes: [12, 18, 25, 32, 40],
-
-	// Display preferences only: the collector still retains 90 local dates.
+	// Only the palette is a preference; ignore legacy count/size.
 	heatmap_options: function(value) {
 		const v = value && typeof value === 'object' ? value : {};
 		return {
-			count: this.heatmap_days,
-			size: this.heatmap_sizes.includes(v.size) ? v.size : 18,
 			palette: v.palette === 'multi' ? 'multi' : 'mono'
 		};
 	},
@@ -785,8 +778,8 @@ return baseclass.extend({
 		return { row: index % 7 + 1, column: Math.floor(index / 7) + 1 };
 	},
 
-	heatmap_view: function(reply, today, count = HEATMAP_DAYS) {
-		count = Number.isInteger(count) && count >= 7 && count <= 365 ? count : HEATMAP_DAYS;
+	heatmap_view: function(reply, today) {
+		const count = HEATMAP_DAYS;
 		if (!reply || reply.ok === false)
 			return { state: 'error',
 				text: fmt(_('Reading the usage history failed (%s)', 'aether-proxy'),
