@@ -938,4 +938,3 @@ for (const language of ['en', 'zh']) {
 		}
 	});
 }
-
