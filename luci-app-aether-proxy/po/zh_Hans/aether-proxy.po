@@ -3269,3 +3269,43 @@ msgstr "共用密码"
 msgctxt "aether-proxy"
 msgid "Stored once and used by both SOCKS5 and HTTP. Turning a proxy off does not erase these credentials."
 msgstr "只存储一份，供 SOCKS5 和 HTTP 共用。关闭代理不会清空此凭据。"
+
+msgctxt "aether-proxy"
+msgid "Saving display settings failed."
+msgstr "显示设置保存失败。"
+
+msgctxt "aether-proxy"
+msgid "Saved in this browser."
+msgstr "已保存在当前浏览器。"
+
+msgctxt "aether-proxy"
+msgid "Last %s days · More intense = more usage"
+msgstr "近 %s 天 · 颜色越浓，用量越大"
+
+msgctxt "aether-proxy"
+msgid "Monochrome"
+msgstr "单色"
+
+msgctxt "aether-proxy"
+msgid "Multicolour"
+msgstr "多色"
+
+msgctxt "aether-proxy"
+msgid "Heatmap display"
+msgstr "热力图显示设置"
+
+msgctxt "aether-proxy"
+msgid "Cell count"
+msgstr "方块数量"
+
+msgctxt "aether-proxy"
+msgid "Cell size"
+msgstr "方块大小"
+
+msgctxt "aether-proxy"
+msgid "Colour scale"
+msgstr "色阶"
+
+msgctxt "aether-proxy"
+msgid "History retains 90 days. Missing dates stay blank. Newest is at bottom right, then upwards and leftwards."
+msgstr "历史保留 90 天，缺失日期留空。最新一天在右下角，向上回溯，再向左一列。"

@@ -57,7 +57,7 @@ function dashboardModel() {
    double that records every call and answers from `replies` (method → value
    or function of the params). `state.heatmap` is what UCI reports for
    stats.heatmap_enabled and can be flipped between refreshes. */
-function loadView({ replies = {}, state = { heatmap: '0' } } = {}) {
+function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { count: 90, size: 25, palette: 'multi' }, storageError = false } = {}) {
 	// Each fixture is a fresh page, not focus moving out of the previous test.
 	modalDocument.activeElement = null;
 	const calls = [];
@@ -93,7 +93,13 @@ function loadView({ replies = {}, state = { heatmap: '0' } } = {}) {
 		'aether-proxy.model.overview': dashboardModel()
 	}, { window: {
 		setTimeout: () => 0, clearTimeout: () => {},
-		localStorage: { getItem: () => null, setItem: () => {} },
+		localStorage: {
+			getItem: key => key === 'aether-proxy.heatmap' ? JSON.stringify(preferences) : null,
+			setItem: (key, value) => {
+				if (storageError) throw new Error('storage blocked');
+				if (key === 'aether-proxy.heatmap') preferences = JSON.parse(value);
+			}
+		},
 		addEventListener() {}, removeEventListener() {}
 	}, document: modalDocument });
 	return { view, calls, requests, state };
@@ -388,7 +394,7 @@ test('T16.5 view: disabled has original traffic structure, no heatmap and no his
 	assert.deepEqual(view.trafficBody.children.map((n) => n.tag), [ 'h3', 'table', 'div' ]);
 });
 
-test('T16.6 view: fitted top-aligned columns, quota-first caption and 18-column responsive CSS', async () => {
+test('T16.135 view: fitted columns, persistent caption and responsive theme-aware CSS', async () => {
 	const { view } = await mounted();
 	const [heading, columns] = view.trafficBody.children;
 	assert.equal(heading.textContent, tr('Traffic and connections'));
@@ -402,7 +408,7 @@ test('T16.6 view: fitted top-aligned columns, quota-first caption and 18-column 
 	assert.deepEqual(caption.children.map((n) => n.tag), [ 'label', 'span' ]);
 	assert.equal(caption.children[0].children.at(-1), view.quotaControl);
 	assert.equal(caption.children[0].textContent.startsWith(tr('Monthly quota')), true);
-	assert.equal(caption.children[1].textContent, tr('Last 90 days · Redder = more usage'));
+	assert.equal(view.heatmapCaption.textContent, tr('Last %s days · More intense = more usage', 90));
 	const clearActions = findAll(view.heatmapContainer, 'button');
 	assert.equal(clearActions.length, 1, 'only the new draft-clear action, no quota submit button');
 	assert.equal(clearActions[0].getAttribute('aria-label'), tr('Clear input'));
@@ -414,15 +420,15 @@ test('T16.6 view: fitted top-aligned columns, quota-first caption and 18-column 
 	assert.ok(view.heatmapCells.every((n) => n.attrs.title === undefined));
 	assert.equal(view.quotaSelect.children.length, 7);
 	const css = view.heatmapStyle.textContent;
-	for (const pattern of [ /repeat\(18, minmax\(0, 1fr\)\)/, /gap:3px; width:519px; max-width:100%/,
-		/aspect-ratio:1; border-radius:20%/, /overflow-x:auto/,
+	assert.match(view.heatmapGridNode.attrs.style, /repeat\(13, minmax\(0, 1fr\)\); width:385px/);
+	for (const pattern of [ /gap:5px; max-width:100%/,
+		/aspect-ratio:1; border-radius:3px/, /overflow-x:auto/,
 		/\.ap-heat-wrap \{ flex:0 0 auto; max-width:100%; min-width:0/,
 		/\.ap-traffic-live \{ flex:1 1 auto; min-width:0/,
-		/gap:1.5em; align-items:flex-start; flex-wrap:nowrap/,
+		/gap:1.5em; align-items:flex-start; flex-wrap:wrap/,
 		/\.ap-heat-caption \{ display:flex; align-items:center; justify-content:space-between/,
-		/@media \(max-width:719px\) \{ \.ap-traffic-columns \{ flex-direction:column; align-items:stretch \} /,
-		/\.ap-heat-wrap, \.ap-traffic-live \{ flex-basis:auto; width:100%; max-width:100% \} /,
-		/\.ap-heat-grid \{ width:100% \} \}/, /prefers-color-scheme: dark/ ])
+		/@media \(max-width:719px\)/, /prefers-color-scheme: dark/,
+		/color-mix\(in srgb, currentColor/, /\.ap-heat-mono/ ])
 		assert.match(css, pattern);
 	for (const color of [ '#eef1f4', '#1c2228', '#dbe7f3', '#1f2a33', '#9ec9e8', '#2c4a63',
 		'#74b3d8', '#4b8ab5', '#f2c14e', '#b08a2e', '#ef8c3c', '#c66a25', '#d9463f', '#d0453b' ])
@@ -722,4 +728,85 @@ test('T16.8 view: local midnight bypasses TTL and only one history request stays
 	await reading;
 	assert.equal(view.heatmapGood.cells[89].date, '2026-11-17');
 	assert.equal(view.heatmapRequest, null);
+});
+
+test('T16.135: display defaults and invalid or legacy preferences are safe', () => {
+	const model = dashboardModel();
+	for (const value of [null, undefined, {}, 'legacy', { count: 0, size: -1, palette: 'dark' },
+		{ count: 1000000, size: Infinity }, { count: '189', size: '25' }])
+		assert.deepEqual(model.heatmap_options(value), { count: 189, size: 25, palette: 'mono' });
+	assert.deepEqual(model.heatmap_options({ count: 90, size: 18, palette: 'multi' }),
+		{ count: 90, size: 18, palette: 'multi' });
+});
+
+test('T16.135: cross-column calendar positions preserve dates, tooltip and levels for every count', () => {
+	const model = dashboardModel();
+	for (const count of [7, 28, 49, 90, 140, 189, 280, 365]) {
+		const days = Array.from({ length: 90 }, (_, i) => entry(
+			new Date(parse_local('2026-08-19') + i * 86400000).toISOString().slice(0, 10), i * 1e6));
+		const vm = model.heatmap_view(history([...days, entry('2026-11-17', 1e12)], 30e9), '2026-11-16', count);
+		assert.equal(vm.cells.length, count);
+		const positions = new Set();
+		vm.cells.forEach((cell, i) => {
+			const p = model.heatmap_position(i, count);
+			assert.ok(p.row >= 1 && p.row <= 7 && p.column >= 1 && p.column <= Math.ceil(count / 7));
+			positions.add(p.row + ':' + p.column);
+			if (cell) {
+				const expected = new Date(parse_local('2026-11-16') - (count - 1 - i) * 86400000).toISOString().slice(0, 10);
+				assert.equal(cell.date, expected);
+				assert.equal(cell.tip.split('\n')[0], expected);
+			}
+		});
+		assert.equal(positions.size, count);
+		assert.deepEqual(model.heatmap_position(count - 1, count), { row: 7, column: Math.ceil(count / 7) });
+		assert.deepEqual(model.heatmap_position(count - 7, count), { row: 1, column: Math.ceil(count / 7) });
+		if (count > 7)
+			assert.deepEqual(model.heatmap_position(count - 8, count), { row: 7, column: Math.ceil(count / 7) - 1 });
+		if (count > 90) assert.ok(vm.cells.slice(0, count - 90).every(c => c === null));
+	}
+});
+
+test('T16.135: default 27×7 grid, saved settings, both palettes and poll identities', async (t) => {
+	t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12).getTime());
+	const { view, calls } = loadView({ preferences: null, state: { heatmap: '1' },
+		replies: { stats_history: history([entry('2026-11-16', 123)]) } });
+	view.render(await view.load());
+	await view.initialRequest;
+	assert.equal(view.heatmapCells.length, 189);
+	assert.match(view.heatmapGridNode.attrs.style, /repeat\(27, minmax\(0, 1fr\)\); width:805px/);
+	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
+	assert.equal(view.heatmapCells[188].attrs.style, 'grid-row:7; grid-column:27');
+	assert.equal(view.heatmapCells[181].attrs.style, 'grid-row:7; grid-column:26');
+	assert.match(view.heatmapCells[188].attrs.title, /^2026-11-16\n/);
+	assert.ok(view.heatmapCells.slice(0, 188).every(n => n.attrs.title === undefined));
+	const controls = [view.quotaInput, view.quotaSelect, view.heatmapCount, view.heatmapPalette];
+	const before = calls.length;
+	view.heatmapCount.value = '90';
+	view.heatmapSize.value = '18';
+	view.heatmapPalette.value = 'multi';
+	view.heatmapPalette.attrs.change();
+	assert.equal(view.heatmapCells.length, 90);
+	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap');
+	assert.deepEqual(view.readHeatmapOptions(), { count: 90, size: 18, palette: 'multi' });
+	assert.equal(calls.length, before, 'display settings never write UCI, quota or service');
+	const tip = view.heatmapCells[89].attrs.title;
+	const cells = [...view.heatmapCells];
+	view.heatmapPalette.value = 'mono';
+	view.heatmapPalette.attrs.change();
+	await view.fetchRefresh();
+	assert.deepEqual([view.quotaInput, view.quotaSelect, view.heatmapCount, view.heatmapPalette], controls);
+	cells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
+	assert.equal(view.heatmapCells[89].attrs.title, tip, 'palette never changes traffic or tooltip');
+	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saved in this browser.'));
+});
+
+test('T16.135: storage write failure keeps last rendered settings and reports failure', async () => {
+	const { view } = loadView({ preferences: null, storageError: true, state: { heatmap: '1' },
+		replies: { stats_history: history() } });
+	view.render(await view.load());
+	await view.initialRequest;
+	view.heatmapCount.value = '28';
+	view.heatmapCount.attrs.change();
+	assert.equal(view.heatmapCells.length, 189);
+	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saving display settings failed.'));
 });
