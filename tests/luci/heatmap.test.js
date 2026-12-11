@@ -57,7 +57,7 @@ function dashboardModel() {
    double that records every call and answers from `replies` (method → value
    or function of the params). `state.heatmap` is what UCI reports for
    stats.heatmap_enabled and can be flipped between refreshes. */
-function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { count: 90, size: 25, palette: 'multi' }, storageError = false } = {}) {
+function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { count: 90, size: 25, palette: 'multi' }, storageError = false, storageReadError = false, rawPreferences } = {}) {
 	// Each fixture is a fresh page, not focus moving out of the previous test.
 	modalDocument.activeElement = null;
 	const calls = [];
@@ -95,7 +95,11 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 	}, { window: {
 		setTimeout: () => 0, clearTimeout: () => {},
 		localStorage: {
-			getItem: key => key === 'aether-proxy.heatmap' ? JSON.stringify(preferences) : null,
+			getItem: key => {
+				if (key !== 'aether-proxy.heatmap') return null;
+				if (storageReadError) throw new Error('storage blocked');
+				return rawPreferences === undefined ? JSON.stringify(preferences) : rawPreferences;
+			},
 			setItem: (key, value) => {
 				if (storageError) throw new Error('storage blocked');
 				if (key === 'aether-proxy.heatmap') preferences = JSON.parse(value);
@@ -107,7 +111,7 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 		},
 		removeEventListener(type, fn) { windowListeners.get(type)?.delete(fn); }
 	}, document: modalDocument });
-	return { view, calls, requests, state, windowListeners,
+	return { view, calls, requests, state, windowListeners, savedPreferences: () => preferences,
 		emitWindow: (type, event) => [...(windowListeners.get(type) ?? [])].forEach(fn => fn(event)) };
 }
 
@@ -416,9 +420,29 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 		/@media \(max-width:719px\)/, /prefers-color-scheme: dark/,
 		/color-mix\(in srgb, currentColor/, /\.ap-heat-mono/ ])
 		assert.match(css, pattern);
-	for (const color of [ '#eef1f4', '#1c2228', '#dbe7f3', '#1f2a33', '#9ec9e8', '#2c4a63',
-		'#74b3d8', '#4b8ab5', '#f2c14e', '#b08a2e', '#ef8c3c', '#c66a25', '#d9463f', '#d0453b' ])
-		assert.ok(css.includes(color), color);
+	const palettes = {
+		dusk: {
+			light: 'f1f2f5 e5e5ee d0d2e3 b0b5cf 9099b9 717da0 545f83',
+			dark: '1c2228 2c303d 414961 555e82 7079a1 9197bd bab7d6'
+		},
+		seafoam: {
+			light: 'f1f3f5 e0e8ec c3d6df 99bcc9 70a0ac 47818a 285f66',
+			dark: '1c2228 28333e 354e60 43697a 538797 71a8ac 9ecbc0'
+		}
+	};
+	const [light, dark] = css.split('@media (prefers-color-scheme: dark)');
+	for (const [palette, themes] of Object.entries(palettes)) {
+		for (const [theme, colors] of Object.entries(themes)) {
+			const selector = palette === 'dusk' ? '.ap-heat-wrap' : '.ap-heat-seafoam';
+			const block = (theme === 'light' ? light : dark).split(selector + ' {')[1].split('}')[0];
+			colors.split(' ').forEach((color, i) =>
+				assert.ok(block.includes('--ap-heat-' + (i === 0 ? 'void' : i - 1) + ':#' + color), palette + ' ' + theme + ' ' + i));
+		}
+	}
+	assert.match(css, /\.ap-heat-mono \{ --ap-heat-void:color-mix\(in srgb, currentColor 4%, transparent\)/);
+	for (const [level, percent] of [10, 22, 38, 54, 72].entries())
+		assert.ok(css.includes('--ap-heat-' + level + ':color-mix(in srgb, currentColor ' + percent + '%, transparent)'));
+	assert.ok(css.includes('--ap-heat-5:currentColor'));
 	assert.doesNotMatch(css, /legend|swatch|ap-rel-|box-shadow|::after|repeat\((15|30)/);
 	assert.doesNotMatch(css, /max-width:400px|inline-size|379\.5px|35%|65%/);
 	assert.doesNotMatch(css, /\.ap-traffic-columns \{[^}]*align-items:center/);
@@ -721,11 +745,32 @@ test('T16.135: display defaults and invalid or legacy preferences are safe', () 
 	for (const value of [null, undefined, {}, 'legacy', { count: 0, size: -1, palette: 'dark' },
 		{ count: 1000000, size: Infinity }, { count: '189', size: '25' },
 		{ count: 7, size: 13 }, { count: 188, size: 24 }, { count: 189.5, size: 25.5 }])
-		assert.deepEqual(model.heatmap_options(value), { palette: 'mono' });
+		assert.deepEqual(model.heatmap_options(value), { palette: 'dusk' });
+	for (const palette of ['mono', 'dusk', 'seafoam'])
+		assert.deepEqual(model.heatmap_options({ palette }), { palette });
 	for (const count of [7, 90, 183, 365, null])
 		for (const size of [12, 18, 25, 40, '40', null])
 			assert.deepEqual(model.heatmap_options({ count, size, palette: 'multi' }),
-				{ palette: 'multi' }, 'old count and size are ignored');
+				{ palette: 'seafoam' }, 'explicit old multi maps to seafoam; old count and size are ignored');
+});
+
+test('heatmap palettes: fresh, legacy, invalid and unreadable storage render safe selections', async (t) => {
+	t.mock.method(console, 'warn', () => {});
+	for (const [options, palette] of [
+		[{ preferences: null }, 'dusk'],
+		[{ preferences: { palette: 'mono' } }, 'mono'],
+		[{ preferences: { palette: 'multi' } }, 'seafoam'],
+		[{ preferences: { palette: 'bogus' } }, 'dusk'],
+		[{ rawPreferences: '{broken' }, 'dusk'],
+		[{ storageReadError: true }, 'dusk']
+	]) {
+		const h = loadView({ ...options, state: { heatmap: '1' }, replies: { stats_history: history() } });
+		h.view.render(await h.view.load());
+		await h.view.initialRequest;
+		assert.deepEqual(h.view.heatmapOptions, { palette });
+		assert.equal(h.view.heatmapPalette.value, palette);
+		assert.equal(h.view.heatmapContainer.className, 'ap-heat-wrap ap-heat-' + palette);
+	}
 });
 
 test('T16.135: 183 dates cross columns and months without six padding dates', () => {
@@ -760,9 +805,9 @@ test('T16.135: 183 dates cross columns and months without six padding dates', ()
 	}
 });
 
-test('T16.135: default 27×7 grid, saved settings, both palettes and poll identities', async (t) => {
+test('T16.135: default 27×7 grid, saved settings, three palettes and poll identities', async (t) => {
 	t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12).getTime());
-	const { view, calls } = loadView({ preferences: null, state: { heatmap: '1' },
+	const { view, calls, savedPreferences } = loadView({ preferences: null, state: { heatmap: '1' },
 		replies: { stats_history: history([entry('2026-11-16', 123)]) } });
 	view.render(await view.load());
 	await view.initialRequest;
@@ -772,7 +817,8 @@ test('T16.135: default 27×7 grid, saved settings, both palettes and poll identi
 	assert.equal(view.heatmapSettingsButton, undefined);
 	assert.equal(view.heatmapSettingsPanel, undefined);
 	assert.match(view.heatmapStyle.textContent, /grid-template-columns:repeat\(27, 18px\)/);
-	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
+	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-dusk');
+	assert.equal(view.heatmapPalette.value, 'dusk');
 	assert.equal(view.heatmapCells[182].attrs.style, 'grid-row:1; grid-column:27');
 	assert.equal(view.heatmapCells[181].attrs.style, 'grid-row:7; grid-column:26');
 	assert.match(view.heatmapCells[182].attrs.title, /^2026-11-16\n/);
@@ -781,12 +827,21 @@ test('T16.135: default 27×7 grid, saved settings, both palettes and poll identi
 	const controls = [view.quotaInput, view.quotaSelect, view.heatmapPalette];
 	const before = calls.length;
 	const originalCells = [...view.heatmapCells];
-	view.heatmapPalette.value = 'multi';
-	view.heatmapPalette.attrs.change();
-	assert.equal(view.heatmapCells.length, 183);
-	originalCells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
-	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap');
-	assert.deepEqual(view.readHeatmapOptions(), { palette: 'multi' });
+	for (const palette of ['mono', 'seafoam', 'dusk']) {
+		view.heatmapPalette.value = palette;
+		view.heatmapPalette.attrs.change();
+		assert.equal(view.heatmapCells.length, 183);
+		originalCells.forEach((node, i) => assert.equal(view.heatmapCells[i], node));
+		assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-' + palette);
+		assert.deepEqual(view.readHeatmapOptions(), { palette });
+		assert.deepEqual(savedPreferences(), { palette });
+		const reloaded = loadView({ preferences: savedPreferences(), state: { heatmap: '1' },
+			replies: { stats_history: history() } }).view;
+		reloaded.render(await reloaded.load());
+		await reloaded.initialRequest;
+		assert.equal(reloaded.heatmapPalette.value, palette);
+		assert.equal(reloaded.heatmapContainer.className, 'ap-heat-wrap ap-heat-' + palette);
+	}
 	assert.equal(calls.length, before, 'display settings never write UCI, quota or service');
 	const tip = view.heatmapCells[182].attrs.title;
 	const cells = [...view.heatmapCells];
@@ -805,11 +860,12 @@ test('T16.135: storage write failure keeps last rendered settings and reports fa
 		replies: { stats_history: history() } });
 	view.render(await view.load());
 	await view.initialRequest;
-	view.heatmapPalette.value = 'multi';
+	view.heatmapPalette.value = 'seafoam';
 	view.heatmapPalette.attrs.change();
 	assert.equal(view.heatmapCells.length, 183);
-	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-mono');
-	assert.deepEqual(view.heatmapOptions, { palette: 'mono' });
+	assert.equal(view.heatmapContainer.className, 'ap-heat-wrap ap-heat-dusk');
+	assert.equal(view.heatmapPalette.value, 'dusk');
+	assert.deepEqual(view.heatmapOptions, { palette: 'dusk' });
 	assert.equal(view.heatmapSettingsStatus.textContent, tr('Saving display settings failed.'));
 	assert.equal(view.heatmapSettingsStatus.className, 'ap-heat-status ap-heat-error', 'failure stays visible below the grid');
 });
@@ -833,7 +889,10 @@ for (const language of ['en', 'zh']) {
 			assert.equal(select.tag, 'select');
 			assert.equal(toolbar.children.at(-1), select);
 			assert.equal(select.attrs['aria-label'], translate('Colour scale'));
-			assert.deepEqual(select.children.map(n => n.textContent), [translate('Monochrome'), translate('Multicolour')]);
+			assert.deepEqual(select.children.map(n => n.textContent),
+				[translate('Monochrome'), translate('Dusk blue-purple'), translate('Sea-mist teal')]);
+			assert.deepEqual(select.children.map(n => n.attrs.value), ['mono', 'dusk', 'seafoam']);
+			if (language === 'zh') assert.deepEqual(select.children.map(n => n.textContent), ['单色', '暮蓝紫', '海雾青']);
 			assert.equal(view.heatmapSettingsButton, undefined);
 			assert.equal(view.heatmapSettingsPanel, undefined);
 			assert.equal(view.heatmapSize, undefined);
@@ -857,10 +916,10 @@ for (const language of ['en', 'zh']) {
 
 			if (language === 'zh') assert.equal(info.attrs.title, '保留近 183 天历史，颜色越浓用量越大，缺失日期留空。');
 			select.focus();
-			select.value = 'multi';
+			select.value = 'seafoam';
 			select.emit('change');
 			assert.equal(modalDocument.activeElement, select, 'native selector retains keyboard focus');
-			assert.deepEqual(view.readHeatmapOptions(), { palette: 'multi' });
+			assert.deepEqual(view.readHeatmapOptions(), { palette: 'seafoam' });
 			assert.equal(windowListeners.get('pointerdown')?.size ?? 0, 0, 'no obsolete outside listener');
 			// The DOM double has no layout engine: check fixed geometry/scroll contracts, not fabricated pixel coordinates.
 			const css = view.heatmapStyle.textContent;

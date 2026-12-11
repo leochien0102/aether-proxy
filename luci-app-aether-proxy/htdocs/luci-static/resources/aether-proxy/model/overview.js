@@ -769,7 +769,8 @@ return baseclass.extend({
 	heatmap_options: function(value) {
 		const v = value && typeof value === 'object' ? value : {};
 		return {
-			palette: v.palette === 'multi' ? 'multi' : 'mono'
+			palette: v.palette === 'multi' ? 'seafoam'
+				: ['mono', 'dusk', 'seafoam'].includes(v.palette) ? v.palette : 'dusk'
 		};
 	},
 

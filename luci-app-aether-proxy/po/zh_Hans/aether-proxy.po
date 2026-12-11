@@ -5,6 +5,14 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgctxt "aether-proxy"
+msgid "Dusk blue-purple"
+msgstr "暮蓝紫"
+
+msgctxt "aether-proxy"
+msgid "Sea-mist teal"
+msgstr "海雾青"
+
+msgctxt "aether-proxy"
 msgid "Actively disconnect existing proxied TCP connections"
 msgstr "主动断开已有代理 TCP 连接"
 
