@@ -53,12 +53,16 @@ const QUOTA_PRESETS = [ 50, 100, 200, 500, 1000 ];
 const HEATMAP_CSS = [
 	'.ap-traffic-columns { display:flex; gap:1.5em; align-items:flex-start; flex-wrap:wrap }',
 	'.ap-heat-wrap { flex:0 0 auto; width:616px; max-width:100%; min-width:0; overflow-x:auto; '
-		+ '--ap-heat-void:#eef1f4; --ap-heat-0:#dbe7f3; --ap-heat-1:#9ec9e8; '
-		+ '--ap-heat-2:#74b3d8; --ap-heat-3:#f2c14e; --ap-heat-4:#ef8c3c; --ap-heat-5:#d9463f }',
+		+ '--ap-heat-void:#f1f2f5; --ap-heat-0:#e5e5ee; --ap-heat-1:#d0d2e3; '
+		+ '--ap-heat-2:#b0b5cf; --ap-heat-3:#9099b9; --ap-heat-4:#717da0; --ap-heat-5:#545f83 }',
+	'.ap-heat-seafoam { --ap-heat-void:#f1f3f5; --ap-heat-0:#e0e8ec; --ap-heat-1:#c3d6df; '
+		+ '--ap-heat-2:#99bcc9; --ap-heat-3:#70a0ac; --ap-heat-4:#47818a; --ap-heat-5:#285f66 }',
 	'.ap-traffic-live { flex:1 1 auto; min-width:0 }',
 	'@media (prefers-color-scheme: dark) { .ap-heat-wrap { --ap-heat-void:#1c2228; '
-		+ '--ap-heat-0:#1f2a33; --ap-heat-1:#2c4a63; --ap-heat-2:#4b8ab5; '
-		+ '--ap-heat-3:#b08a2e; --ap-heat-4:#c66a25; --ap-heat-5:#d0453b } }',
+		+ '--ap-heat-0:#2c303d; --ap-heat-1:#414961; --ap-heat-2:#555e82; '
+		+ '--ap-heat-3:#7079a1; --ap-heat-4:#9197bd; --ap-heat-5:#bab7d6 } '
+		+ '.ap-heat-seafoam { --ap-heat-void:#1c2228; --ap-heat-0:#28333e; --ap-heat-1:#354e60; '
+		+ '--ap-heat-2:#43697a; --ap-heat-3:#538797; --ap-heat-4:#71a8ac; --ap-heat-5:#9ecbc0 } }',
 	'.ap-heat-caption { position:relative; display:flex; align-items:center; gap:0.5em; '
 		+ 'width:616px; box-sizing:border-box; margin-bottom:0.5em }',
 	'.ap-heat-quota, .ap-heat-quota label { display:flex; align-items:center; gap:0.25em; min-width:0 }',
@@ -575,10 +579,12 @@ return view.extend({
 		catch (e) {
 			this.heatmapSettingsStatus.className = 'ap-heat-status ap-heat-error';
 			this.heatmapSettingsStatus.textContent = _('Saving display settings failed.', 'aether-proxy');
+			this.heatmapPalette.value = this.heatmapOptions.palette;
 			return;
 		}
 		this.heatmapOptions = options;
-		this.heatmapContainer.className = 'ap-heat-wrap' + (options.palette === 'mono' ? ' ap-heat-mono' : '');
+		this.heatmapPalette.value = options.palette;
+		this.heatmapContainer.className = 'ap-heat-wrap ap-heat-' + options.palette;
 		this.heatmapSettingsStatus.className = 'ap-heat-status';
 		this.heatmapSettingsStatus.textContent = _('Saved in this browser.', 'aether-proxy');
 	},
@@ -633,7 +639,8 @@ return view.extend({
 		this.heatmapPalette = E('select', { 'class': 'ap-heat-palette',
 			'aria-label': _('Colour scale', 'aether-proxy'), change: () => this.saveHeatmapOptions()
 		}, [ E('option', { value: 'mono' }, [_('Monochrome', 'aether-proxy')]),
-			E('option', { value: 'multi' }, [_('Multicolour', 'aether-proxy')]) ]);
+			E('option', { value: 'dusk' }, [_('Dusk blue-purple', 'aether-proxy')]),
+			E('option', { value: 'seafoam' }, [_('Sea-mist teal', 'aether-proxy')]) ]);
 		this.heatmapPalette.value = this.heatmapOptions.palette;
 		this.heatmapSettingsStatus = E('small', { 'class': 'ap-heat-status', role: 'status', 'aria-live': 'polite' });
 		this.heatmapInfo = ap.hint_icon({
@@ -649,7 +656,7 @@ return view.extend({
 				]), this.heatmapPalette
 			]), this.quotaErrorNode, this.heatmapGridNode, this.historyErrorNode, this.heatmapSettingsStatus
 		]);
-		this.heatmapContainer.className = 'ap-heat-wrap' + (this.heatmapOptions.palette === 'mono' ? ' ap-heat-mono' : '');
+		this.heatmapContainer.className = 'ap-heat-wrap ap-heat-' + this.heatmapOptions.palette;
 		this.quotaSynced = false;
 		this.quotaCommitted = null;
 	},
