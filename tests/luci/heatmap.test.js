@@ -422,12 +422,12 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 		assert.match(css, pattern);
 	const palettes = {
 		dusk: {
-			light: 'f1f2f5 e5e5ee d0d2e3 b0b5cf 9099b9 717da0 545f83',
-			dark: '1c2228 2c303d 414961 555e82 7079a1 9197bd bab7d6'
+			light: 'd0d2e3 b0b5cf 9099b9 717da0 545f83',
+			dark: '414961 555e82 7079a1 9197bd bab7d6'
 		},
 		seafoam: {
-			light: 'f1f3f5 e0e8ec c3d6df 99bcc9 70a0ac 47818a 285f66',
-			dark: '1c2228 28333e 354e60 43697a 538797 71a8ac 9ecbc0'
+			light: 'c3d6df 99bcc9 70a0ac 47818a 285f66',
+			dark: '354e60 43697a 538797 71a8ac 9ecbc0'
 		}
 	};
 	const [light, dark] = css.split('@media (prefers-color-scheme: dark)');
@@ -436,12 +436,20 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 			const selector = palette === 'dusk' ? '.ap-heat-wrap' : '.ap-heat-seafoam';
 			const block = (theme === 'light' ? light : dark).split(selector + ' {')[1].split('}')[0];
 			colors.split(' ').forEach((color, i) =>
-				assert.ok(block.includes('--ap-heat-' + (i === 0 ? 'void' : i - 1) + ':#' + color), palette + ' ' + theme + ' ' + i));
+				assert.ok(block.includes('--ap-heat-' + (i + 1) + ':#' + color), palette + ' ' + theme + ' L' + (i + 1)));
 		}
 	}
-	assert.match(css, /\.ap-heat-mono \{ --ap-heat-void:color-mix\(in srgb, currentColor 4%, transparent\)/);
-	for (const [level, percent] of [10, 22, 38, 54, 72].entries())
-		assert.ok(css.includes('--ap-heat-' + level + ':color-mix(in srgb, currentColor ' + percent + '%, transparent)'));
+	const shared = light.split('.ap-heat-wrap {')[1].split('}')[0];
+	for (const [level, percent] of [['void', 4], [0, 10]]) {
+		const declaration = '--ap-heat-' + level + ':';
+		assert.equal(css.split(declaration).length - 1, 1, level + ' is defined only once across all palettes and themes');
+		assert.ok(shared.includes(declaration + 'color-mix(in srgb, currentColor ' + percent + '%, transparent)'));
+		assert.ok(!dark.includes(declaration), level + ' must not be overridden in dark mode');
+	}
+	const mono = css.split('.ap-heat-mono {')[1].split('}')[0];
+	for (const [i, percent] of [22, 38, 54, 72].entries())
+		assert.ok(mono.includes('--ap-heat-' + (i + 1) + ':color-mix(in srgb, currentColor ' + percent + '%, transparent)'));
+	assert.doesNotMatch(css, /(?:^|[;{\s])border(?:-(?:top|right|bottom|left|color|style|width))?\s*:/);
 	assert.ok(css.includes('--ap-heat-5:currentColor'));
 	assert.doesNotMatch(css, /legend|swatch|ap-rel-|box-shadow|::after|repeat\((15|30)/);
 	assert.doesNotMatch(css, /max-width:400px|inline-size|379\.5px|35%|65%/);

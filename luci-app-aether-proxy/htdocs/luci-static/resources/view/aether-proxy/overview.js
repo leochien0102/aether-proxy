@@ -53,15 +53,16 @@ const QUOTA_PRESETS = [ 50, 100, 200, 500, 1000 ];
 const HEATMAP_CSS = [
 	'.ap-traffic-columns { display:flex; gap:1.5em; align-items:flex-start; flex-wrap:wrap }',
 	'.ap-heat-wrap { flex:0 0 auto; width:616px; max-width:100%; min-width:0; overflow-x:auto; '
-		+ '--ap-heat-void:#f1f2f5; --ap-heat-0:#e5e5ee; --ap-heat-1:#d0d2e3; '
+		+ '--ap-heat-void:color-mix(in srgb, currentColor 4%, transparent); '
+		+ '--ap-heat-0:color-mix(in srgb, currentColor 10%, transparent); --ap-heat-1:#d0d2e3; '
 		+ '--ap-heat-2:#b0b5cf; --ap-heat-3:#9099b9; --ap-heat-4:#717da0; --ap-heat-5:#545f83 }',
-	'.ap-heat-seafoam { --ap-heat-void:#f1f3f5; --ap-heat-0:#e0e8ec; --ap-heat-1:#c3d6df; '
+	'.ap-heat-seafoam { --ap-heat-1:#c3d6df; '
 		+ '--ap-heat-2:#99bcc9; --ap-heat-3:#70a0ac; --ap-heat-4:#47818a; --ap-heat-5:#285f66 }',
 	'.ap-traffic-live { flex:1 1 auto; min-width:0 }',
-	'@media (prefers-color-scheme: dark) { .ap-heat-wrap { --ap-heat-void:#1c2228; '
-		+ '--ap-heat-0:#2c303d; --ap-heat-1:#414961; --ap-heat-2:#555e82; '
+	'@media (prefers-color-scheme: dark) { .ap-heat-wrap { '
+		+ '--ap-heat-1:#414961; --ap-heat-2:#555e82; '
 		+ '--ap-heat-3:#7079a1; --ap-heat-4:#9197bd; --ap-heat-5:#bab7d6 } '
-		+ '.ap-heat-seafoam { --ap-heat-void:#1c2228; --ap-heat-0:#28333e; --ap-heat-1:#354e60; '
+		+ '.ap-heat-seafoam { --ap-heat-1:#354e60; '
 		+ '--ap-heat-2:#43697a; --ap-heat-3:#538797; --ap-heat-4:#71a8ac; --ap-heat-5:#9ecbc0 } }',
 	'.ap-heat-caption { position:relative; display:flex; align-items:center; gap:0.5em; '
 		+ 'width:616px; box-sizing:border-box; margin-bottom:0.5em }',
@@ -81,9 +82,7 @@ const HEATMAP_CSS = [
 		+ 'margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }',
 	'.ap-heat-error { color:var(--error-color, #b33) }',
 	// currentColor follows the active LuCI theme, rather than forcing a dark card.
-	'.ap-heat-mono { --ap-heat-void:color-mix(in srgb, currentColor 4%, transparent); '
-		+ '--ap-heat-0:color-mix(in srgb, currentColor 10%, transparent); '
-		+ '--ap-heat-1:color-mix(in srgb, currentColor 22%, transparent); '
+	'.ap-heat-mono { --ap-heat-1:color-mix(in srgb, currentColor 22%, transparent); '
 		+ '--ap-heat-2:color-mix(in srgb, currentColor 38%, transparent); '
 		+ '--ap-heat-3:color-mix(in srgb, currentColor 54%, transparent); '
 		+ '--ap-heat-4:color-mix(in srgb, currentColor 72%, transparent); '
