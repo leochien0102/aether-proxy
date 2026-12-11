@@ -3291,10 +3291,6 @@ msgid "Monochrome"
 msgstr "单色"
 
 msgctxt "aether-proxy"
-msgid "Multicolour"
-msgstr "多色"
-
-msgctxt "aether-proxy"
 msgid "Colour scale"
 msgstr "色阶"
 
