@@ -129,19 +129,15 @@ if git log --format=%B "$BASE"..HEAD | grep -qiE 'co-authored-by|generated with'
 else
 	pass "no attribution trailers in commits"
 fi
-bad_subj=$(git log --format=%s "$BASE"..HEAD | grep -vE '^[^[:alnum:][:space:]]+ [a-z]+(\([a-z0-9._-]+\))?: ' || true)
-[ -n "$bad_subj" ] && { warn "commit subjects not in emoji format"; printf '%s\n' "$bad_subj" | sed 's/^/      /'; }
+git log --format=%s "$BASE"..HEAD | LC_ALL=C.UTF-8 grep -Pv '^\p{Extended_Pictographic}\x{FE0F}? +\S'
+case "${PIPESTATUS[*]}" in
+	'0 1') pass "commit subjects start with emoji" ;;
+	'0 0') fail "commit subjects must start with an emoji and a space" ;;
+	*) fail "could not check commit subjects (requires GNU grep with PCRE2)" ;;
+esac
 
-reports=$(printf '%s\n' "$changed" | grep -E '^reports/[^/]+\.md$' || true)
-if [ -z "$reports" ]; then
-	# Reports belong to task branches; a merged main only carries the bookkeeping.
-	if [ "$(git branch --show-current)" = "main" ]; then
-		warn "on main: no task report is expected"
-	else
-		fail "no reports/<card>.md in the branch (docs/tasks/README.md)"
-	fi
-else
-	pass "report present: $reports"
+if ! report_commit=$(git log -1 --format=%h --no-renames --diff-filter=d "$BASE"..HEAD -- reports/) || [ -n "$report_commit" ]; then
+	fail "reports/ is local only; do not commit reports or artifacts"
 fi
 
 if [ -n "$(git status --porcelain)" ]; then

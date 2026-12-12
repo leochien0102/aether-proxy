@@ -1,3 +1,6 @@
+# Local task reports, screenshots and test logs
+/reports/
+
 tests/host/prefix/
 tests/host/src/
 

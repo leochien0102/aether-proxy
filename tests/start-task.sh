@@ -58,7 +58,7 @@ fi
 cd "$wt"
 bash tests/host/bootstrap.sh
 echo
-echo "== baseline review (a missing report is expected at this point)"
+echo "== baseline review"
 bash tests/review.sh || true
 
 cat <<EOF

@@ -12,7 +12,7 @@ export R6_ROOT="${R6_ROOT:-/tmp/t16122-r6}"
 export GIT_OPTIONAL_LOCKS=0
 export CI_TOOLS_DIR="${CI_TOOLS_DIR:-/workspace/openwrt/ci-spike/tools}"
 # Keep the failed first-round evidence intact.
-BASE="${T16123_OUTPUT_DIR:-$ROOT/reports/artifacts/T16.123/round2}"
+BASE="${T16123_OUTPUT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/aether-proxy/reports/T16.123/round2}"
 mkdir -p "$BASE"
 fail=0
 run() {
