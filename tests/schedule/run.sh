@@ -65,7 +65,12 @@ printf 'aether-proxy %s\n' "$*" >> "$SCHEDULE_LOG"
 [ "$1" = job ] && [ "$2" = start ] || exit 64
 if [ "$3" = update ]; then
 	case "$4" in
-		data) exit "${SCHEDULE_DATA_RC:-0}" ;;
+		data)
+			count_file="$SYSROOT/update-data-count"
+			count=0; [ -f "$count_file" ] && read -r count < "$count_file"
+			count=$((count + 1)); echo "$count" > "$count_file"
+			[ "$count" -eq 1 ] && exit "${SCHEDULE_DATA_FIRST_RC:-${SCHEDULE_DATA_RC:-0}}"
+			exit "${SCHEDULE_DATA_RC:-0}" ;;
 		check)
 			count_file="$SYSROOT/update-check-count"
 			count=0; [ -f "$count_file" ] && read -r count < "$count_file"
@@ -213,6 +218,12 @@ else
 	bad "update schedule pure-function cases"
 fi
 
+if TZ=America/New_York "$UCODE" "$ROOT/tests/schedule/calendar_dst.uc"; then
+	ok "calendar scheduling across DST"
+else
+	bad "calendar scheduling across DST"
+fi
+
 if "$UCODE" "$ROOT/tests/schedule/sub_defaults.uc"; then
 	ok "T9.17 effective interval scheduling boundaries"
 else
@@ -304,6 +315,46 @@ else
 fi
 stop_daemon
 unset SCHEDULE_CHECK_FIRST_RC
+
+# Calendar changes on reload must not catch up unselected dates; check remains daily.
+make_root "$T/root-calendar"
+R="$T/root-calendar"
+"$UCODE" -e 'import * as uci from "uci";
+	let c = uci.cursor(ARGV[0], ARGV[0] + "/../uci-save");
+	let today = localtime(time()).mday;
+	if (!c.set("aetherproxy", "update", "data_period", "monthly")
+		|| !c.set("aetherproxy", "update", "data_monthday", [today == 1 ? "2" : "1"])
+		|| !c.set("aetherproxy", "update", "data_hour", "0")
+		|| !c.set("aetherproxy", "update", "data_minute", "0") || !c.commit("aetherproxy")) die("calendar setup failed");' -- "$R/etc/config"
+printf '{"data":{"last_attempt":0},"check":{"last_attempt":0}}\n' > "$R/etc/aether-proxy/state/update-schedule.json"
+export SCHEDULE_DATA_FIRST_RC=3
+start_daemon "$R"
+if wait_for_text "$R/schedule-calls.log" 'job start update check' 400; then
+	sleep 0.2
+	if grep -Fq 'job start update data' "$R/schedule-calls.log"; then
+		bad 'monthly unselected day never catches up'
+	else
+		ok 'monthly unselected day skips data but checks daily'
+	fi
+	"$UCODE" -e 'import * as uci from "uci";
+		let c = uci.cursor(ARGV[0], ARGV[0] + "/../uci-save");
+		if (!c.set("aetherproxy", "update", "data_monthday", ["" + localtime(time()).mday, "last"])
+			|| !c.commit("aetherproxy")) die("calendar reload failed");' -- "$R/etc/config"
+	kill -HUP "$DAEMON_PID"
+	for _ in {1..400}; do
+		count=0; [ -f "$R/update-data-count" ] && read -r count < "$R/update-data-count"
+		[ "$count" -ge 2 ] && break
+		sleep 0.02
+	done
+	[ "$count" -ge 2 ] && ok 'selected monthly day retries BUSY data after reload' || bad 'selected monthly day retries BUSY data after reload'
+	sleep 0.3
+	count=0; [ -f "$R/update-data-count" ] && read -r count < "$R/update-data-count"
+	[ "$count" -eq 2 ] && ok 'selected monthly data is recorded and deduplicated' || bad 'selected monthly data is recorded and deduplicated' "calls=$count"
+else
+	bad 'monthly calendar daemon setup' "$(< "$R/daemon.stderr")"
+fi
+stop_daemon
+unset SCHEDULE_DATA_FIRST_RC
 
 # data_auto=0 suppresses only the data job.
 make_root "$T/root-data-disabled"

@@ -173,9 +173,14 @@ config global 'main'
 |---|---|---|---|
 | `channel_urls` | list URL | `https://github.com/leochien0102/aether-proxy-channel/releases/download/channel-stable/` + 可选镜像 | 清单下载地址，按顺序尝试（[08](08-updates.md)「发布仓库」） |
 | `data_auto` | bool | `1` | 自动更新规则数据 |
-| `data_hour` | 0–23 | `4` | 每天几点检查 |
+| `data_period` | enum(`daily`\|`weekly`\|`monthly`) | 缺省按 `daily` | 只影响规则数据；新安装出厂配置为 `weekly` + 周日，不迁移旧配置 |
+| `data_weekday` | list 字符串 `0`–`6` | 空 | 0 为周日；自动更新开启且为每周时至少选一天，非当前周期的选择保留 |
+| `data_monthday` | list 字符串 `1`–`31` 或 `last` | 空 | 月末独立；不存在的日期跳过，月末与数字日重合只执行一次；自动更新开启且为每月时至少选一天 |
+| `data_hour` | 0–23 | `4` | 本地时间几点检查；版本检查仍每天按此时分执行 |
 | `data_minute` | 0–59 | 空 | 安装时由 uci-defaults 随机生成并写入，用于把各设备的请求错开；为空时按 `30` 处理 |
 | `xray_auto` | enum(`off`\|`notify`\|`auto`) | `notify` | `aether-xray` 独立软件包的更新策略（[08](08-updates.md)「调度」）；`aether-proxy` 自身只提示。chinadns-ng 不进发布通道，没有对应选项 |
+
+周/月规则数据仅在选中当天到点后调度，不在非选中日补跑过去的周/月日期；每日模式保留原有补跑行为。启动时间与 `last_attempt` 去重、忙重试不变。缺少时分回退 04:30；安装脚本仍随机分钟错峰。
 
 ## `config probe 'probe'`
 

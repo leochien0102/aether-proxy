@@ -1203,7 +1203,7 @@ function schedule_update_jobs(ctx, opts, started_at, daemon) {
 		return;
 	let now = time();
 	let slot = schedule.last_slot(now, cfg.data_hour, cfg.data_minute, localtime(now));
-	let due = schedule.update_due(cfg, record, slot, started_at);
+	let due = schedule.update_due(cfg, record, slot, started_at, now);
 	if (due != null) {
 		let result = update_job(ctx, opts, [ 'update', due ]);
 		if (result.code == 3)

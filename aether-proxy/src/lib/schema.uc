@@ -212,6 +212,10 @@ const update = [
 	// Default channel first, mirrors appended by the user (05, 08 "发布仓库").
 	{ name: 'channel_urls', type: 'list', item: 'url', default: [ C.CHANNEL_DEFAULT_URL ] },
 	{ name: 'data_auto', type: 'bool', default: true },
+	// Absent extensions stay out of legacy snapshots; scheduling treats null as daily.
+	{ name: 'data_period', type: 'enum', enum: [ 'daily', 'weekly', 'monthly' ], default: null, omit_unset: true },
+	{ name: 'data_weekday', type: 'list', item: 'weekday', default: null, omit_unset: true },
+	{ name: 'data_monthday', type: 'list', item: 'monthday', default: null, omit_unset: true },
 	{ name: 'data_hour', type: 'int', min: 0, max: 23, default: 4 },
 	// Randomized by uci-defaults at install time; consumers treat null as 30 (docs/05).
 	{ name: 'data_minute', type: 'int', min: 0, max: 59, default: null },

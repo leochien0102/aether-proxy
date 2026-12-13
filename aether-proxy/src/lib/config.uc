@@ -148,9 +148,17 @@ function wireguard_key(value) {
 	return length(decoded) == 32 && b64enc(decoded) == value;
 }
 
+function weekday(s) {
+	return type(s) == 'string' && match(s, /^[0-6]$/) ? s : null;
+}
+
+function monthday(s) {
+	return type(s) == 'string' && (s == 'last' || match(s, /^([1-9]|[12][0-9]|3[01])$/)) ? s : null;
+}
+
 const ITEM_CHECK = {
 	ipv4, ip_or_cidr, ip_or_range, mac, upstream, china_dns, trust_dns, hostport, url, ifname,
-	tunnel_address, string: nonempty
+	tunnel_address, weekday, monthday, string: nonempty
 };
 
 const SCALAR_CHECK = {
@@ -160,6 +168,7 @@ const SCALAR_CHECK = {
 const INVALID_CODE = {
 	// Preserve the existing trust_dns error subcode; the enclosing event remains CONFIG_INVALID.
 	trust_dns: 'invalid_ipv4', china_dns: 'invalid_upstream', tunnel_address: 'invalid_cidr',
+	weekday: 'invalid_value', monthday: 'invalid_value',
 	ipv4: 'invalid_ipv4', ip_or_cidr: 'invalid_cidr', ip_or_range: 'invalid_cidr', mac: 'invalid_mac', upstream: 'invalid_upstream',
 	hostport: 'invalid_hostport', url: 'invalid_url', string: 'invalid_value', ifname: 'invalid_value',
 	domain: 'invalid_domain', address: 'invalid_address', path: 'invalid_path'
@@ -197,7 +206,7 @@ function default_of(f, proto) {
 		return f.proto_default[proto];
 
 	// Copy lists so a snapshot never aliases the schema.
-	return f.type == 'list' ? slice(f.default) : f.default;
+	return f.type == 'list' && f.default != null ? slice(f.default) : f.default;
 }
 
 function inbound_credential_ok(value) {
@@ -395,6 +404,14 @@ function normalize_section(fields, raw, prefix, errors) {
 		let value = normalize_field(f, raw, `${prefix}.${f.name}`, proto, errors);
 		if (value != null || !f.omit_unset)
 			out[f.name] = value;
+	}
+
+	if (prefix == 'update' && out.data_auto) {
+		let field = out.data_period == 'weekly' ? 'data_weekday'
+			: out.data_period == 'monthly' ? 'data_monthday' : null;
+		if (field != null && !length(out[field] ?? []))
+			push(errors, { field: 'update.' + field, code: 'required',
+				detail: 'select at least one update day for the active period' });
 	}
 
 	if (prefix == 'main' && out.port_scope == 'common_extra') {

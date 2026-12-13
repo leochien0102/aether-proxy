@@ -13,26 +13,55 @@ export function last_slot(now, hour, minute, tm) {
 	    (minute != null && (!number(minute) || minute < 0 || minute > 59)) || type(tm) != 'object')
 		return null;
 	minute ??= 30;
-	// timelocal deliberately uses local wall time; subtracting a calendar day across DST is not modeled.
-	let slot = timelocal({ ...tm, sec: 0, min: minute, hour });
+	// Recompute DST for the target local calendar date, not by subtracting seconds.
+	let slot = timelocal({ ...tm, sec: 0, min: minute, hour, isdst: -1 });
 	if (slot > now)
-		slot = timelocal({ ...tm, sec: 0, min: minute, hour, mday: tm.mday - 1 });
+		slot = timelocal({ ...tm, sec: 0, min: minute, hour, mday: tm.mday - 1, isdst: -1 });
 	return slot;
 };
 
-export function update_due(cfg, record, slot, started_at) {
+// Weekly/monthly updates never catch up a past selected date on an unselected day.
+export function data_slot(cfg, now, tm) {
+	if (type(cfg) != 'object' || !number(now) || type(tm) != 'object')
+		return null;
+	let period = cfg.data_period ?? 'daily';
+	let hour = cfg.data_hour ?? 4, minute = cfg.data_minute ?? 30;
+	let slot = last_slot(now, hour, minute, tm);
+	if (period == 'daily' || slot == null)
+		return slot;
+	let today = timelocal({ ...tm, sec: 0, min: minute, hour, isdst: -1 });
+	if (today > now)
+		return null;
+	// ucode uses ISO weekdays 1..7; UCI uses 0 for Sunday.
+	if (period == 'weekly')
+		return type(cfg.data_weekday) == 'array' && index(cfg.data_weekday, '' + (tm.wday % 7)) >= 0 ? today : null;
+	if (period == 'monthly') {
+		let days = cfg.data_monthday;
+		if (type(days) != 'array')
+			return null;
+		let tomorrow = localtime(timelocal({ ...tm, sec: 0, min: 0, hour: 12, mday: tm.mday + 1, isdst: -1 }));
+		return index(days, '' + tm.mday) >= 0 || (index(days, 'last') >= 0 && tomorrow.mday == 1) ? today : null;
+	}
+	return null;
+};
+
+export function update_due(cfg, record, slot, started_at, now) {
 	if (type(cfg) != 'object' || !number(slot) || !number(started_at))
 		return null;
-	let due = name => {
+	let due = (name, selected_slot) => {
+		if (!number(selected_slot))
+			return false;
 		let base = started_at;
 		let entry = type(record) == 'object' ? record[name] : null;
 		if (type(entry) == 'object' && number(entry.last_attempt))
 			base = entry.last_attempt;
-		return base < slot;
+		return base < selected_slot;
 	};
-	if (cfg.data_auto != false && due('data'))
+	let selected = (cfg.data_period ?? 'daily') == 'daily' ? slot
+		: number(now) ? data_slot(cfg, now, localtime(now)) : null;
+	if (cfg.data_auto != false && due('data', selected))
 		return 'data';
-	if (due('check'))
+	if (due('check', slot))
 		return 'check';
 	return null;
 };
