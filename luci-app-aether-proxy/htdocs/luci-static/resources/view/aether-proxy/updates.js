@@ -281,7 +281,7 @@ return view.extend({
 		];
 		const week = section.option(form.MultiValue, 'data_weekday', _('Update days', 'aether-proxy'));
 		week.display_size = 3;
-		week.dropdown_size = 8;
+		week.dropdown_size = 5;
 		week.depends({ data_auto: '1', data_period: 'weekly' });
 		week.retain = true;
 		week.rmempty = false;
@@ -291,7 +291,7 @@ return view.extend({
 		weekdays.forEach((label, day) => week.value(String(day), label));
 		const month = section.option(form.MultiValue, 'data_monthday', _('Update days', 'aether-proxy'));
 		month.display_size = 3;
-		month.dropdown_size = 8;
+		month.dropdown_size = 5;
 		month.depends({ data_auto: '1', data_period: 'monthly' });
 		month.retain = true;
 		month.rmempty = false;
@@ -377,16 +377,52 @@ return view.extend({
 				rows[0].parentNode.insertBefore(group, rows[0]);
 				for (const row of rows) {
 					row.style.minWidth = '0';
-					row.style.flex = row === rows[2] ? '1 1 24rem' : '1 1 38rem';
+					row.style.flex = row === rows[2] ? '0 1 auto' : '0 1 27rem';
 					group.appendChild(row);
 				}
 				rows[3].style.display = 'none';
 				timePicker(rows[2], rows[3]);
+				const alignTime = () => {
+					rows[2].querySelector('label').setAttribute('style', 'width:' + (period.formvalue('update') === 'daily' ? '12rem' : 'auto'));
+				};
+				alignTime();
+				node.querySelector('#cbi-aetherproxy-update-data_period')?.addEventListener('widget-change', alignTime);
+				for (const row of rows.slice(0, 2)) {
+					const dropdown = row.querySelector('.cbi-dropdown');
+					// Keep Save validation, but do not cover the choices with its hover tooltip.
+					const dismiss = () => dropdown.removeAttribute('data-tooltip');
+					dropdown?.addEventListener('pointerenter', dismiss);
+					dropdown?.addEventListener('focus', dismiss, true);
+					dropdown?.addEventListener('cbi-dropdown-open', dismiss);
+				}
 				return node;
 			});
 		};
 		return map.render().then(node => {
-			const root = E('div', {}, [ node, this.inventory, history ]);
+			const root = E('div', { class: 'aether-updates' }, [ node, this.inventory, history, E('style', {}, `
+.aether-updates #cbi-aetherproxy-update-data_period { display:flex!important;flex-direction:row!important;align-items:center;gap:.5rem }
+.aether-updates #cbi-aetherproxy-update-data_period > label,
+.aether-updates .aether-update-time .cbi-value > label { width:12rem;flex:0 0 auto!important;box-sizing:border-box }
+.aether-updates #cbi-aetherproxy-update-data_period .cbi-value-field,
+.aether-updates .aether-update-time .cbi-value-field { margin-left:0;min-width:0;padding:0;flex:0 0 auto }
+.aether-updates .aether-update-time .cbi-value:not(#cbi-aetherproxy-update-data_hour) .cbi-value-field { width:15rem;max-width:100% }
+.aether-updates #cbi-aetherproxy-update-data_period select,
+.aether-updates .aether-update-time .cbi-dropdown { width:15rem!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }
+.aether-updates .aether-update-time .cbi-value { display:flex!important;flex-direction:row!important;align-items:center;gap:0;max-width:100%;width:auto!important }
+.aether-updates .aether-update-time #cbi-aetherproxy-update-data_hour { gap:.5rem }
+.aether-updates .aether-update-time #cbi-aetherproxy-update-data_minute,
+.aether-updates .aether-update-time .cbi-value.hidden,
+.aether-updates #cbi-aetherproxy-update-data_period.hidden { display:none!important }
+.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown { max-height:12.5rem!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;left:0!important;right:auto!important;width:100%;box-sizing:border-box }
+.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li { min-height:2.5rem;box-sizing:border-box }
+.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li[selected] { background:rgba(110,130,230,.25) }
+@media(max-width:800px) {
+ .aether-updates #cbi-aetherproxy-update-data_period { display:block!important }
+ .aether-updates .aether-update-time { flex-direction:column }
+ .aether-updates .aether-update-time .cbi-value { flex:0 1 auto!important;display:block!important }
+ .aether-updates .aether-update-time .cbi-value > label { width:auto!important }
+}
+`) ]);
 			// A new turn lets LuCI display the complete page before starting RPC.
 			window.setTimeout(() => {
 				ap.call('status').then(status => {

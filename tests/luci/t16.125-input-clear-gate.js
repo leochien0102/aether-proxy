@@ -278,13 +278,46 @@ test('T16.125 updates: copy, clear and native + have independent slots', async (
   for (const field of ['data_hour','data_minute']) assert.equal(await h.input(field).isVisible(),false);
   const time=h.page.locator('#ap-update-time'), period=h.row('data_period').locator('select');
   assert.match(await time.innerText(), /^04:30/);
-  assert(Math.abs((await time.boundingBox()).x-(await period.boundingBox()).x)<2);
+  assert(Math.abs((await time.boundingBox()).x-(await period.boundingBox()).x)<2,JSON.stringify({time:await time.boundingBox(),period:await period.boundingBox()}));
+  const periodBox=await period.boundingBox();
+  assert(periodBox.width>=220 && periodBox.width<=260,'frequency must stay about 14–16rem, not stretch');
   for (const [cycle,key] of [['weekly','data_weekday'],['monthly','data_monthday']]) {
    await period.selectOption(cycle);
    const date=await h.row(key).locator('.cbi-dropdown').boundingBox(), clock=await h.row('data_hour').boundingBox();
-   if (record.width>800) assert(date.x+date.width<=clock.x && Math.abs(date.y-clock.y)<30);
-   else assert(date.y+date.height<=clock.y+1);
+   if (record.width>800) {
+    assert(date.x+date.width<=clock.x && Math.abs(date.y-clock.y)<30,JSON.stringify({date,clock}));
+    assert(clock.x-date.x-date.width<=48,'time label must immediately follow date');
+    assert(Math.abs(date.width-periodBox.width)<2,'date and frequency widths match');
+   } else assert(date.y+date.height<=clock.y+1);
+   const dropdown=h.row(key).locator('.cbi-dropdown');
+   await dropdown.click();
+   assert.equal(await dropdown.getAttribute('data-tooltip'),null,'opening choices does not show a validation tooltip');
+   const list=dropdown.locator('ul.dropdown');
+   await list.locator('li').first().waitFor({state:'visible'});
+   const geometry=await list.evaluate(el=>({height:el.getBoundingClientRect().height,row:el.querySelector('li').getBoundingClientRect().height,scroll:el.scrollHeight,overflow:getComputedStyle(el).overflowY}));
+   assert(geometry.height<=geometry.row*5+4,'date popup is at most five rows');
+   assert(geometry.scroll>geometry.height,'date list scrolls');
+   const first=list.locator('li[data-value]').first();
+   await first.click();
+   assert(await dropdown.evaluate(el=>el.hasAttribute('open')),'multi-select stays open');
+   if (cycle==='monthly') {
+    const values=()=>dropdown.locator('input[type=hidden]').evaluateAll(els=>els.map(el=>el.value));
+    const before=await values();
+    await list.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    assert.deepEqual(await values(),before,'scroll does not select');
+    await list.locator('li[data-value="31"]').click();
+    await list.locator('li[data-value="last"]').click();
+    assert((await values()).includes('31') && (await values()).includes('last'));
+    await list.locator('li[data-value="last"]').press('Space');
+    assert(!(await values()).includes('last'),'keyboard toggles selection');
+    await list.locator('li[data-value="last"]').press('Space');
+   }
+   await dropdown.press('Escape');
   }
+  await period.selectOption('daily');
+  assert.equal(await h.row('data_weekday').isVisible(),false);
+  assert.equal(await h.row('data_monthday').isVisible(),false);
+  assert(Math.abs((await time.boundingBox()).x-(await period.boundingBox()).x)<2,'daily alignment survives switching cycles');
   await time.click();
   const columns=h.page.locator('#ap-time-panel').getByRole('spinbutton');
   await columns.first().getByText('05',{exact:true}).click();

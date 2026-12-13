@@ -481,7 +481,8 @@ test('T10.16 updates scenario 2: complete form and disabled inventory render bef
 	const h = load_view();
 	const root = await h.page.render();
 	assert.deepEqual(h.calls, [], 'RPC must wait until render resolves');
-	assert.equal(root.children.length, 3);
+	assert.equal(root.children.length, 4);
+	assert.equal(root.children[3].tag, 'style', 'calendar styles stay page-local');
 	assert.equal(root.children[2].tag, 'details');
 	assert.ok(!root.children[2].attrs.open, 'version history starts collapsed');
 	assert.equal(root.children[0], h.maps[0].node);

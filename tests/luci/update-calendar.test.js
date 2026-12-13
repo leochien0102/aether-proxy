@@ -49,7 +49,7 @@ test('calendar: native dropdowns share bounded summaries, ordered choices and re
 		assert.equal(o.kind, h.form.MultiValue);
 		assert.equal(o.widget, undefined, 'MultiValue uses its native dropdown renderer');
 		assert.equal(o.display_size, 3);
-		assert.equal(o.dropdown_size, 8);
+		assert.equal(o.dropdown_size, 5);
 		assert.equal(o.rmempty, false);
 		assert.equal(o.retain, true);
 	}
@@ -179,7 +179,7 @@ test('calendar: native LuCI MultiValue writes arrays, retains hidden UCI and inv
 		assert.deepEqual(Object.keys(widget.choices).sort(), [...declared.keylist].sort());
 		assert.equal(widget.options.multiple, true);
 		assert.equal(widget.options.display_items, 3);
-		assert.equal(widget.options.dropdown_items, 8);
+		assert.equal(widget.options.dropdown_items, 5);
 		await o.parse('update');
 		assert.deepEqual(calls, [], 'native retain preserves the hidden saved list');
 		o.isActive = () => true;
