@@ -288,14 +288,20 @@ test('T16.125 updates: copy, clear and native + have independent slots', async (
     assert(date.x+date.width<=clock.x && Math.abs(date.y-clock.y)<30,JSON.stringify({date,clock}));
     assert(clock.x-date.x-date.width<=48,'time label must immediately follow date');
     assert(Math.abs(date.width-periodBox.width)<2,'date and frequency widths match');
+    assert(Math.abs(date.x-periodBox.x)<2,'date, frequency and daily time share the same left edge');
    } else assert(date.y+date.height<=clock.y+1);
    const dropdown=h.row(key).locator('.cbi-dropdown');
    await dropdown.click();
    assert.equal(await dropdown.getAttribute('data-tooltip'),null,'opening choices does not show a validation tooltip');
    const list=dropdown.locator('ul.dropdown');
    await list.locator('li').first().waitFor({state:'visible'});
-   const geometry=await list.evaluate(el=>({height:el.getBoundingClientRect().height,row:el.querySelector('li').getBoundingClientRect().height,scroll:el.scrollHeight,overflow:getComputedStyle(el).overflowY}));
+   const geometry=await list.evaluate(el=>{
+    const rect=el.getBoundingClientRect(), rows=Array.from(el.querySelectorAll('li')).slice(0,6).map(li=>li.getBoundingClientRect().toJSON());
+    return {height:rect.height,row:rows[0].height,scroll:el.scrollHeight,top:rect.top+el.clientTop,bottom:rect.top+el.clientTop+el.clientHeight,rows};
+   });
    assert(geometry.height<=geometry.row*5+4,'date popup is at most five rows');
+   assert(geometry.rows[0].top>=geometry.top-1 && geometry.rows[4].bottom<=geometry.bottom+1,`first five rows must be fully visible on opening: ${JSON.stringify(geometry)}`);
+   assert(geometry.rows[5].top>=geometry.bottom-1,'sixth row starts outside the initial viewport');
    assert(geometry.scroll>geometry.height,'date list scrolls');
    const first=list.locator('li[data-value]').first();
    await first.click();
@@ -311,8 +317,24 @@ test('T16.125 updates: copy, clear and native + have independent slots', async (
     await list.locator('li[data-value="last"]').press('Space');
     assert(!(await values()).includes('last'),'keyboard toggles selection');
     await list.locator('li[data-value="last"]').press('Space');
+   } else {
+    await list.locator('li[data-value="1"]').click();
+    await list.locator('li[data-value="2"]').click();
    }
    await dropdown.press('Escape');
+   const summary=await dropdown.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return {box:box.toJSON(),items:Array.from(el.querySelectorAll('ul:not(.preview) > li[selected][display]')).map(li=>{
+     const label=li.querySelector('label'), range=document.createRange();range.selectNodeContents(label);
+     return {text:label.textContent,rect:range.getBoundingClientRect().toJSON(),width:label.clientWidth,scroll:label.scrollWidth};
+    })};
+   });
+   assert.equal(summary.items.length,3,'all three selected date labels are in the summary');
+   for (const item of summary.items) {
+    assert(item.rect.width>0 && item.rect.height>0,'summary text is rendered');
+    assert(item.rect.left>=summary.box.left && item.rect.right<=summary.box.right && item.rect.top>=summary.box.top && item.rect.bottom<=summary.box.bottom,`summary text must not be clipped or overflow: ${JSON.stringify(summary)}`);
+    assert(item.scroll<=item.width+1,'summary label has no hidden horizontal overflow');
+   }
   }
   await period.selectOption('daily');
   assert.equal(await h.row('data_weekday').isVisible(),false);

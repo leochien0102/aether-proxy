@@ -377,7 +377,7 @@ return view.extend({
 				rows[0].parentNode.insertBefore(group, rows[0]);
 				for (const row of rows) {
 					row.style.minWidth = '0';
-					row.style.flex = row === rows[2] ? '0 1 auto' : '0 1 27rem';
+					row.style.flex = row === rows[2] ? '0 1 auto' : '0 1 27.5rem';
 					group.appendChild(row);
 				}
 				rows[3].style.display = 'none';
@@ -408,13 +408,16 @@ return view.extend({
 .aether-updates .aether-update-time .cbi-value:not(#cbi-aetherproxy-update-data_hour) .cbi-value-field { width:15rem;max-width:100% }
 .aether-updates #cbi-aetherproxy-update-data_period select,
 .aether-updates .aether-update-time .cbi-dropdown { width:15rem!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }
-.aether-updates .aether-update-time .cbi-value { display:flex!important;flex-direction:row!important;align-items:center;gap:0;max-width:100%;width:auto!important }
+.aether-updates .aether-update-time .cbi-value { display:flex!important;flex-direction:row!important;align-items:center;gap:.5rem;max-width:100%;width:auto!important }
 .aether-updates .aether-update-time #cbi-aetherproxy-update-data_hour { gap:.5rem }
 .aether-updates .aether-update-time #cbi-aetherproxy-update-data_minute,
 .aether-updates .aether-update-time .cbi-value.hidden,
 .aether-updates #cbi-aetherproxy-update-data_period.hidden { display:none!important }
-.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown { max-height:12.5rem!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;left:0!important;right:auto!important;width:100%;box-sizing:border-box }
-.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li { min-height:2.5rem;box-sizing:border-box }
+.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown { max-height:calc(13.75rem + 2px)!important;padding-block:0!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;left:0!important;right:auto!important;width:100%;box-sizing:border-box }
+.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li { height:2.75rem;min-height:2.75rem;padding-block:.5rem!important;box-sizing:border-box }
+.aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul { white-space:normal;max-height:none;max-width:calc(100% - 2rem) }
+.aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul > li[display] { white-space:normal;max-width:100%;height:auto }
+.aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul > li[display] > label { white-space:normal;overflow-wrap:anywhere }
 .aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li[selected] { background:rgba(110,130,230,.25) }
 @media(max-width:800px) {
  .aether-updates #cbi-aetherproxy-update-data_period { display:block!important }
