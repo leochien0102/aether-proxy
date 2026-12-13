@@ -266,7 +266,7 @@ function load_view(config = {}) {
 		job_progress: () => ({ stop() {} })
 	};
 	const form = { NamedSection: 'named', ListValue: 'select', Flag: 'checkbox',
-		Value: 'input', DynamicList: 'list' };
+		Value: 'input', DynamicList: 'list', MultiValue: 'multiselect', DummyValue: 'dummy' };
 	form.Map = class {
 		constructor(config, title) {
 			this.config = config;
@@ -277,7 +277,9 @@ function load_view(config = {}) {
 		section(type, name, section_type, title) {
 			this.section_info = { type, name, section_type, title };
 			return { children: this.options, option: (kind, key, label, description) => {
-				const option = { kind, key, option: key, label, description, values: [], value(k, v) { this.values.push([ k, v ]); } };
+				const option = { kind, key, option: key, label, description, values: [],
+					value(k, v) { this.values.push([ k, v ]); }, depends() {},
+					formvalue() { return config[key] ?? this.default ?? ''; } };
 				this.options.push(option);
 				return option;
 			} };
@@ -288,6 +290,7 @@ function load_view(config = {}) {
 					E(o.kind, { name: o.key }, o.label);
 				return o.input;
 			}));
+			this.node.querySelector = () => null;
 			return Promise.resolve(this.node);
 		}
 		parse() {
@@ -487,12 +490,13 @@ test('T10.16 updates scenario 2: complete form and disabled inventory render bef
 	assert.equal(map.config, 'aetherproxy');
 	assert.equal(map.section_info.name, 'update');
 	assert.deepEqual(map.options.map(o => o.key),
-		[ 'xray_auto', 'data_auto', 'data_hour', 'data_minute', 'channel_urls' ]);
+		[ 'xray_auto', 'data_auto', 'data_period', 'data_weekday', 'data_monthday',
+			'data_hour', 'data_minute', '_data_schedule', 'channel_urls' ]);
 	assert.ok(map.node.children.every(o => !o.disabled));
 	assert.deepEqual(map.options[0].values.map(v => v[0]), [ 'off', 'notify', 'auto' ]);
-	assert.equal(map.options[3].placeholder, '30');
-	assert.equal(map.options[4].validate('update', 'https://channel/'), true);
-	assert.equal(map.options[4].validate('update', 'bad url'), model.validate_url('bad url'));
+	assert.equal(map.options.find(o => o.key == 'data_minute').placeholder, '30');
+	assert.equal(map.options.find(o => o.key == 'channel_urls').validate('update', 'https://channel/'), true);
+	assert.equal(map.options.find(o => o.key == 'channel_urls').validate('update', 'bad url'), model.validate_url('bad url'));
 	const table = descendants(h.page.inventory).find(n => n.tag == 'table');
 	assert.equal(table.children.length, 5);
 	for (const row of table.children.slice(1))
@@ -515,7 +519,8 @@ test('T10.16 updates scenario 3: status fills only inventory and preserves unsav
 	const nodes = [ ...root.children ];
 	const inputs = [ ...nodes[0].children ];
 	inputs[0].value = 'off';
-	inputs[4].value = 'https://unsaved/';
+	const channel = h.maps[0].options.find(o => o.key === 'channel_urls').input;
+	channel.value = 'https://unsaved/';
 	h.start();
 	const reply = { ok: true, ...status(), components: {
 		xray: { version: 'XRAY', path: '/running/xray' },
@@ -538,7 +543,7 @@ test('T10.16 updates scenario 3: status fills only inventory and preserves unsav
 	for (const [i, input] of inputs.entries())
 		assert.equal(nodes[0].children[i], input, 'form controls retain identity');
 	assert.equal(inputs[0].value, 'off');
-	assert.equal(inputs[4].value, 'https://unsaved/');
+	assert.equal(channel.value, 'https://unsaved/');
 	assert.equal(h.maps.length, 1);
 	assert.equal(h.calls.length, 1);
 	assert.deepEqual(h.timers, []);
@@ -548,7 +553,8 @@ test('T10.16 updates scenario 3: failed status clears placeholders and Check can
 		const h = load_view();
 		const root = await h.page.render();
 		const form = root.children[0];
-		form.children[4].value = 'https://unsaved/';
+		const channel = h.maps[0].options.find(o => o.key === 'channel_urls').input;
+		channel.value = 'https://unsaved/';
 		h.start();
 		h.calls[0].resolve({ ok: false, code, detail: 'offline' });
 		await settle();
@@ -569,7 +575,7 @@ test('T10.16 updates scenario 3: failed status clears placeholders and Check can
 		assert.equal(h.page.busy, false);
 		assert.ok(buttons(h.page.inventory).every(b => !b.disabled));
 		assert.equal(root.children[0], form);
-		assert.equal(form.children[4].value, 'https://unsaved/');
+		assert.equal(channel.value, 'https://unsaved/');
 	}
 });
 test('T10.18 scenario 2: settled update actions are enabled only while idle under the shared E', async () => {

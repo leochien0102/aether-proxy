@@ -96,5 +96,8 @@ class DynamicList extends Value {
 		return !this.validate || [...this.formvalue(id), ''].every(value => this.validate(id, value) === true);
 	}
 }
-module.exports = { Value, Flag, DynamicList, ListValue: class extends Value {},
+class MultiValue extends Value {
+	formvalue(id) { const v = super.formvalue(id); return Array.isArray(v) ? v : v === '' ? [] : [v]; }
+}
+module.exports = { Value, Flag, DynamicList, MultiValue, ListValue: class extends Value {},
 	RichListValue: class extends Value {}, TextValue: class extends Value {}, DummyValue: class extends Value {} };

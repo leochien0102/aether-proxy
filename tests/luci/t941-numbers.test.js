@@ -33,7 +33,7 @@ function backend(field, inputs) {
 }
 async function updateOptions(saved) {
 	const options = {}, data = { ...saved }, calls = [];
-	const section = { children: [], map: { config: 'aetherproxy', data: {
+	const section = { children: [], map: { config: 'aetherproxy', lookupOption: field => [options[field]], data: {
 		get: (c, s, f) => data[f], set: (c, s, f, v) => { calls.push(['set', f, v]); data[f] = v; },
 		unset: (c, s, f) => { calls.push(['unset', f]); delete data[f]; }
 	} }, option(Kind, field) {
@@ -44,7 +44,8 @@ async function updateOptions(saved) {
 	} };
 	const view = loadModule(path.join(RES, 'view/aether-proxy/updates.js'), {
 		view: { extend: o => o }, form: { ...types, Map: class {
-			section() { return section; } render() { return Promise.resolve(element('form')); }
+			section() { return section; }
+			render() { const node = element('form'); node.querySelector = () => null; return Promise.resolve(node); }
 		} }, uci: {}, ui: {}, 'aether-proxy.common': {}, 'aether-proxy.model.updates': {}
 	}, { window: { setTimeout() {} }, document: {} });
 	view.show_inventory = () => {};

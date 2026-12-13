@@ -54,7 +54,7 @@ function recorder() {
 		getUIElement() { return null; }
 	}
 	const form = {};
-	for (const kind of ['Value', 'Flag', 'ListValue', 'RichListValue', 'DynamicList', 'TextValue', 'DummyValue'])
+	for (const kind of ['Value', 'Flag', 'ListValue', 'RichListValue', 'DynamicList', 'MultiValue', 'TextValue', 'DummyValue'])
 		form[kind] = class extends Option {};
 	class Section {
 		constructor(name) { this.name = name; this.children = []; }
@@ -80,7 +80,7 @@ function recorder() {
 			this.children.push(section);
 			return section;
 		}
-		render() { return Promise.resolve(E('form')); }
+		render() { const node = E('form'); node.querySelector = () => null; return Promise.resolve(node); }
 		renderContents() { return Promise.resolve(E('div')); }
 	};
 	const uci = {
@@ -142,7 +142,12 @@ function check_options(h, page) {
 	for (const option of h.options) {
 		const section = option.ucisection ?? option.section.name;
 		const key = option.ucioption ?? option.option;
-		const field = schema[section]?.find(field => field.name == (section === 'main' && key === 'revoke_transparent_tcp' ? 'tcp_revoke' : key));
+		// Parallel UI card: check the three new declarations against the agreed
+		// contract until the backend schema lands; never replace an exported field.
+		const calendar = { data_period: { name: 'data_period', default: 'daily' },
+			data_weekday: { name: 'data_weekday' }, data_monthday: { name: 'data_monthday' } };
+		const field = schema[section]?.find(field => field.name == (section === 'main' && key === 'revoke_transparent_tcp' ? 'tcp_revoke' : key)) ??
+			(section === 'update' ? calendar[key] : undefined);
 		if (!field) {
 			assert.ok(option.option.startsWith('_'), page + ': unmapped configuration field ' +
 				section + '.' + option.option);

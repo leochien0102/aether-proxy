@@ -64,7 +64,27 @@ function formDouble(uci, options, sections) {
 		lookupOption(field) { return this.children.flatMap(s => s.children).filter(o => o.option == field); }
 		parse() { return Promise.all(this.children.flatMap(s => s.children
 			.filter(o => o.kind !== form.DummyValue).map(o => o.parse(s.name)))); }
-		render() { return Promise.resolve(E('form')); }
+		render() {
+			const rows = this.children.flatMap(s => s.children
+				.filter(o => ['data_hour', 'data_minute'].includes(o.option))
+				.map(o => E('div', { id: 'cbi-aetherproxy-update-' + o.option }, [
+					E('label', { for: 'widget.' + o.option }, [o.option]),
+					E('input', { id: 'widget.' + o.option })
+				])));
+			const node = this.node = E('form', {}, rows);
+			for (const row of rows) { row.parentNode = node; row.style = {}; }
+			node.querySelector = selector => rows.find(row => '#' + row.id === selector) ?? null;
+			node.insertBefore = (child, before) => {
+				node.children.splice(node.children.indexOf(before), 0, child);
+				const append = child.appendChild;
+				child.appendChild = row => {
+					node.removeChild(row);
+					row.parentNode = child;
+					return append.call(child, row);
+				};
+			};
+			return Promise.resolve(node);
+		}
 		renderContents() { return Promise.resolve(E('div')); }
 		// SDK Map.reset() redraws directly; it does not invoke load().
 		reset() { return this.renderContents(); }
@@ -148,7 +168,7 @@ function cloneModal(form, source, type) {
 }
 
 async function renderPage(page, explicit = false, adapter, fixture = {}) {
-	globalThis._ = text => text;
+	globalThis._ = fixture.translate ?? (text => text);
 	globalThis.E = E;
 	String.prototype.format = function(...args) {
 		let i = 0;

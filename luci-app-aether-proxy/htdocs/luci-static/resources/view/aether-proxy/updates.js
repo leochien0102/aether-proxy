@@ -176,12 +176,81 @@ return view.extend({
 		option.default = 'notify';
 		option = section.option(form.Flag, 'data_auto', _('Automatically update rule data', 'aether-proxy'));
 		option.default = '1';
+		const automatic = option;
+		const period = section.option(form.ListValue, 'data_period', _('Update frequency', 'aether-proxy'));
+		period.value('daily', _('Daily', 'aether-proxy'));
+		period.value('weekly', _('Weekly', 'aether-proxy'));
+		period.value('monthly', _('Monthly', 'aether-proxy'));
+		period.default = 'daily';
+		period.depends('data_auto', '1');
+		period.retain = true;
+		const weekdays = [
+			_('Sunday', 'aether-proxy'), _('Monday', 'aether-proxy'), _('Tuesday', 'aether-proxy'),
+			_('Wednesday', 'aether-proxy'), _('Thursday', 'aether-proxy'), _('Friday', 'aether-proxy'),
+			_('Saturday', 'aether-proxy')
+		];
+		const week = section.option(form.MultiValue, 'data_weekday', _('Update days', 'aether-proxy'));
+		// MultiValue may serialize a delimiter-separated string; UCI needs lists.
+		week.write = function(section_id, value) {
+			return this.map.data.set(this.map.config, section_id, this.option, value);
+		};
+		week.widget = 'dropdown';
+		week.display_size = 3;
+		week.dropdown_size = 8;
+		week.depends({ data_auto: '1', data_period: 'weekly' });
+		week.retain = true;
+		week.rmempty = false;
+		week.validate = function(section_id, value) {
+			return value?.length > 0 || _('Select at least one update day.', 'aether-proxy');
+		};
+		weekdays.forEach((label, day) => week.value(String(day), label));
+		const month = section.option(form.MultiValue, 'data_monthday', _('Update days', 'aether-proxy'));
+		month.write = week.write;
+		month.widget = 'dropdown';
+		month.display_size = 3;
+		month.dropdown_size = 8;
+		month.depends({ data_auto: '1', data_period: 'monthly' });
+		month.retain = true;
+		month.rmempty = false;
+		month.validate = week.validate;
+		for (let day = 1; day <= 31; day++)
+			month.value(String(day), _('Day %s', 'aether-proxy').format(day));
+		month.value('last', _('Last day of month', 'aether-proxy'));
 		option = section.option(form.Value, 'data_hour', _('Update hour', 'aether-proxy'));
 		option.validate = form_defaults.integer(0, 23);
 		option.placeholder = '4';
+		option.depends('data_auto', '1');
+		option.retain = true;
+		const hour = option;
 		option = section.option(form.Value, 'data_minute', _('Update minute', 'aether-proxy'));
 		option.validate = form_defaults.integer(0, 59);
 		option.placeholder = '30';
+		option.depends('data_auto', '1');
+		option.retain = true;
+		const minute = option;
+		const summary = section.option(form.DummyValue, '_data_schedule', _('Rule data schedule', 'aether-proxy'));
+		const summaryNode = E('span', { role: 'status', 'aria-live': 'polite' });
+		summary.renderWidget = () => summaryNode;
+		const updateSummary = () => {
+			const id = 'update';
+			const selected = field => {
+				const value = field.formvalue(id);
+				return Array.isArray(value) ? value : value ? [value] : [];
+			};
+			const frequency = period.formvalue(id) || 'daily';
+			const days = frequency == 'weekly' ? selected(week).map(day => weekdays[day]).join(', ') :
+				selected(month).map(day => day == 'last' ? _('Last day of month', 'aether-proxy') :
+					_('Day %s', 'aether-proxy').format(day)).join(', ');
+			const time = [hour.formvalue(id) || '4', minute.formvalue(id) || '30']
+				.map(value => String(value).padStart(2, '0')).join(':');
+			summaryNode.textContent = automatic.formvalue(id) != '1' ? _('Automatic rule data updates are off.', 'aether-proxy') :
+				frequency == 'daily' ? _('Automatically update daily at %s', 'aether-proxy').format(time) :
+				(frequency == 'weekly' ? _('Automatically update weekly on %s at %s', 'aether-proxy') :
+					_('Automatically update monthly on %s at %s', 'aether-proxy'))
+					.format(days || _('Select at least one update day.', 'aether-proxy'), time);
+		};
+		for (const field of [automatic, period, week, month, hour, minute])
+			field.onchange = updateSummary;
 		const channelDefault = 'https://github.com/leochien0102/aether-proxy-channel/releases/download/channel-stable/';
 		option = section.option(form.DynamicList, 'channel_urls', _('Channel URLs', 'aether-proxy'),
 			E('span', {}, [
@@ -222,7 +291,36 @@ return view.extend({
 		form_defaults.section(section, {
 			data_hour: '4', data_minute: '30', channel_urls: [option.placeholder]
 		});
+		// Retain also covers edits made before switching away, not only saved UCI.
+		for (const field of [period, week, month, hour, minute]) {
+			const parse = field.parse;
+			field.parse = function(section_id) {
+				const value = this.formvalue(section_id);
+				if (!this.isActive(section_id) && value != null &&
+					!form_defaults.equal(value, this.cfgvalue(section_id) ?? [])) {
+					if (value.length && !this.isValid(section_id))
+						return Promise.reject(new TypeError(this.getValidationError(section_id)));
+					return Promise.resolve(value.length ? this.write(section_id, value) : this.remove(section_id));
+				}
+				return parse.call(this, section_id);
+			};
+		}
 		return map.render().then(node => {
+			updateSummary();
+			node.addEventListener('input', updateSummary);
+			// Keep both native, labelled inputs and dependency rows intact.
+			const hourRow = node.querySelector('#cbi-aetherproxy-update-data_hour');
+			const minuteRow = node.querySelector('#cbi-aetherproxy-update-data_minute');
+			if (hourRow && minuteRow) {
+				const timeRow = E('div', { class: 'aether-update-time',
+					style: 'display:flex; flex-wrap:wrap; gap:0 1em; min-width:0' });
+				hourRow.parentNode.insertBefore(timeRow, hourRow);
+				for (const row of [hourRow, minuteRow]) {
+					row.style.flex = '1 1 14em';
+					row.style.minWidth = '0';
+					timeRow.appendChild(row);
+				}
+			}
 			const root = E('div', {}, [ node, this.inventory, history ]);
 			// A new turn lets LuCI display the complete page before starting RPC.
 			window.setTimeout(() => {
