@@ -9,7 +9,7 @@ const { parsePo, loadModule, element, contentChildren } = require('./loader');
 const po = parsePo(fs.readFileSync(path.join(RES, '../../../po/zh_Hans/aether-proxy.po'), 'utf8'));
 const option = (h, key) => h.options.find(o => o.option === key);
 const input = (h, key, value) => { option(h, key).inputs.update = value; };
-const summary = h => option(h, '_data_schedule').renderWidget().textContent;
+const trigger = h => h.sections[0].map.node.children[0].children[2].children[1].children[1].children[0];
 const SDK_FORM = '/workspace/openwrt/openwrt-actions/shared/feeds/luci/modules/luci-base/htdocs/luci-static/resources/form.js';
 
 // Execute the read-only LuCI methods; only their class loader and DOM/widget edges are doubled.
@@ -58,14 +58,11 @@ test('calendar: native dropdowns share bounded summaries, ordered choices and re
 		Array.from({ length: 31 }, (_, i) => String(i + 1)).concat('last'));
 	const time = h.sections[0].map.node.children[0];
 	assert.equal(time.class, 'aether-update-time');
-	assert.match(time.style, /display:flex; flex-wrap:wrap/);
-	assert.equal(time.children.length, 2);
-	for (const row of time.children) {
-		assert.equal(row.style.flex, '1 1 14em');
-		assert.equal(row.children[0].for, row.children[1].id, 'native labels still target native inputs');
-	}
-	assert.equal(option(h, '_data_schedule').renderWidget().role, 'status');
-	assert.equal(option(h, '_data_schedule').renderWidget()['aria-live'], 'polite');
+	assert.match(time.style, /flex-wrap:wrap/);
+	assert.deepEqual(time.children.map(row => row.id.split('-').pop()), ['data_weekday','data_monthday','data_hour','data_minute']);
+	assert.equal(time.children[3].style.display, 'none');
+	assert.equal(time.children[2].children[0].htmlFor, trigger(h).id);
+	assert.equal(option(h, '_data_schedule'), undefined);
 	await h.parse();
 	assert.deepEqual(h.calls, [], 'old daily configurations must not materialize calendar defaults');
 });
@@ -135,8 +132,6 @@ test('calendar: time clearing still deletes overrides, zero is not fallback, inv
 	const h = await calendar({ data_hour: '5', data_minute: '18' });
 	input(h, 'data_hour', '0');
 	input(h, 'data_minute', '0');
-	h.sections[0].map.node.input();
-	assert.equal(summary(h), 'Automatically update daily at 00:00');
 	for (const key of ['data_hour', 'data_minute']) {
 		input(h, key, '');
 		await option(h, key).parse('update');
@@ -149,23 +144,14 @@ test('calendar: time clearing still deletes overrides, zero is not fallback, inv
 	}
 });
 
-test('calendar: summaries use current drafts, fallback time, translations and no browser next-date inference', async () => {
+test('calendar: picker uses fallback time, handles midnight and translates its controls', async () => {
 	const h = await calendar({}, text => po[text] ?? text);
-	option(h, 'data_auto').onchange();
-	assert.equal(summary(h), '每天 04:30 自动更新');
-	input(h, 'data_period', 'weekly');
-	input(h, 'data_weekday', ['0', '3']);
-	input(h, 'data_minute', '18');
-	option(h, 'data_weekday').onchange();
-	assert.equal(summary(h), '每周日, 周三 04:18 自动更新');
-	input(h, 'data_period', 'monthly');
-	input(h, 'data_monthday', ['31', 'last']);
-	option(h, 'data_period').onchange();
-	assert.equal(summary(h), '每月31日, 月末 04:18 自动更新');
-	input(h, 'data_auto', '0');
-	option(h, 'data_auto').onchange();
-	assert.equal(summary(h), '已关闭规则数据自动更新。');
+	assert.match(trigger(h).textContent, /^04:30/);
+	assert.equal(po['Update time'], '更新时间');
+	assert.equal(po['Update days'], '更新日期');
 	globalThis._ = text => text;
+	const midnight = await calendar({ data_hour: '0', data_minute: '0' });
+	assert.match(trigger(midnight).textContent, /^00:00/);
 });
 
 test('calendar: native LuCI MultiValue writes arrays, retains hidden UCI and invents no day defaults', async t => {
@@ -202,7 +188,7 @@ test('calendar: native LuCI MultiValue writes arrays, retains hidden UCI and inv
 	}
 });
 
-test('calendar: real LuCI save/reset entry points rebuild rows and refresh summaries without view.render', async t => {
+test('calendar: real LuCI save/reset entry points rebuild rows and refresh the picker without view.render', async t => {
 	if (!fs.existsSync(SDK_FORM)) return t.skip('read-only shared LuCI form.js not available');
 	const h = await calendar({ data_hour: '4', data_minute: '18' });
 	const { sdk } = nativeForm();
@@ -221,24 +207,19 @@ test('calendar: real LuCI save/reset entry points rebuild rows and refresh summa
 	await sdk.Map.prototype.save.call(map, undefined, true);
 	assert.notEqual(map.node.children[0], before);
 	assert.equal(map.node.children[0].class, 'aether-update-time');
-	assert.equal(map.node.children[0].children.length, 2);
-	assert.equal(summary(h), 'Automatically update weekly on Sunday, Wednesday at 04:19');
+	assert.equal(map.node.children[0].children.length, 4);
+	assert.match(trigger(h).textContent, /^04:19/);
 	const savedRows = map.node.children[0];
 	input(h, 'data_period', 'monthly');
 	input(h, 'data_monthday', ['31', 'last']);
-	option(h, 'data_period').onchange();
 	await sdk.Map.prototype.reset.call(map);
 	assert.notEqual(map.node.children[0], savedRows);
 	assert.equal(map.node.children[0].class, 'aether-update-time');
-	assert.equal(map.node.children[0].children.length, 2);
-	assert.equal(summary(h), 'Automatically update weekly on Sunday, Wednesday at 04:19');
-	input(h, 'data_minute', '20');
-	map.node.input();
-	assert.equal(summary(h), 'Automatically update weekly on Sunday, Wednesday at 04:20');
+	assert.equal(map.node.children[0].children.length, 4);
+	assert.match(trigger(h).textContent, /^04:19/);
 	assert.deepEqual(h.calls, [], 'reset and repaint never write UCI');
 	h.setSaved('update', 'data_auto', '0');
 	await sdk.Map.prototype.reset.call(map);
-	assert.equal(summary(h), 'Automatic rule data updates are off.');
 	assert.equal(map.node.children[0].class, 'aether-update-time');
 	for (const key of ['data_period', 'data_weekday', 'data_monthday', 'data_hour', 'data_minute'])
 		assert.equal(option(h, key).isActive('update'), false);

@@ -67,16 +67,19 @@ function formDouble(uci, options, sections) {
 		render() { return this.renderContents(); }
 		renderContents() {
 			for (const section of this.children)
-				for (const o of section.children.filter(o => /^(data_|_data_schedule)/.test(o.option)))
+				for (const o of section.children.filter(o => /^data_/.test(o.option)))
 					o.inputs[section.name] = o.cfgvalue(section.name) ?? o.default ?? '';
 			const rows = this.children.flatMap(s => s.children
-				.filter(o => ['data_hour', 'data_minute'].includes(o.option))
+				.filter(o => ['data_weekday', 'data_monthday', 'data_hour', 'data_minute'].includes(o.option))
 				.map(o => E('div', { id: 'cbi-aetherproxy-update-' + o.option }, [
 					E('label', { for: 'widget.' + o.option }, [o.option]),
-					E('input', { id: 'widget.' + o.option })
+					E('div', {}, [E('input', { id: 'widget.' + o.option, value: o.inputs[s.name], placeholder: o.placeholder, style: {} })])
 				])));
 			const node = this.node = E('form', {}, rows);
-			for (const row of rows) { row.parentNode = node; row.style = {}; }
+			for (const row of rows) {
+				row.parentNode = node; row.style = {};
+				row.querySelector = key => ({ label: row.children[0], '.cbi-value-field': row.children[1], input: row.children[1].children[0] })[key];
+			}
 			node.querySelector = selector => rows.find(row => '#' + row.id === selector) ?? null;
 			node.insertBefore = (child, before) => {
 				node.children.splice(node.children.indexOf(before), 0, child);

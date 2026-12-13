@@ -50,7 +50,7 @@ msgstr "周六"
 
 msgctxt "aether-proxy"
 msgid "Update days"
-msgstr "更新日"
+msgstr "更新日期"
 
 msgctxt "aether-proxy"
 msgid "Day %s"
@@ -65,24 +65,8 @@ msgid "Select at least one update day."
 msgstr "请至少选择一个更新日。"
 
 msgctxt "aether-proxy"
-msgid "Rule data schedule"
-msgstr "规则数据更新计划"
-
-msgctxt "aether-proxy"
-msgid "Automatic rule data updates are off."
-msgstr "已关闭规则数据自动更新。"
-
-msgctxt "aether-proxy"
-msgid "Automatically update daily at %s"
-msgstr "每天 %s 自动更新"
-
-msgctxt "aether-proxy"
-msgid "Automatically update weekly on %s at %s"
-msgstr "每%s %s 自动更新"
-
-msgctxt "aether-proxy"
-msgid "Automatically update monthly on %s at %s"
-msgstr "每月%s %s 自动更新"
+msgid "Update time"
+msgstr "更新时间"
 
 msgctxt "aether-proxy"
 msgid "Dusk blue-purple"

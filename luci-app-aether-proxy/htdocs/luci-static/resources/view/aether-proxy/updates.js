@@ -7,6 +7,97 @@
 'require aether-proxy.model.updates as model';
 'require aether-proxy.changelog as changelog';
 
+// The two LuCI widgets remain the sole source of form values and validation.
+function timePicker(hourRow, minuteRow) {
+	const inputs = [hourRow, minuteRow].map(row => row.querySelector('input'));
+	const field = hourRow.querySelector('.cbi-value-field');
+	const pad = n => String(n).padStart(2, '0');
+	const value = input => Number(input.value || input.placeholder);
+	const trigger = E('button', { type: 'button', id: 'ap-update-time', class: 'cbi-input-select',
+		'aria-expanded': 'false', 'aria-controls': 'ap-time-panel',
+		style: 'width:11rem;max-width:100%;height:2.75rem;text-align:left;cursor:pointer;font-variant-numeric:tabular-nums;'
+			+ 'background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.22);color:inherit' });
+	trigger.disabled = inputs.some(input => input.disabled || input.readOnly);
+	hourRow.querySelector('label').htmlFor = trigger.id;
+	const refresh = () => {
+		const time = inputs.map(input => pad(value(input))).join(':');
+		trigger.textContent = time + '　▾';
+		trigger.setAttribute('aria-label', _('Update time', 'aether-proxy') + ' ' + time);
+	};
+	refresh();
+	const panel = E('div', { id: 'ap-time-panel',
+		style: 'display:none;position:absolute;z-index:1000;left:0;width:11rem;max-width:100%;box-sizing:border-box;'
+			+ 'padding:.4rem;border-radius:.5rem;box-shadow:0 3px 18px #0004;background:var(--background-color,Canvas);'
+			+ 'color:var(--text-color,CanvasText);font-variant-numeric:tabular-nums' });
+	const box = E('div', { style: 'position:relative;min-width:0' }, [trigger, panel]);
+	const labels = [_('Update hour', 'aether-proxy'), _('Update minute', 'aether-proxy')];
+	const columns = inputs.map((input, index) => {
+		const max = index ? 59 : 23;
+		const column = E('div', { role: 'spinbutton', tabindex: '0', 'aria-label': labels[index],
+			'aria-valuemin': '0', 'aria-valuemax': String(max),
+			style: 'flex:1;height:12.5rem;box-sizing:border-box;padding-block:5rem;overflow-y:auto;'
+				+ 'overscroll-behavior:contain;scroll-snap-type:y mandatory;text-align:center;cursor:pointer;touch-action:pan-y' });
+		const step = () => column.firstElementChild.getBoundingClientRect().height;
+		let current;
+		function select(n, align) {
+			if (!Number.isFinite(n)) return;
+			n = Math.min(max, Math.max(0, Math.round(n)));
+			if (align) column.scrollTop = n * step();
+			if (current === n) return;
+			if (current != null) column.children[current].style.background = '';
+			current = n;
+			column.setAttribute('aria-valuenow', String(n));
+			column.children[n].style.background = 'rgba(110,130,230,.25)';
+			if (value(input) !== n) {
+				input.value = String(n);
+				input.dispatchEvent(new Event('input', { bubbles: true }));
+				input.dispatchEvent(new Event('change', { bubbles: true }));
+				refresh();
+			}
+		}
+		for (let n = 0; n <= max; n++)
+			column.appendChild(E('div', { 'aria-hidden': 'true', click: () => select(n, true),
+				style: 'height:2.5rem;line-height:2.5rem;scroll-snap-align:center' }, pad(n)));
+		column.addEventListener('scroll', () => {
+			const height = step();
+			if (height) select(column.scrollTop / height, false);
+		});
+		column.addEventListener('keydown', ev => {
+			const n = value(input);
+			const next = { ArrowUp: n - 1, ArrowDown: n + 1, Home: 0, End: max }[ev.key];
+			if (next != null) { ev.preventDefault(); select(next, true); }
+		});
+		panel.appendChild(column);
+		return () => {
+			const n = value(input);
+			if (Number.isInteger(n) && n >= 0 && n <= max) select(n, true);
+		};
+	});
+	function toggle(open) {
+		trigger.setAttribute('aria-expanded', String(open));
+		panel.style.display = open ? 'flex' : 'none';
+		if (open) {
+			const rect = trigger.getBoundingClientRect();
+			const above = rect.bottom + panel.offsetHeight > window.innerHeight && rect.top > panel.offsetHeight;
+			panel.style.top = above ? 'auto' : '100%';
+			panel.style.bottom = above ? '100%' : 'auto';
+			columns.forEach(align => align());
+		}
+	}
+	trigger.addEventListener('click', () => {
+		trigger.focus();
+		toggle(panel.style.display === 'none');
+	});
+	box.addEventListener('focusout', ev => { if (!box.contains(ev.relatedTarget)) toggle(false); });
+	box.addEventListener('keydown', ev => {
+		if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target !== trigger)) {
+			ev.preventDefault(); toggle(false); trigger.focus();
+		}
+	});
+	for (const child of field.children) child.style.display = 'none';
+	field.appendChild(box);
+}
+
 /* Update inventory, job controls and policy form (docs/10 "更新页").
  * Defer the initial status read until render returns (docs/10 "其余页面先出页面").
  * Refresh only the inventory, leaving unsaved policy edits intact.
@@ -176,7 +267,6 @@ return view.extend({
 		option.default = 'notify';
 		option = section.option(form.Flag, 'data_auto', _('Automatically update rule data', 'aether-proxy'));
 		option.default = '1';
-		const automatic = option;
 		const period = section.option(form.ListValue, 'data_period', _('Update frequency', 'aether-proxy'));
 		period.value('daily', _('Daily', 'aether-proxy'));
 		period.value('weekly', _('Weekly', 'aether-proxy'));
@@ -209,7 +299,7 @@ return view.extend({
 		for (let day = 1; day <= 31; day++)
 			month.value(String(day), _('Day %s', 'aether-proxy').format(day));
 		month.value('last', _('Last day of month', 'aether-proxy'));
-		option = section.option(form.Value, 'data_hour', _('Update hour', 'aether-proxy'));
+		option = section.option(form.Value, 'data_hour', _('Update time', 'aether-proxy'));
 		option.validate = form_defaults.integer(0, 23);
 		option.placeholder = '4';
 		option.depends('data_auto', '1');
@@ -221,29 +311,6 @@ return view.extend({
 		option.depends('data_auto', '1');
 		option.retain = true;
 		const minute = option;
-		const summary = section.option(form.DummyValue, '_data_schedule', _('Rule data schedule', 'aether-proxy'));
-		const summaryNode = E('span', { role: 'status', 'aria-live': 'polite' });
-		summary.renderWidget = () => summaryNode;
-		const updateSummary = () => {
-			const id = 'update';
-			const selected = field => {
-				const value = field.formvalue(id);
-				return Array.isArray(value) ? value : value ? [value] : [];
-			};
-			const frequency = period.formvalue(id) || 'daily';
-			const days = frequency == 'weekly' ? selected(week).map(day => weekdays[day]).join(', ') :
-				selected(month).map(day => day == 'last' ? _('Last day of month', 'aether-proxy') :
-					_('Day %s', 'aether-proxy').format(day)).join(', ');
-			const time = [hour.formvalue(id) || '4', minute.formvalue(id) || '30']
-				.map(value => String(value).padStart(2, '0')).join(':');
-			summaryNode.textContent = automatic.formvalue(id) != '1' ? _('Automatic rule data updates are off.', 'aether-proxy') :
-				frequency == 'daily' ? _('Automatically update daily at %s', 'aether-proxy').format(time) :
-				(frequency == 'weekly' ? _('Automatically update weekly on %s at %s', 'aether-proxy') :
-					_('Automatically update monthly on %s at %s', 'aether-proxy'))
-					.format(days || _('Select at least one update day.', 'aether-proxy'), time);
-		};
-		for (const field of [automatic, period, week, month, hour, minute])
-			field.onchange = updateSummary;
 		const channelDefault = 'https://github.com/leochien0102/aether-proxy-channel/releases/download/channel-stable/';
 		option = section.option(form.DynamicList, 'channel_urls', _('Channel URLs', 'aether-proxy'),
 			E('span', {}, [
@@ -302,21 +369,19 @@ return view.extend({
 		const renderContents = map.renderContents;
 		map.renderContents = function() {
 			return Promise.resolve(renderContents.apply(this, arguments)).then(node => {
-				updateSummary();
-				node.addEventListener('input', updateSummary);
-				// Keep both native, labelled inputs and dependency rows intact.
-				const hourRow = node.querySelector('#cbi-aetherproxy-update-data_hour');
-				const minuteRow = node.querySelector('#cbi-aetherproxy-update-data_minute');
-				if (hourRow && minuteRow) {
-					const timeRow = E('div', { class: 'aether-update-time',
-						style: 'display:flex; flex-wrap:wrap; gap:0 1em; min-width:0' });
-					hourRow.parentNode.insertBefore(timeRow, hourRow);
-					for (const row of [hourRow, minuteRow]) {
-						row.style.flex = '1 1 14em';
-						row.style.minWidth = '0';
-						timeRow.appendChild(row);
-					}
+				const rows = [week, month, hour, minute].map(field =>
+					node.querySelector('#cbi-aetherproxy-update-' + field.option));
+				if (rows.some(row => !row)) return node;
+				const group = E('div', { class: 'aether-update-time',
+					style: 'display:flex;flex-wrap:wrap;gap:0 2rem;min-width:0' });
+				rows[0].parentNode.insertBefore(group, rows[0]);
+				for (const row of rows) {
+					row.style.minWidth = '0';
+					row.style.flex = row === rows[2] ? '1 1 24rem' : '1 1 38rem';
+					group.appendChild(row);
 				}
+				rows[3].style.display = 'none';
+				timePicker(rows[2], rows[3]);
 				return node;
 			});
 		};

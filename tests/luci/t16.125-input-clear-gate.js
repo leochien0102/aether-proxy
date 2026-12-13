@@ -275,7 +275,25 @@ test('T16.125 custom UA, subscription password and inheritance', async () => {
 });
 test('T16.125 updates: copy, clear and native + have independent slots', async () => {
  await matrix('t16125-updates',{},async (h,record) => {
-  for (const field of ['data_hour','data_minute']) await clear(h,h.row(field),h.input(field),'12');
+  for (const field of ['data_hour','data_minute']) assert.equal(await h.input(field).isVisible(),false);
+  const time=h.page.locator('#ap-update-time'), period=h.row('data_period').locator('select');
+  assert.match(await time.innerText(), /^04:30/);
+  assert(Math.abs((await time.boundingBox()).x-(await period.boundingBox()).x)<2);
+  for (const [cycle,key] of [['weekly','data_weekday'],['monthly','data_monthday']]) {
+   await period.selectOption(cycle);
+   const date=await h.row(key).locator('.cbi-dropdown').boundingBox(), clock=await h.row('data_hour').boundingBox();
+   if (record.width>800) assert(date.x+date.width<=clock.x && Math.abs(date.y-clock.y)<30);
+   else assert(date.y+date.height<=clock.y+1);
+  }
+  await time.click();
+  const columns=h.page.locator('#ap-time-panel').getByRole('spinbutton');
+  await columns.first().getByText('05',{exact:true}).click();
+  await columns.last().press('End');
+  assert.match(await time.innerText(), /^05:59/);
+  await columns.last().press('Escape');
+  assert.equal(await columns.count(),0);
+  await h.reset();
+  assert.match(await time.innerText(), /^04:30/);
   const frame=h.row('channel_urls'), input=frame.locator('.add-item > input');
   await input.fill('https://example.invalid/channel/'); await input.focus();
   const copy=frame.getByRole('button',{name:tr('Copy channel URL'),exact:true});

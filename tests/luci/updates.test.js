@@ -492,7 +492,7 @@ test('T10.16 updates scenario 2: complete form and disabled inventory render bef
 	assert.equal(map.section_info.name, 'update');
 	assert.deepEqual(map.options.map(o => o.key),
 		[ 'xray_auto', 'data_auto', 'data_period', 'data_weekday', 'data_monthday',
-			'data_hour', 'data_minute', '_data_schedule', 'channel_urls' ]);
+			'data_hour', 'data_minute', 'channel_urls' ]);
 	assert.ok(map.node.children.every(o => !o.disabled));
 	assert.deepEqual(map.options[0].values.map(v => v[0]), [ 'off', 'notify', 'auto' ]);
 	assert.equal(map.options.find(o => o.key == 'data_minute').placeholder, '30');
