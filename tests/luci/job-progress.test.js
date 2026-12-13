@@ -98,8 +98,10 @@ function formDouble(uci) {
 			return section;
 		}
 		async render() {
-			return E('form', {}, await Promise.all(this.sections.map(({ name, section }) =>
+			const node = E('form', {}, await Promise.all(this.sections.map(({ name, section }) =>
 				section.render ? section.render() : renderSection(name, section))));
+			node.querySelector = () => null;
+			return node;
 		}
 	} };
 }
