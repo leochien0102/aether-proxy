@@ -284,7 +284,8 @@ function load_view(config = {}) {
 				return option;
 			} };
 		}
-		render() {
+		render() { return this.renderContents(); }
+		renderContents() {
 			this.node = E('form', {}, this.options.map(o => {
 				o.input = o.kind == form.DynamicList ? renderList(o, 'update', config[o.key] ?? o.default) :
 					E(o.kind, { name: o.key }, o.label);

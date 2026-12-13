@@ -5,11 +5,37 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { renderPage, RES } = require('./form-defaults-harness');
-const { parsePo } = require('./loader');
+const { parsePo, loadModule, element, contentChildren } = require('./loader');
 const po = parsePo(fs.readFileSync(path.join(RES, '../../../po/zh_Hans/aether-proxy.po'), 'utf8'));
 const option = (h, key) => h.options.find(o => o.option === key);
 const input = (h, key, value) => { option(h, key).inputs.update = value; };
 const summary = h => option(h, '_data_schedule').renderWidget().textContent;
+const SDK_FORM = '/workspace/openwrt/openwrt-actions/shared/feeds/luci/modules/luci-base/htdocs/luci-static/resources/form.js';
+
+// Execute the read-only LuCI methods; only their class loader and DOM/widget edges are doubled.
+function nativeForm() {
+	function Base() {}
+	Base.extend = function(methods) {
+		function Class() {}
+		Class.prototype = Object.assign(Object.create(this.prototype), methods);
+		Class.extend = this.extend;
+		return Object.assign(Class, methods);
+	};
+	const dropdowns = [];
+	const dom = { bindClassInstance() {}, content: contentChildren, append: contentChildren };
+	const sdk = loadModule(SDK_FORM, {
+		baseclass: Base, rpc: { declare: () => () => {} }, uci: {}, dom,
+		ui: { tabs: { initTabGroup() {} }, Dropdown: class {
+			constructor(value, choices, options) { dropdowns.push({ value, choices, options }); }
+			render() { return element('div'); }
+		} }
+	}, { L: { env: {}, bind: (fn, self, ...args) => fn.bind(self, ...args),
+		toArray: value => value == null ? [] : Array.isArray(value) ? value : [value],
+		isObject: value => value != null && typeof value === 'object' },
+		window: { setTimeout() {} }, document: {} });
+	return { sdk, dropdowns };
+}
+
 async function calendar(data = {}, translate) {
 	const h = await renderPage('updates', false, undefined, { data: { update: data }, translate });
 	return h;
@@ -21,7 +47,7 @@ test('calendar: native dropdowns share bounded summaries, ordered choices and re
 	for (const key of ['data_weekday', 'data_monthday']) {
 		const o = option(h, key);
 		assert.equal(o.kind, h.form.MultiValue);
-		assert.equal(o.widget, 'dropdown');
+		assert.equal(o.widget, undefined, 'MultiValue uses its native dropdown renderer');
 		assert.equal(o.display_size, 3);
 		assert.equal(o.dropdown_size, 8);
 		assert.equal(o.rmempty, false);
@@ -140,4 +166,94 @@ test('calendar: summaries use current drafts, fallback time, translations and no
 	option(h, 'data_auto').onchange();
 	assert.equal(summary(h), '已关闭规则数据自动更新。');
 	globalThis._ = text => text;
+});
+
+test('calendar: native LuCI MultiValue writes arrays, retains hidden UCI and invents no day defaults', async t => {
+	if (!fs.existsSync(SDK_FORM)) return t.skip('read-only shared LuCI form.js not available');
+	const h = await calendar();
+	const { sdk, dropdowns } = nativeForm();
+	assert.equal(sdk.MultiValue.prototype.write, sdk.AbstractValue.prototype.write);
+	for (const key of ['data_weekday', 'data_monthday']) {
+		const declared = option(h, key);
+		const saved = key === 'data_weekday' ? ['0'] : ['last'];
+		const selected = key === 'data_weekday' ? ['0', '3'] : ['1', '31', 'last'];
+		const calls = [];
+		const o = Object.assign(Object.create(sdk.MultiValue.prototype), {
+			option: key, section: { children: [] }, map: { config: 'aetherproxy', data: {
+				set: (...args) => calls.push(['set', ...args]), unset: (...args) => calls.push(['unset', ...args])
+			} }, retain: declared.retain, rmempty: declared.rmempty,
+			display_size: declared.display_size, dropdown_size: declared.dropdown_size,
+			cbid: () => key, getValidator: () => declared.validate.bind(declared, 'update'),
+			transformChoices: () => Object.fromEntries(declared.keylist.map((key, i) => [key, declared.vallist[i]])),
+			isActive: () => false, cfgvalue: () => saved, formvalue: () => selected, isValid: () => true
+		});
+		o.renderWidget('update', 0, null);
+		const widget = dropdowns.at(-1);
+		assert.deepEqual(widget.value, [], 'unset is empty, not a fabricated default day');
+		assert.deepEqual(Object.keys(widget.choices).sort(), [...declared.keylist].sort());
+		assert.equal(widget.options.multiple, true);
+		assert.equal(widget.options.display_items, 3);
+		assert.equal(widget.options.dropdown_items, 8);
+		await o.parse('update');
+		assert.deepEqual(calls, [], 'native retain preserves the hidden saved list');
+		o.isActive = () => true;
+		await o.parse('update');
+		assert.deepEqual(calls, [['set', 'aetherproxy', 'update', key, selected]]);
+	}
+});
+
+test('calendar: real LuCI save/reset entry points rebuild rows and refresh summaries without view.render', async t => {
+	if (!fs.existsSync(SDK_FORM)) return t.skip('read-only shared LuCI form.js not available');
+	const h = await calendar({ data_hour: '4', data_minute: '18' });
+	const { sdk } = nativeForm();
+	const map = h.sections[0].map;
+	map.checkDepends = () => {};
+	map.load = async () => {};
+	map.data.save = async () => {
+		for (const [action, , id, key, value] of h.calls)
+			h.setSaved(id, key, action === 'set' ? value : undefined);
+		h.calls.length = 0;
+	};
+	const before = map.node.children[0];
+	input(h, 'data_period', 'weekly');
+	input(h, 'data_weekday', ['0', '3']);
+	input(h, 'data_minute', '19');
+	await sdk.Map.prototype.save.call(map, undefined, true);
+	assert.notEqual(map.node.children[0], before);
+	assert.equal(map.node.children[0].class, 'aether-update-time');
+	assert.equal(map.node.children[0].children.length, 2);
+	assert.equal(summary(h), 'Automatically update weekly on Sunday, Wednesday at 04:19');
+	const savedRows = map.node.children[0];
+	input(h, 'data_period', 'monthly');
+	input(h, 'data_monthday', ['31', 'last']);
+	option(h, 'data_period').onchange();
+	await sdk.Map.prototype.reset.call(map);
+	assert.notEqual(map.node.children[0], savedRows);
+	assert.equal(map.node.children[0].class, 'aether-update-time');
+	assert.equal(map.node.children[0].children.length, 2);
+	assert.equal(summary(h), 'Automatically update weekly on Sunday, Wednesday at 04:19');
+	input(h, 'data_minute', '20');
+	map.node.input();
+	assert.equal(summary(h), 'Automatically update weekly on Sunday, Wednesday at 04:20');
+	assert.deepEqual(h.calls, [], 'reset and repaint never write UCI');
+	h.setSaved('update', 'data_auto', '0');
+	await sdk.Map.prototype.reset.call(map);
+	assert.equal(summary(h), 'Automatic rule data updates are off.');
+	assert.equal(map.node.children[0].class, 'aether-update-time');
+	for (const key of ['data_period', 'data_weekday', 'data_monthday', 'data_hour', 'data_minute'])
+		assert.equal(option(h, key).isActive('update'), false);
+});
+
+test('calendar: real LuCI renderContents preserves the root but replaces its internal nodes', async t => {
+	if (!fs.existsSync(SDK_FORM)) return t.skip('read-only shared LuCI form.js not available');
+	await calendar();
+	const { sdk } = nativeForm();
+	const root = element('div');
+	root.classList = { remove() {}, add() {} };
+	root.querySelectorAll = () => [];
+	const map = { root, checkDepends() {}, renderChildren: async () => [element('div')] };
+	assert.equal(await sdk.Map.prototype.renderContents.call(map), root);
+	const child = root.children[0];
+	assert.equal(await sdk.Map.prototype.renderContents.call(map), root);
+	assert.notEqual(root.children[0], child);
 });

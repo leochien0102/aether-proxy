@@ -80,8 +80,8 @@ function recorder() {
 			this.children.push(section);
 			return section;
 		}
-		render() { const node = E('form'); node.querySelector = () => null; return Promise.resolve(node); }
-		renderContents() { return Promise.resolve(E('div')); }
+		render() { return this.renderContents(); }
+		renderContents() { const node = E('form'); node.querySelector = () => null; return Promise.resolve(node); }
 	};
 	const uci = {
 		load: () => Promise.resolve(), get: () => undefined, sections: () => []
@@ -142,12 +142,7 @@ function check_options(h, page) {
 	for (const option of h.options) {
 		const section = option.ucisection ?? option.section.name;
 		const key = option.ucioption ?? option.option;
-		// Parallel UI card: check the three new declarations against the agreed
-		// contract until the backend schema lands; never replace an exported field.
-		const calendar = { data_period: { name: 'data_period', default: 'daily' },
-			data_weekday: { name: 'data_weekday' }, data_monthday: { name: 'data_monthday' } };
-		const field = schema[section]?.find(field => field.name == (section === 'main' && key === 'revoke_transparent_tcp' ? 'tcp_revoke' : key)) ??
-			(section === 'update' ? calendar[key] : undefined);
+		const field = schema[section]?.find(field => field.name == (section === 'main' && key === 'revoke_transparent_tcp' ? 'tcp_revoke' : key));
 		if (!field) {
 			assert.ok(option.option.startsWith('_'), page + ': unmapped configuration field ' +
 				section + '.' + option.option);
@@ -160,7 +155,15 @@ function check_options(h, page) {
 		const protocol = option.option === 'method_vmess' ? 'vmess' : null;
 		// Unset listener and revocation flags stay absent from snapshots but display off.
 		const explicitOff = section === 'main' && ['socks_enabled', 'http_enabled', 'tcp_revoke'].includes(field.name);
-		const effectiveDefault = explicitOff ? false : protocol ? field.proto_default[protocol] : field.default;
+		// The calendar extension stays absent in legacy snapshots; consumers use daily.
+		const calendarPeriod = section === 'update' && field.name === 'data_period';
+		if (calendarPeriod) {
+			assert.equal(field.omit_unset, true);
+			assert.equal(field.default, null);
+			assert.deepEqual(field.enum, ['daily', 'weekly', 'monthly']);
+			assert.equal(option.default, 'daily', label + ': effective unset value is daily');
+		}
+		const effectiveDefault = calendarPeriod ? 'daily' : explicitOff ? false : protocol ? field.proto_default[protocol] : field.default;
 		if (Object.hasOwn(option, 'default'))
 			assert.deepEqual(option.default, widget_default(effectiveDefault), label + ': default differs from schema');
 		/* A list whose empty value means "use the backend default" shows it as a
@@ -222,6 +225,16 @@ for (const page of ['rules', 'subscriptions', 'access', 'advanced', 'updates', '
 				assert.ok(checked.includes(field), field + ': per-option section overrides are recorded');
 	});
 }
+
+test('calendar: real omitted/null schema still requires the effective daily select default', async () => {
+	const h = await page_options('updates');
+	check_options(h, 'updates');
+	const period = h.options.find(o => o.option === 'data_period');
+	for (const wrong of [null, undefined, 'weekly']) {
+		period.default = wrong;
+		assert.throws(() => check_options(h, 'updates'), /effective unset value is daily/);
+	}
+});
 
 /* T10.47: inspect the actual option objects, including DeviceSelect subclasses
  * and options created by helpers/loops, rather than matching validator text.

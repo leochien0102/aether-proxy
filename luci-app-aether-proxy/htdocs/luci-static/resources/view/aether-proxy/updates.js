@@ -190,11 +190,6 @@ return view.extend({
 			_('Saturday', 'aether-proxy')
 		];
 		const week = section.option(form.MultiValue, 'data_weekday', _('Update days', 'aether-proxy'));
-		// MultiValue may serialize a delimiter-separated string; UCI needs lists.
-		week.write = function(section_id, value) {
-			return this.map.data.set(this.map.config, section_id, this.option, value);
-		};
-		week.widget = 'dropdown';
 		week.display_size = 3;
 		week.dropdown_size = 8;
 		week.depends({ data_auto: '1', data_period: 'weekly' });
@@ -205,8 +200,6 @@ return view.extend({
 		};
 		weekdays.forEach((label, day) => week.value(String(day), label));
 		const month = section.option(form.MultiValue, 'data_monthday', _('Update days', 'aether-proxy'));
-		month.write = week.write;
-		month.widget = 'dropdown';
 		month.display_size = 3;
 		month.dropdown_size = 8;
 		month.depends({ data_auto: '1', data_period: 'monthly' });
@@ -305,22 +298,29 @@ return view.extend({
 				return parse.call(this, section_id);
 			};
 		}
-		return map.render().then(node => {
-			updateSummary();
-			node.addEventListener('input', updateSummary);
-			// Keep both native, labelled inputs and dependency rows intact.
-			const hourRow = node.querySelector('#cbi-aetherproxy-update-data_hour');
-			const minuteRow = node.querySelector('#cbi-aetherproxy-update-data_minute');
-			if (hourRow && minuteRow) {
-				const timeRow = E('div', { class: 'aether-update-time',
-					style: 'display:flex; flex-wrap:wrap; gap:0 1em; min-width:0' });
-				hourRow.parentNode.insertBefore(timeRow, hourRow);
-				for (const row of [hourRow, minuteRow]) {
-					row.style.flex = '1 1 14em';
-					row.style.minWidth = '0';
-					timeRow.appendChild(row);
+		// Save and Reset rebuild the contents without calling view.render().
+		const renderContents = map.renderContents;
+		map.renderContents = function() {
+			return Promise.resolve(renderContents.apply(this, arguments)).then(node => {
+				updateSummary();
+				node.addEventListener('input', updateSummary);
+				// Keep both native, labelled inputs and dependency rows intact.
+				const hourRow = node.querySelector('#cbi-aetherproxy-update-data_hour');
+				const minuteRow = node.querySelector('#cbi-aetherproxy-update-data_minute');
+				if (hourRow && minuteRow) {
+					const timeRow = E('div', { class: 'aether-update-time',
+						style: 'display:flex; flex-wrap:wrap; gap:0 1em; min-width:0' });
+					hourRow.parentNode.insertBefore(timeRow, hourRow);
+					for (const row of [hourRow, minuteRow]) {
+						row.style.flex = '1 1 14em';
+						row.style.minWidth = '0';
+						timeRow.appendChild(row);
+					}
 				}
-			}
+				return node;
+			});
+		};
+		return map.render().then(node => {
 			const root = E('div', {}, [ node, this.inventory, history ]);
 			// A new turn lets LuCI display the complete page before starting RPC.
 			window.setTimeout(() => {

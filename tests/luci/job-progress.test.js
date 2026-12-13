@@ -97,7 +97,8 @@ function formDouble(uci) {
 			this.sections.push({ name, section });
 			return section;
 		}
-		async render() {
+		render() { return this.renderContents(); }
+		async renderContents() {
 			const node = E('form', {}, await Promise.all(this.sections.map(({ name, section }) =>
 				section.render ? section.render() : renderSection(name, section))));
 			node.querySelector = () => null;

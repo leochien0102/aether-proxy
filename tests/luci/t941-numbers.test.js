@@ -45,7 +45,8 @@ async function updateOptions(saved) {
 	const view = loadModule(path.join(RES, 'view/aether-proxy/updates.js'), {
 		view: { extend: o => o }, form: { ...types, Map: class {
 			section() { return section; }
-			render() { const node = element('form'); node.querySelector = () => null; return Promise.resolve(node); }
+			render() { return this.renderContents(); }
+			renderContents() { const node = element('form'); node.querySelector = () => null; return Promise.resolve(node); }
 		} }, uci: {}, ui: {}, 'aether-proxy.common': {}, 'aether-proxy.model.updates': {}
 	}, { window: { setTimeout() {} }, document: {} });
 	view.show_inventory = () => {};

@@ -64,7 +64,11 @@ function formDouble(uci, options, sections) {
 		lookupOption(field) { return this.children.flatMap(s => s.children).filter(o => o.option == field); }
 		parse() { return Promise.all(this.children.flatMap(s => s.children
 			.filter(o => o.kind !== form.DummyValue).map(o => o.parse(s.name)))); }
-		render() {
+		render() { return this.renderContents(); }
+		renderContents() {
+			for (const section of this.children)
+				for (const o of section.children.filter(o => /^(data_|_data_schedule)/.test(o.option)))
+					o.inputs[section.name] = o.cfgvalue(section.name) ?? o.default ?? '';
 			const rows = this.children.flatMap(s => s.children
 				.filter(o => ['data_hour', 'data_minute'].includes(o.option))
 				.map(o => E('div', { id: 'cbi-aetherproxy-update-' + o.option }, [
@@ -85,7 +89,6 @@ function formDouble(uci, options, sections) {
 			};
 			return Promise.resolve(node);
 		}
-		renderContents() { return Promise.resolve(E('div')); }
 		// SDK Map.reset() redraws directly; it does not invoke load().
 		reset() { return this.renderContents(); }
 	};
