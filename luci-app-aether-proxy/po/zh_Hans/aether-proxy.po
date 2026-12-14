@@ -2295,6 +2295,10 @@ msgid "15 seconds (default)"
 msgstr "15 秒（默认）"
 
 msgctxt "aether-proxy"
+msgid "Reading traffic statistics failed. Refresh to try again."
+msgstr "读取流量统计失败，请刷新重试。"
+
+msgctxt "aether-proxy"
 msgid "60 seconds"
 msgstr "60 秒"
 

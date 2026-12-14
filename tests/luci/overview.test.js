@@ -173,6 +173,36 @@ test('overview real common: keep good status and traffic during recovery, expose
 	page.lifetime.stop();
 });
 
+test('overview stats: persistent failures stay local, clear live values and preserve the last valid rate baseline', async () => {
+	const h = deferredPage('0');
+	const { page } = h;
+	page.render(await page.load());
+	await Promise.resolve();
+	await h.reply('status', { state: 'running' });
+	const first = readings(1000, 0, 0, 0, 0);
+	await h.reply('stats', first);
+	await page.initialRequest;
+	for (const failure of [{ ok: false, code: 'RPC_FAILED' }, { ok: false, code: 'TIMEOUT' }, null]) {
+		const request = page.fetchRefresh();
+		await h.reply('status', { state: 'running' });
+		await h.reply('stats', failure);
+		await request;
+		assert.match(visibleText(page.trafficBody), /读取流量统计失败/);
+		assert.equal(page.vm.error, null, 'stats failure is not a global status error');
+		assert.equal(page.vm.state_text, '运行中');
+		assert.equal(page.trafficValues.proxy.tx.textContent, '–', 'old rates are not presented as live');
+		assert.equal(page.traffic.connections.proxy, '–');
+		assert.equal(page.previousStats, first);
+	}
+	const request = page.fetchRefresh();
+	await h.reply('status', { state: 'running' });
+	await h.reply('stats', readings(4000, 3072, 6144, 6144, 12288));
+	await request;
+	assert.doesNotMatch(visibleText(page.trafficBody), /读取流量统计失败/);
+	assert.equal(page.trafficValues.proxy.tx.textContent, '1.0 KB/s', 'first recovered sample spans the full gap');
+	assert.equal(page.trafficValues.total.tx.textContent, '2.0 KB/s');
+});
+
 test('overview config: manual refresh joining an automatic stats read still synchronizes config', async () => {
 	const h = deferredPage('5');
 	const { page } = h;

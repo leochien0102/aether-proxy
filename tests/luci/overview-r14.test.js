@@ -65,8 +65,10 @@ async function livePage(options = {}) {
 			call: async (method, params) => {
 				h.calls.push([method, params]);
 				h.order.push(method);
-				if (method === 'status')
+				if (method === 'status') {
+					await options.beforeStatus?.();
 					return { ...h.status };
+				}
 				if (method === 'version' || method === 'components') {
 					const generation = h.calls.filter(([name]) => name === method).length;
 					if (options.inventory)
@@ -112,6 +114,24 @@ test('overview config: initial snapshot avoids unload; slow manual sync does not
 	assert.equal(h.page.fetchRefresh(), request, 'manual reentry stays serialized');
 	release(); await request;
 	assert.equal(h.order.filter(op => op === 'unload').length, 1);
+});
+
+test('overview config: 60s cadence does not drift with RPC durations and polling jitter', async t => {
+	let now = 100000;
+	let statusDuration = 400;
+	t.mock.method(Date, 'now', () => now);
+	const h = await livePage({ interval: '60', beforeStatus: () => { now += statusDuration; } });
+	h.beforeLoad = () => { now += 900; };
+	assert.equal(h.polls[0].ms, 60000);
+	h.order.length = 0;
+	for (const [tick, duration] of [[160050, 200], [220010, 100], [280020, 300]]) {
+		now = tick;
+		statusDuration = duration;
+		const before = h.order.filter(op => op === 'unload').length;
+		await h.polls[0].fn();
+		assert.equal(h.order.filter(op => op === 'unload').length, before + 1,
+			'each 60s tick synchronizes despite slower previous status/config reads');
+	}
 });
 
 for (const interval of ['5', '0']) {

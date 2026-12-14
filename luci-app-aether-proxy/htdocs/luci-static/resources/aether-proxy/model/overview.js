@@ -652,8 +652,12 @@ return baseclass.extend({
 	},
 
 	traffic: function(previous, current) {
+		const failed = current === null || current?.ok === false;
+		if (failed)
+			current = null;
 		const elapsed = previous && current ? current.at_ms - previous.at_ms : 0;
 		const result = {
+			error: failed ? _('Reading traffic statistics failed. Refresh to try again.', 'aether-proxy') : null,
 			proxy: {}, direct: {}, total: {},
 			total_label: _('Total (WAN)', 'aether-proxy'),
 			total_title: current?.wan?.dev

@@ -420,6 +420,11 @@ return view.extend({
 		   switch. Only an already-known, still-pending switch blocks the read. */
 		if (!this.isActive() || this.enabling || this.switching || (was_switching && this.vm?.switch_busy))
 			return Promise.resolve();
+		/* Advance the existing 60s grid, not completion time: RPC latency must
+		   not push the next 60s poll just short of its configuration deadline. */
+		const elapsed = now - this.configReadAt;
+		const syncedAt = !force && this.configReadAt != null && elapsed >= 60000
+			? this.configReadAt + Math.floor(elapsed / 60000) * 60000 : now;
 		/* unload is synchronous, and load alone would return the SDK's cache. */
 		const request = Promise.resolve().then(() => {
 			if (!this.isActive(lifetime))
@@ -429,7 +434,7 @@ return view.extend({
 		}).then((data) => {
 			if (!this.isActive(lifetime) || read !== this.acceptedRead || this.enabling || this.switching)
 				return;
-			this.configReadAt = Date.now();
+			this.configReadAt = syncedAt;
 			const unchanged = this.currentNode === data.node && this.currentMode === data.mode
 				&& (this.currentPortScope || 'all') === (data.port_scope || 'all')
 				&& this.enabled === data.enabled && this.heatmapCfg === data.heatmap
@@ -1420,8 +1425,9 @@ return view.extend({
 			title: _('Total connections in the system connection tracking table (conntrack).', 'aether-proxy')
 		});
 		this.trafficTable = E('table', { 'class': 'table' }, rows);
+		this.trafficError = E('small', { role: 'status', style: this.colorStyle('warn') });
 		this.connectionLine = E('div', { style: 'display:flex; align-items:center; gap:1em; flex-wrap:wrap' }, [
-				this.connectionProxy, this.connectionTotal
+				this.connectionProxy, this.connectionTotal, this.trafficError
 			]);
 		this.trafficLive = E('div');
 		this.trafficBody = this.section(_('Traffic and connections', 'aether-proxy'), []);
@@ -1436,6 +1442,8 @@ return view.extend({
 		for (const key of [ 'proxy', 'direct', 'total' ])
 			for (const direction of [ 'tx', 'rx' ])
 				this.trafficValues[key][direction].textContent = this.traffic[key][direction];
+		this.trafficError.textContent = this.traffic.error ?? '';
+		this.trafficError.hidden = !this.traffic.error;
 		this.trafficTotal.setAttribute('title', this.traffic.total_title ?? '');
 		this.trafficNote.textContent = this.vm.traffic_note ?? '';
 		const note = this.vm.traffic_note ?? '';
@@ -1730,7 +1738,8 @@ return view.extend({
 
 	updateTraffic: function(stats) {
 		this.traffic = model.traffic(this.previousStats, stats);
-		this.previousStats = stats;
+		if (stats && stats.ok !== false)
+			this.previousStats = stats;
 		this.paintTraffic();
 	},
 
