@@ -38,7 +38,7 @@ return view.extend({
 			return Promise.resolve();
 		const lifetime = this.lifetime;
 		const request = this.eventsRequest = (this.eventsRequest ?? 0) + 1;
-		return ap.call('events', {}).then(res => {
+		return ap.call('events', {}, lifetime).then(res => {
 			// Tabs and polling can fetch while the first deferred read is in flight.
 			if (this.isActive(lifetime) && request == this.eventsRequest)
 				this.showEvents(res);
@@ -80,7 +80,7 @@ return view.extend({
 			return Promise.resolve();
 		const lifetime = this.lifetime;
 		const request = this.rawRequest = (this.rawRequest ?? 0) + 1;
-		return ap.call('log', model.log_params(this.source.value, this.lines.value)).then(res => {
+		return ap.call('log', model.log_params(this.source.value, this.lines.value), lifetime).then(res => {
 			if (!this.isActive(lifetime) || request != this.rawRequest)
 				return;
 			const vm = model.raw(res, uci.get('aetherproxy', 'main', 'log_level'));

@@ -133,7 +133,7 @@ return view.extend({
 		return ap.call('events', {
 			since: Math.floor(Date.now() / 1000) - 600,
 			level: startup ? 'warn' : 'error'
-		});
+		}, this.lifetime);
 	},
 
 	/* Toggle handler for the enable switch: stage the UCI value and go through
@@ -289,7 +289,7 @@ return view.extend({
 		const ready = session.ready;
 		const read = this.nextStatusRead();
 		try {
-			const reply = await ap.call('status');
+			const reply = await ap.call('status', undefined, this.lifetime);
 			if (!this.isActive() || this.startup !== session || read < (this.acceptedRead ?? 0))
 				return;
 			this.advanceStartup(reply, ready);
@@ -470,7 +470,7 @@ return view.extend({
 			return this.refreshing;
 		const lifetime = this.lifetime;
 		const read = this.nextStatusRead();
-		this.refreshing = ap.call('status').then((reply) => {
+		this.refreshing = ap.call('status', undefined, lifetime).then((reply) => {
 			if (!this.isActive(lifetime))
 				return;
 			const was_switching = this.vm?.switch_busy;
@@ -479,7 +479,7 @@ return view.extend({
 				return;
 			return this.refreshConfig(read, was_switching).then(() => {
 				if (this.isActive(lifetime))
-					return ap.call('stats');
+					return ap.call('stats', undefined, lifetime);
 			}).then((stats) => {
 				if (!this.isActive(lifetime))
 					return;
@@ -539,7 +539,7 @@ return view.extend({
 		// A quota save invalidates older in-flight reads, not newer history.
 		const revision = this.quotaRevision ?? 0;
 		const lifetime = this.lifetime;
-		const request = ap.call('stats_history').then((reply) => {
+		const request = ap.call('stats_history', undefined, lifetime).then((reply) => {
 			if (!this.isActive(lifetime) || !model.heatmap_enabled(this.heatmapCfg))
 				return;
 			if (revision !== (this.quotaRevision ?? 0) && this.heatmapReply)
@@ -1021,7 +1021,7 @@ return view.extend({
 		session.reading = true;
 		try {
 			const read = this.nextStatusRead();
-			const status = await ap.call('status');
+			const status = await ap.call('status', undefined, this.lifetime);
 			if (!this.switchActive(session))
 				return;
 			this.acceptStatus(status, read);
@@ -1128,7 +1128,7 @@ return view.extend({
 				if (!this.isActive() || this.switchSession !== session)
 					return;
 				const read = this.nextStatusRead();
-				const status = await ap.call('status');
+				const status = await ap.call('status', undefined, this.lifetime);
 				if (this.switchSession !== session)
 					return;
 				if (session.phase !== phase)
@@ -1204,7 +1204,7 @@ return view.extend({
 		dom.content(this.probeMessage, '');
 		this.updateProbeButton();
 		const lifetime = this.lifetime;
-		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('probe_sites') : undefined).then((reply) => {
+		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('probe_sites', undefined, lifetime) : undefined).then((reply) => {
 			if (!this.isActive(lifetime))
 				return;
 			const sites = model.probe_sites(reply);
@@ -1485,7 +1485,7 @@ return view.extend({
 		this.version = undefined;
 		this.updateComponents();
 		const lifetime = this.lifetime;
-		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('version') : undefined).then((reply) => {
+		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('version', undefined, lifetime) : undefined).then((reply) => {
 			if (this.isActive(lifetime) && this.versionRequest === request) {
 				this.version = reply ?? null;
 				this.updateComponents();
@@ -1507,13 +1507,13 @@ return view.extend({
 		this.components = undefined;
 		this.updateComponents();
 		const lifetime = this.lifetime;
-		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('components') : undefined).then(async (reply) => {
+		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('components', undefined, lifetime) : undefined).then(async (reply) => {
 			if (!this.isActive(lifetime) || this.componentRequest !== request)
 				return;
 			/* Keep the loading cells during the single retry. The generation guard
 			   applies both before sending it and after its reply (docs/10 r18). */
 			if (model.component_retryable(reply))
-				reply = await ap.call('components');
+				reply = await ap.call('components', undefined, lifetime);
 			if (this.isActive(lifetime) && this.componentRequest === request) {
 				this.components = reply ?? null;
 				this.updateComponents();

@@ -81,9 +81,9 @@ function createDocument() {
 		},
 
 		/* Test helper: fire an event the way the browser would. */
-		emit(type) {
+		emit(type, detail = {}) {
 			for (const fn of (listeners[type] || []).slice())
-				fn({ type });
+				fn({ type, ...detail });
 		}
 	};
 }

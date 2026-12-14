@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { loadModule, createDocument, contentChildren } = require('./loader');
+const { loadModule, createDocument, createRpc, contentChildren } = require('./loader');
 const { modalElement: element } = require('./modal-dom');
 const RES = path.resolve(__dirname, '../../luci-app-aether-proxy/htdocs/luci-static/resources');
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
@@ -12,7 +12,7 @@ function deferred() {
 	const promise = new Promise(r => { resolve = r; });
 	return { promise, resolve };
 }
-function harness(t, page, handler = () => ({ ok: true })) {
+function harness(t, page, handler = () => ({ ok: true }), realRpc = false) {
 	t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
 	globalThis._ = s => s;
 	globalThis.E = element;
@@ -38,10 +38,19 @@ function harness(t, page, handler = () => ({ ok: true })) {
 		unload: () => calls.push('uci.unload'), sections() {},
 		get: (config, section, option) => option === 'heatmap_enabled' ? '1' : undefined
 	};
+	const rpc = createRpc();
+	rpc.setHandler(handler);
 	const ap = loadModule(path.join(RES, 'aether-proxy/common.js'), {
-		baseclass, rpc: { declare: () => () => {} }, ui: {}, uci
+		baseclass, rpc, ui: {}, uci
 	}, env);
-	ap.call = (method, params) => { calls.push(method); return Promise.resolve(handler(method, params)); };
+	const call = ap.call;
+	const requests = [];
+	ap.call = (method, params, lifetime) => {
+		calls.push(method);
+		const promise = realRpc ? call(method, params, lifetime) : Promise.resolve(handler(method, params));
+		requests.push({ method, promise });
+		return promise;
+	};
 	ap.clear_input = () => {};
 	const conflicts = loadModule(path.join(RES, 'aether-proxy/model/conflicts.js'), { baseclass }, env);
 	const logs = loadModule(path.join(RES, 'aether-proxy/model/logs.js'), {
@@ -60,7 +69,7 @@ function harness(t, page, handler = () => ({ ok: true })) {
 	function deliver(removedNodes = []) {
 		for (const observer of [...observers]) observer.fn([{ removedNodes }]);
 	}
-	return { view, ap, uci, calls, document, window, root, observers,
+	return { view, ap, uci, calls, rpc, requests, document, window, root, observers,
 		mount() { root.isConnected = true; deliver(); },
 		leave() { root.isConnected = false; deliver([root]); },
 		tick: async ms => { t.mock.timers.tick(ms); await flush(); }
@@ -255,5 +264,80 @@ for (const page of ['overview', 'logs']) {
 		assert.deepEqual(h.calls.slice(mark), []);
 		assert.equal(root.textContent, before);
 		h.view.lifetime.stop();
+	});
+}
+
+for (const page of ['overview', 'logs']) {
+	test(`${page}: persisted pagehide/pageshow keeps ordinary real-RPC polling usable`, async t => {
+		const h = harness(t, page, () => ({ ok: true, state: 'stopped', events: [] }), true);
+		h.mount(); await h.tick(0); await flush();
+		const method = page === 'overview' ? 'status' : 'events';
+		const count = () => h.rpc.calls.filter(call => call.method === method).length;
+		assert.equal(count(), 1);
+		h.window.emit('pagehide', { persisted: true });
+		h.window.emit('pageshow', { persisted: true });
+		assert.equal(h.view.isActive(), true, 'BFCache restore is not permanent disposal');
+		await h.tick(5000);
+		assert.equal(count(), 2);
+		h.window.emit('pagehide', { persisted: false });
+		assert.equal(h.view.isActive(), false);
+		await h.tick(10000); assert.equal(count(), 2);
+	});
+}
+
+test('overview: BFCache restore preserves queued first-screen reads and starts normal polling', async t => {
+	const slow = deferred();
+	const h = harness(t, 'overview', method => ['probe_sites', 'status'].includes(method)
+		? slow.promise : { ok: true }, true);
+	h.mount(); await flush();
+	const inventory = h.requests.filter(request => ['version', 'components'].includes(request.method));
+	let settled = 0;
+	inventory.forEach(request => request.promise.then(() => settled++));
+	h.window.emit('pagehide', { persisted: true });
+	await flush(); assert.equal(settled, 0);
+	h.window.emit('pageshow', { persisted: true });
+	slow.resolve({ ok: true, state: 'stopped' }); await flush();
+	assert.equal(settled, 2);
+	assert.deepEqual(h.rpc.calls.slice(0, 4).map(call => call.method), ['probe_sites', 'status', 'version', 'components']);
+	await h.tick(5000);
+	assert.equal(h.rpc.calls.filter(call => call.method === 'status').length, 2);
+	h.leave();
+});
+
+test('overview: real FIFO drops queued first-screen inventory immediately on SPA exit', async t => {
+	const slow = deferred();
+	const h = harness(t, 'overview', method => ['probe_sites', 'status'].includes(method)
+		? slow.promise : { ok: true }, true);
+	h.mount(); await flush();
+	assert.deepEqual(h.rpc.calls.map(call => call.method), ['probe_sites', 'status']);
+	const inventory = h.requests.filter(request => ['version', 'components'].includes(request.method));
+	assert.equal(inventory.length, 2);
+	const settled = [];
+	inventory.forEach(request => request.promise.then(result => settled.push(result)));
+	h.leave(); await flush();
+	assert.equal(settled.length, 2, 'queued reads must settle before the occupied slots finish');
+	assert.ok(settled.every(result => result.ok === false && result.code === 'CANCELLED'));
+	slow.resolve({ ok: true, state: 'stopped' }); await flush();
+	assert.deepEqual(h.rpc.calls.map(call => call.method), ['probe_sites', 'status']);
+});
+
+for (const page of ['overview', 'logs']) {
+	test(`${page}: real FIFO cancels a queued ordinary poll without waiting for RPC timeout`, async t => {
+		const h = harness(t, page, () => ({ ok: true, state: 'stopped', events: [] }), true);
+		h.mount(); await h.tick(0); await flush();
+		const slow = deferred();
+		h.rpc.setHandler(() => slow.promise);
+		const blockers = [h.ap.call('version'), h.ap.call('components')];
+		await flush();
+		const mark = h.rpc.calls.length;
+		await h.tick(5000);
+		const request = h.requests.at(-1);
+		assert.equal(request.method, page === 'overview' ? 'status' : 'events');
+		let result;
+		request.promise.then(reply => { result = reply; });
+		h.leave(); await flush();
+		assert.equal(result?.code, 'CANCELLED');
+		slow.resolve({ ok: true }); await Promise.all(blockers); await flush();
+		assert.equal(h.rpc.calls.length, mark);
 	});
 }

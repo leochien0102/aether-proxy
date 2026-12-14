@@ -136,10 +136,28 @@ function error_text(e) {
 	return (e === null || e === undefined) ? 'unknown error' : String(e);
 }
 
+/* Only unsent, explicitly view-owned reads are disposable. */
+function cancel_queued(entry) {
+	var index = queue.indexOf(entry);
+	if (index < 0)
+		return;
+	queue.splice(index, 1);
+	entry.release?.();
+	entry.resolve({ ok: false, code: 'CANCELLED' });
+	entry.args = entry.resolve = entry.lifetime = entry.release = null;
+}
+
 /* Send queued calls while fewer than 2 are in flight. */
 function pump() {
 	while (inflight < 2 && queue.length > 0) {
-		var entry = queue.shift();
+		var entry = queue[0];
+		if (entry.lifetime && !entry.lifetime.active()) {
+			cancel_queued(entry);
+			continue;
+		}
+		queue.shift();
+		entry.release?.();
+		entry.lifetime = entry.release = null;
 
 		inflight++;
 		invoke(entry);
@@ -206,8 +224,12 @@ function invoke(entry) {
    exactly once: with the rpc reply, or { ok: false, code: "RPC_FAILED" }
    when the rpc layer rejects, or { ok: false, code: "TIMEOUT" } on hard
    timeout. Never rejects. Calls beyond 2 in flight wait in FIFO order and
-   are sent when a slot frees up (docs/10 「UI 规则」). */
-function call(method, params) {
+   are sent when a slot frees up (docs/10 「UI 规则」). Background reads may
+   supply a view lifetime: disposal settles unsent entries as CANCELLED;
+   dispatched RPCs and calls without an owner (including writes) are retained. */
+function call(method, params, lifetime) {
+	if (lifetime && !lifetime.active())
+		return Promise.resolve({ ok: false, code: 'CANCELLED' });
 	var names = METHODS[method] ?? [];
 	var args = [];
 
@@ -215,7 +237,10 @@ function call(method, params) {
 		args.push(params ? params[names[i]] : undefined);
 
 	return new Promise(function(resolve) {
-		queue.push({ method: method, args: args, resolve: resolve });
+		var entry = { method: method, args: args, resolve: resolve, lifetime: lifetime };
+		queue.push(entry);
+		if (lifetime)
+			entry.release = lifetime.add(function() { cancel_queued(entry); });
 		pump();
 	});
 }
@@ -631,13 +656,18 @@ var ap = baseclass.extend({
 		let stopped = false, mounted = !!root.isConnected;
 		const stops = new Set();
 		let observer;
+		// BFCache freezes and resumes this same document, including its timers.
+		const on_pagehide = event => {
+			if (!event?.persisted)
+				stop();
+		};
 		const stop = () => {
 			if (stopped)
 				return;
 			stopped = true;
 			observer?.disconnect();
 			observer = null;
-			window.removeEventListener?.('pagehide', stop);
+			window.removeEventListener?.('pagehide', on_pagehide);
 			for (const cancel of stops)
 				cancel();
 			stops.clear();
@@ -666,7 +696,7 @@ var ap = baseclass.extend({
 			});
 			observer.observe(document.documentElement, { childList: true, subtree: true });
 		}
-		window.addEventListener?.('pagehide', stop);
+		window.addEventListener?.('pagehide', on_pagehide);
 		return {
 			active, stop,
 			add: cancel => {
