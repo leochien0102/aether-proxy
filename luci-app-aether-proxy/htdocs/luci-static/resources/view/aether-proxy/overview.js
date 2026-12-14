@@ -94,8 +94,16 @@ const HEATMAP_CSS = [
 ].join('\n');
 
 return view.extend({
-	load: function() {
-		return ap.load_config().then(function() {
+	isActive: function(lifetime = this.lifetime) {
+		return lifetime === this.lifetime && (!lifetime || lifetime.active());
+	},
+
+	delayRefresh: function(fn, ms) {
+		return this.lifetime ? this.lifetime.delay(fn, ms) : window.setTimeout(fn, ms);
+	},
+
+	load: function(lifetime) {
+		return ap.load_config(lifetime).then(function() {
 			const labels = {};
 			uci.sections('aetherproxy', 'node', function(s) {
 				labels[s['.name']] = s.label || s['.name'];
@@ -117,6 +125,8 @@ return view.extend({
 	/* Startup retries are warn events, while switch diagnostics need only errors.
 	   One cumulative warn request serves both when needed (docs/10 T10.52). */
 	diagnosticEvents: function(status, configured_node, configured_mode) {
+		if (!this.isActive())
+			return Promise.resolve(null);
 		const startup = model.startup_events_needed(status);
 		if (!startup && !model.switch_pending(status, configured_node, configured_mode))
 			return Promise.resolve(null);
@@ -145,6 +155,7 @@ return view.extend({
 	},
 
 	saveEnable: async function(checked) {
+		const lifetime = this.lifetime;
 		if (this.switching || (checked && !this.currentNode))
 			return;
 		/* Disabling is persistent and immediately stops traffic interception;
@@ -182,7 +193,7 @@ return view.extend({
 		await uci.save();
 		/* apply() returns undefined, not a completion promise (LuCI ui.js).
 		   Only uci-applied means the checked apply actually succeeded. */
-		if (this.enabled)
+		if (this.enabled && this.isActive(lifetime))
 			this.watchEnableApply();
 		try {
 			ui.changes.apply(true);
@@ -218,6 +229,8 @@ return view.extend({
 	},
 
 	watchEnableApply: function() {
+		if (!this.isActive())
+			return;
 		const clear = this.clearEnableApply = () => {
 			document.removeEventListener('uci-applied', applied);
 			document.removeEventListener('uci-reverted', clear);
@@ -247,6 +260,8 @@ return view.extend({
 	},
 
 	beginStartup: function(ready, action = 'start') {
+		if (!this.isActive())
+			return;
 		this.endStartup(action === 'restart' ? 'stopping' : 'waiting');
 		const session = { ready, action, baseline: this.status?.since, reading: false };
 		this.startup = session;
@@ -254,8 +269,8 @@ return view.extend({
 		window.addEventListener('pagehide', session.cleanup);
 		/* This cadence ignores the user's automatic-refresh preference. The hard
 		   deadline also releases controls when status itself is slow or fails. */
-		session.poller = ap.poll(() => this.fetchStartup(session), 2000);
-		session.deadline = window.setTimeout(() => {
+		session.poller = ap.poll(() => this.fetchStartup(session), 2000, this.lifetime);
+		session.deadline = this.delayRefresh(() => {
 			if (this.startup !== session)
 				return;
 			this.endStartup('timeout');
@@ -266,7 +281,7 @@ return view.extend({
 	},
 
 	fetchStartup: async function(session) {
-		if (this.startup !== session || session.reading)
+		if (!this.isActive() || this.startup !== session || session.reading)
 			return;
 		session.reading = true;
 		/* Poll immediately at the requested cadence, but a read issued before
@@ -275,7 +290,7 @@ return view.extend({
 		const read = this.nextStatusRead();
 		try {
 			const reply = await ap.call('status');
-			if (this.startup !== session || read < (this.acceptedRead ?? 0))
+			if (!this.isActive() || this.startup !== session || read < (this.acceptedRead ?? 0))
 				return;
 			this.advanceStartup(reply, ready);
 			this.acceptStatus(reply, read);
@@ -298,6 +313,7 @@ return view.extend({
 	},
 
 	handleService: async function(action) {
+		const lifetime = this.lifetime;
 		if (this.switching)
 			return;
 		if (action !== 'stop' && this.startup)
@@ -333,8 +349,8 @@ return view.extend({
 			session.ready = true;
 		/* Stop keeps the old one-shot refresh; start/restart have their own
 		   status-only watcher and must not wait for stats or diagnostic events. */
-		if (action === 'stop')
-			window.setTimeout(() => this.fetchRefresh(), 1500);
+		if (action === 'stop' && this.isActive(lifetime))
+			this.delayRefresh(() => this.fetchRefresh(), 1500);
 	},
 
 	buttonBar: function(buttons) {
@@ -367,7 +383,7 @@ return view.extend({
 
 	/* A pre-action automatic read must not overwrite a newer startup result. */
 	acceptStatus: function(reply, read) {
-		if (read < (this.acceptedRead ?? 0))
+		if (!this.isActive() || read < (this.acceptedRead ?? 0))
 			return false;
 		this.acceptedRead = read;
 		this.status = reply ?? null;
@@ -394,16 +410,19 @@ return view.extend({
 	},
 
 	refreshConfig: function(read, was_switching) {
+		const lifetime = this.lifetime;
 		/* A newly mismatched status can be an external change, not our pending
 		   switch. Only an already-known, still-pending switch blocks the read. */
-		if (this.enabling || this.switching || (was_switching && this.vm?.switch_busy))
+		if (!this.isActive() || this.enabling || this.switching || (was_switching && this.vm?.switch_busy))
 			return Promise.resolve();
 		/* unload is synchronous, and load alone would return the SDK's cache. */
 		const request = Promise.resolve().then(() => {
+			if (!this.isActive(lifetime))
+				return;
 			uci.unload('aetherproxy');
-			return this.load();
+			return this.load(lifetime);
 		}).then((data) => {
-			if (read !== this.acceptedRead || this.enabling || this.switching)
+			if (!this.isActive(lifetime) || read !== this.acceptedRead || this.enabling || this.switching)
 				return;
 			const unchanged = this.currentNode === data.node && this.currentMode === data.mode
 				&& (this.currentPortScope || 'all') === (data.port_scope || 'all')
@@ -445,18 +464,28 @@ return view.extend({
 	/* Manual refresh, service actions and replacement pollers share the same
 	   promise: ap.poll alone cannot serialize these independent entry points. */
 	fetchRefresh: function() {
+		if (!this.isActive())
+			return Promise.resolve();
 		if (this.refreshing)
 			return this.refreshing;
+		const lifetime = this.lifetime;
 		const read = this.nextStatusRead();
 		this.refreshing = ap.call('status').then((reply) => {
+			if (!this.isActive(lifetime))
+				return;
 			const was_switching = this.vm?.switch_busy;
 			/* Status controls update before the slower stats/events reads. */
 			if (!this.acceptStatus(reply, read))
 				return;
-			return this.refreshConfig(read, was_switching).then(() => ap.call('stats')).then((stats) => {
+			return this.refreshConfig(read, was_switching).then(() => {
+				if (this.isActive(lifetime))
+					return ap.call('stats');
+			}).then((stats) => {
+				if (!this.isActive(lifetime))
+					return;
 				this.updateTraffic(stats);
 				return this.diagnosticEvents(reply, this.currentNode, this.currentMode).then((events) => {
-					if (read !== this.acceptedRead)
+					if (!this.isActive(lifetime) || read !== this.acceptedRead)
 						return;
 					const startup = model.startup_events_needed(reply);
 					/* A switch floor excludes an earlier target's failure. Startup attempts
@@ -479,13 +508,21 @@ return view.extend({
 					this.updateNotices();
 				});
 			});
-		}).then(() => this.loadHeatmap()).finally(() => { this.refreshing = null; });
+		}).then(() => {
+			if (this.isActive(lifetime))
+				return this.loadHeatmap();
+		}).finally(() => {
+			if (lifetime === this.lifetime)
+				this.refreshing = null;
+		});
 		return this.refreshing;
 	},
 
 	/* T16.8, design §2.1: reuse the existing refresh path with a 60s TTL.
 	   A local date change bypasses the TTL; never add a separate history poller. */
 	loadHeatmap: function() {
+		if (!this.isActive())
+			return;
 		if (!model.heatmap_enabled(this.heatmapCfg) || this.heatmapOff) {
 			this.updateHeatmap();
 			return;
@@ -501,8 +538,9 @@ return view.extend({
 		this.heatmapReadDay = today;
 		// A quota save invalidates older in-flight reads, not newer history.
 		const revision = this.quotaRevision ?? 0;
+		const lifetime = this.lifetime;
 		const request = ap.call('stats_history').then((reply) => {
-			if (!model.heatmap_enabled(this.heatmapCfg))
+			if (!this.isActive(lifetime) || !model.heatmap_enabled(this.heatmapCfg))
 				return;
 			if (revision !== (this.quotaRevision ?? 0) && this.heatmapReply)
 				reply = { ...reply, quota: this.heatmapReply.quota };
@@ -521,7 +559,10 @@ return view.extend({
 				this.heatmapGood = vm.state === 'off' ? null : vm;
 			}
 			this.updateHeatmap();
-		}).finally(() => { this.heatmapRequest = null; });
+		}).finally(() => {
+			if (this.heatmapRequest === request)
+				this.heatmapRequest = null;
+		});
 		this.heatmapRequest = request;
 		return request;
 	},
@@ -768,7 +809,8 @@ return view.extend({
 		if (this.poller)
 			this.poller.stop();
 		this.interval = interval;
-		this.poller = !this.initialReading && interval ? ap.poll(() => this.fetchRefresh(), interval) : null;
+		this.poller = this.isActive() && !this.initialReading && interval
+			? ap.poll(() => this.fetchRefresh(), interval, this.lifetime) : null;
 	},
 
 	handleNode: async function(node, mode, port_scope) {
@@ -844,7 +886,7 @@ return view.extend({
 			this.actionFields.disabled = true;
 		session.cleanup = () => this.closeSwitch(true);
 		window.addEventListener('pagehide', session.cleanup);
-		session.deadline = window.setTimeout(() => {
+		session.deadline = this.delayRefresh(() => {
 			const failed = ['timeout', 'rollback-failed', 'preflight-failed'].includes(session.phase);
 			if (this.switchSession === session && !failed)
 				this.switchPhase(session, 'timeout');
@@ -856,7 +898,7 @@ return view.extend({
 	},
 
 	switchActive: function(session) {
-		return this.switchSession === session && ['switching', 'rolling-back'].includes(session.phase);
+		return this.isActive() && this.switchSession === session && ['switching', 'rolling-back'].includes(session.phase);
 	},
 
 	switchPhase: function(session, phase, detail) {
@@ -957,9 +999,12 @@ return view.extend({
 	},
 
 	readSwitchConfig: async function(session) {
+		if (!this.isActive() || (session && this.switchSession !== session))
+			return;
 		uci.unload('aetherproxy');
-		const data = await this.load();
-		if (session && this.switchSession !== session)
+		const lifetime = this.lifetime;
+		const data = await this.load(lifetime);
+		if (!this.isActive(lifetime) || (session && this.switchSession !== session))
 			return;
 		this.currentNode = data.node;
 		this.currentMode = data.mode;
@@ -972,7 +1017,7 @@ return view.extend({
 	pollSwitch: async function(session) {
 		if (!this.switchActive(session) || session.reading)
 			return;
-		session.poller ??= ap.poll(() => this.pollSwitch(session), 2000);
+		session.poller ??= ap.poll(() => this.pollSwitch(session), 2000, this.lifetime);
 		session.reading = true;
 		try {
 			const read = this.nextStatusRead();
@@ -1056,8 +1101,8 @@ return view.extend({
 			await this.readSwitchConfig(session);
 			if (restored.reload === false)
 				await this.finishSwitch(session, 'rolled-back');
-			else
-				session.poller ??= ap.poll(() => this.pollSwitch(session), 2000);
+			else if (this.switchActive(session))
+				session.poller ??= ap.poll(() => this.pollSwitch(session), 2000, this.lifetime);
 		}
 		catch (e) {
 			if (this.switchActive(session))
@@ -1075,11 +1120,13 @@ return view.extend({
 		this.latestEvents = null;
 		this.refresh(this.status, undefined, null);
 		this.switchPhase(session, phase);
-		session.closeTimer = window.setTimeout(async () => {
+		session.closeTimer = this.delayRefresh(async () => {
 			if (this.switchSession !== session)
 				return;
 			try {
 				await this.readSwitchConfig(session);
+				if (!this.isActive() || this.switchSession !== session)
+					return;
 				const read = this.nextStatusRead();
 				const status = await ap.call('status');
 				if (this.switchSession !== session)
@@ -1148,13 +1195,18 @@ return view.extend({
 	},
 
 	loadProbeSites: function() {
+		if (!this.isActive())
+			return;
 		if (this.siteRequest)
 			return this.siteRequest;
 		this.siteOptions = [];
 		this.probeSitePlaceholder(_('Reading…', 'aether-proxy'));
 		dom.content(this.probeMessage, '');
 		this.updateProbeButton();
-		this.siteRequest = Promise.resolve().then(() => ap.call('probe_sites')).then((reply) => {
+		const lifetime = this.lifetime;
+		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('probe_sites') : undefined).then((reply) => {
+			if (!this.isActive(lifetime))
+				return;
 			const sites = model.probe_sites(reply);
 			this.siteOptions = sites.options;
 			if (sites.error) {
@@ -1173,8 +1225,12 @@ return view.extend({
 				this.probeSites.disabled = false;
 			}
 			this.updateProbeButton();
-		}).finally(() => { this.siteRequest = null; });
-		return this.siteRequest;
+		}).finally(() => {
+			if (this.siteRequest === request)
+				this.siteRequest = null;
+		});
+		this.siteRequest = request;
+		return request;
 	},
 
 	button: function(text, fn) {
@@ -1422,12 +1478,15 @@ return view.extend({
 	/* A restart invalidates even an in-flight pre-restart reply. Ordinary polls
 	   share requests; generation identity prevents stale versions winning a race. */
 	loadVersion: function(restarted) {
+		if (!this.isActive())
+			return;
 		if (this.versionRequest && !restarted)
 			return this.versionRequest;
 		this.version = undefined;
 		this.updateComponents();
-		const request = Promise.resolve().then(() => ap.call('version')).then((reply) => {
-			if (this.versionRequest === request) {
+		const lifetime = this.lifetime;
+		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('version') : undefined).then((reply) => {
+			if (this.isActive(lifetime) && this.versionRequest === request) {
 				this.version = reply ?? null;
 				this.updateComponents();
 			}
@@ -1440,19 +1499,22 @@ return view.extend({
 	},
 
 	loadComponents: function(restarted) {
+		if (!this.isActive())
+			return;
 		/* createHandlerFn passes a click event; only a literal true forces a new generation. */
 		if (this.componentRequest && restarted !== true)
 			return this.componentRequest;
 		this.components = undefined;
 		this.updateComponents();
-		const request = Promise.resolve().then(() => ap.call('components')).then(async (reply) => {
-			if (this.componentRequest !== request)
+		const lifetime = this.lifetime;
+		const request = Promise.resolve().then(() => this.isActive(lifetime) ? ap.call('components') : undefined).then(async (reply) => {
+			if (!this.isActive(lifetime) || this.componentRequest !== request)
 				return;
 			/* Keep the loading cells during the single retry. The generation guard
 			   applies both before sending it and after its reply (docs/10 r18). */
 			if (model.component_retryable(reply))
 				reply = await ap.call('components');
-			if (this.componentRequest === request) {
+			if (this.isActive(lifetime) && this.componentRequest === request) {
 				this.components = reply ?? null;
 				this.updateComponents();
 			}
@@ -1465,6 +1527,8 @@ return view.extend({
 	},
 
 	render: function(data) {
+		this.lifetime?.stop();
+		this.lifetime = null;
 		this.labels = data.labels;
 		this.currentNode = data.node;
 		this.currentMode = data.mode;
@@ -1506,12 +1570,26 @@ return view.extend({
 		const root = E('div', { 'class': 'cbi-map' },
 			[this.actionFields, this.switchOverlay, this.heatmapStyle]);
 
+		this.lifetime = ap.view_lifetime(root, () => {
+			this.poller?.stop();
+			this.poller = null;
+			this.initialReading = false;
+			this.clearEnableApply?.();
+			this.endStartup(null);
+			this.closeSwitch(true);
+			this.initialRequest = this.sitesRequest = this.siteRequest = null;
+			this.versionRequest = this.componentRequest = this.configRequest = this.refreshing = this.heatmapRequest = null;
+		});
 		this.interval = interval;
 		/* Microtasks run after render returns its complete, UCI-backed skeleton.
 		   Sites go first so slow inventory cannot block the small dropdown read;
 		   common.js still owns the shared concurrency limit (docs/10 r18). */
 		this.sitesRequest = this.loadProbeSites();
-		this.initialRequest = Promise.resolve().then(() => this.fetchRefresh());
+		const lifetime = this.lifetime;
+		this.initialRequest = Promise.resolve().then(() => {
+			if (this.isActive(lifetime))
+				return this.fetchRefresh();
+		});
 		this.loadVersion();
 		this.loadComponents();
 
@@ -1519,6 +1597,8 @@ return view.extend({
 	},
 
 	refresh: function(status, stats, events) {
+		if (!this.isActive())
+			return;
 		this.status = status;
 		const markers = model.status_markers(status);
 		if (markers && this.manualProbe && markers.probe_at !== this.manualProbe.monitor_at)

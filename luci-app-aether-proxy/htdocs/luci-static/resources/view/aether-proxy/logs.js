@@ -13,6 +13,10 @@
  * follows "r16 修正：日志页筛选行与事件文字" (T10.56).
  */
 return view.extend({
+	isActive: function(lifetime = this.lifetime) {
+		return lifetime === this.lifetime && (!lifetime || lifetime.active());
+	},
+
 	load: function() {
 		return ap.load_config();
 	},
@@ -25,15 +29,18 @@ return view.extend({
 
 	startPolling: function() {
 		this.stopPolling();
-		if (this.tab == 'events' && this.auto.checked)
-			this.poller = ap.poll(() => this.fetchEvents(), 5000);
+		if (this.isActive() && this.tab == 'events' && this.auto.checked)
+			this.poller = ap.poll(() => this.fetchEvents(), 5000, this.lifetime);
 	},
 
 	fetchEvents: function() {
+		if (!this.isActive())
+			return Promise.resolve();
+		const lifetime = this.lifetime;
 		const request = this.eventsRequest = (this.eventsRequest ?? 0) + 1;
 		return ap.call('events', {}).then(res => {
 			// Tabs and polling can fetch while the first deferred read is in flight.
-			if (request == this.eventsRequest)
+			if (this.isActive(lifetime) && request == this.eventsRequest)
 				this.showEvents(res);
 		});
 	},
@@ -69,9 +76,12 @@ return view.extend({
 	},
 
 	fetchLog: function() {
+		if (!this.isActive())
+			return Promise.resolve();
+		const lifetime = this.lifetime;
 		const request = this.rawRequest = (this.rawRequest ?? 0) + 1;
 		return ap.call('log', model.log_params(this.source.value, this.lines.value)).then(res => {
-			if (request != this.rawRequest)
+			if (!this.isActive(lifetime) || request != this.rawRequest)
 				return;
 			const vm = model.raw(res, uci.get('aetherproxy', 'main', 'log_level'));
 			const parts = [];
@@ -86,6 +96,7 @@ return view.extend({
 	},
 
 	changeLogs: async function(truncate) {
+		const lifetime = this.lifetime;
 		if (this.clearButton.disabled)
 			return;
 		this.clearButton.disabled = this.truncateButton.disabled = true;
@@ -105,6 +116,8 @@ return view.extend({
 			if (!res?.ok)
 				throw new Error([ res?.code, res?.detail ].filter(Boolean).join(': ')
 					|| _('Unable to modify logs.', 'aether-proxy'));
+			if (!this.isActive(lifetime))
+				return;
 			// Invalidate both tabs' pre-action reads so late replies cannot restore deleted records.
 			this.rawRequest = (this.rawRequest ?? 0) + 1;
 			this.eventsRequest = (this.eventsRequest ?? 0) + 1;
@@ -134,6 +147,8 @@ return view.extend({
 	},
 
 	render: function() {
+		this.lifetime?.stop();
+		this.lifetime = null;
 		this.names = { nodes: Object.create(null), subscriptions: Object.create(null) };
 		uci.sections('aetherproxy', 'node', s => {
 			this.names.nodes[s['.name']] = s.label || s['.name'];
@@ -234,8 +249,14 @@ return view.extend({
 				.aether-log-toolbar .cbi-tabmenu > li > a { overflow:visible; text-overflow:clip }
 			`])
 		]);
+		this.lifetime = ap.view_lifetime(root, () => {
+			this.stopPolling();
+			this.eventsRequest++;
+			this.rawRequest = (this.rawRequest ?? 0) + 1;
+			this.eventsReply = this.lastEvents = null;
+		});
 		/* Give LuCI a turn to display the complete page before fetching events. */
-		window.setTimeout(() => {
+		this.lifetime.delay(() => {
 			this.fetchEvents();
 			this.startPolling();
 		}, 0);

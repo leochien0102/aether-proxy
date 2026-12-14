@@ -53,8 +53,10 @@ check_script_version();
 
 /* uci.load caches rejected promises too. Clear that cache before one retry;
    leave the second rejection untouched so persistent faults remain visible. */
-function load_config() {
-	return uci.load('aetherproxy').catch(function() {
+function load_config(lifetime) {
+	return uci.load('aetherproxy').catch(function(error) {
+		if (lifetime && !lifetime.active())
+			throw error;
 		uci.unload('aetherproxy');
 		return uci.load('aetherproxy');
 	});
@@ -623,24 +625,93 @@ var ap = baseclass.extend({
 		});
 	},
 
+	/* A rendered skeleton is initially detached. Only retire it after mounting
+	   (or observing its removal), including SPA swaps that emit no pagehide. */
+	view_lifetime: function(root, cleanup) {
+		let stopped = false, mounted = !!root.isConnected;
+		const stops = new Set();
+		let observer;
+		const stop = () => {
+			if (stopped)
+				return;
+			stopped = true;
+			observer?.disconnect();
+			observer = null;
+			window.removeEventListener?.('pagehide', stop);
+			for (const cancel of stops)
+				cancel();
+			stops.clear();
+			root = null;
+			const done = cleanup;
+			cleanup = null;
+			done?.();
+		};
+		const active = () => {
+			if (!stopped) {
+				if (root.isConnected)
+					mounted = true;
+				else if (mounted)
+					stop();
+			}
+			return !stopped;
+		};
+		if (typeof MutationObserver === 'function' && document.documentElement) {
+			observer = new MutationObserver(records => {
+				// A mount and removal can land in the same observer delivery.
+				if (!root.isConnected && records.some(record => Array.from(record.removedNodes)
+					.some(node => node === root || node.contains?.(root))))
+					stop();
+				else
+					active();
+			});
+			observer.observe(document.documentElement, { childList: true, subtree: true });
+		}
+		window.addEventListener?.('pagehide', stop);
+		return {
+			active, stop,
+			add: cancel => {
+				if (stopped)
+					cancel();
+				else
+					stops.add(cancel);
+				return () => stops.delete(cancel);
+			},
+			delay: (fn, ms) => {
+				if (!active())
+					return;
+				const cancel = () => window.clearTimeout(timer);
+				const timer = window.setTimeout(() => {
+					stops.delete(cancel);
+					if (active())
+						return fn();
+				}, ms);
+				stops.add(cancel);
+				return timer;
+			}
+		};
+	},
+
 	/* Call fn (which returns a promise) every interval_ms, but at most every
 	   2000ms. A tick is skipped while the previous run has not settled and
 	   while document.hidden is true; on becoming visible fn runs once at once
 	   and the cadence continues. Rejections of fn are contained here — the
 	   poll loop must survive them, which is exactly what LuCI's own poll does
 	   not guarantee (docs/10 「作业机制」). Returns { stop() }. */
-	poll: function(fn, interval_ms) {
+	poll: function(fn, interval_ms, lifetime) {
 		var interval = (typeof interval_ms == 'number' && interval_ms >= MIN_POLL_INTERVAL_MS) ? interval_ms : MIN_POLL_INTERVAL_MS;
 		var stopped = false;
 		var busy = false;
 
 		var run = function() {
-			if (stopped || busy || document.hidden)
+			if (stopped || busy || document.hidden || (lifetime && !lifetime.active()))
 				return;
 
 			busy = true;
 
-			Promise.resolve().then(fn).catch(function() {}).then(function() {
+			Promise.resolve().then(function() {
+				if (!stopped && (!lifetime || lifetime.active()))
+					return fn();
+			}).catch(function() {}).then(function() {
 				busy = false;
 			});
 		};
@@ -654,13 +725,17 @@ var ap = baseclass.extend({
 
 		var timer = setInterval(run, interval);
 
-		return {
-			stop: function() {
-				stopped = true;
-				clearInterval(timer);
-				document.removeEventListener('visibilitychange', on_visibility);
-			}
+		var release;
+		var stop = function() {
+			stopped = true;
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', on_visibility);
+			release?.();
+			fn = null;
 		};
+		if (lifetime)
+			release = lifetime.add(stop);
+		return { stop: stop };
 	},
 
 	/* Start a background job (docs/10 「作业机制」) and poll it until it reaches
