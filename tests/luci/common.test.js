@@ -45,6 +45,102 @@ function setup(t) {
 	return { ap, rpc, document };
 }
 
+test('overview reads: independent declarations and one bounded malformed-response recovery', async t => {
+	const { ap, rpc } = setup(t);
+	for (const declaration of rpc.declared)
+		assert.equal(declaration.nobatch, ['status', 'stats'].includes(declaration.method));
+	for (const method of ['status', 'stats']) {
+		for (const failure of [new SyntaxError('Unexpected end of JSON input'),
+			new Error(`RPC call to aetherproxy/${method} returned invalid message frame`)]) {
+			let attempts = 0;
+			const recovery = deferred();
+			rpc.setHandler(() => { if (++attempts === 1) throw failure; return recovery.promise; });
+			let result;
+			const request = ap.call(method).then(reply => { result = reply; });
+			await flush();
+			assert.equal(attempts, 2);
+			assert.equal(result, undefined, 'no failed intermediate sample reaches the view');
+			recovery.resolve({ ok: true, state: 'running' });
+			await request;
+			assert.equal(result.ok, true);
+			rpc.setHandler(() => { throw failure; });
+			const mark = rpc.calls.length;
+			assert.equal((await ap.call(method)).code, 'RPC_FAILED');
+			assert.equal(rpc.calls.length - mark, 2, 'persistent failure stops after one recovery');
+			rpc.setHandler(() => ({ ok: true }));
+			assert.equal((await ap.call(method)).ok, true, 'later reads can recover');
+		}
+	}
+});
+
+test('overview reads: never retry writes, business, permission, HTTP or unrelated RPC errors', async t => {
+	const { ap, rpc } = setup(t);
+	for (const method of ['service', 'node_use', 'mode_use', 'stats_quota', 'version']) {
+		const mark = rpc.calls.length;
+		rpc.setHandler(() => { throw new SyntaxError('Unexpected end of JSON input'); });
+		assert.equal((await ap.call(method)).code, 'RPC_FAILED');
+		assert.equal(rpc.calls.length - mark, 1);
+	}
+	for (const failure of ['Permission denied', 'RPC call to aetherproxy/status failed with ubus code 6: Permission denied',
+		'RPC call to aetherproxy/status failed with HTTP error 403: Forbidden', 'No related RPC reply', 'offline']) {
+		const mark = rpc.calls.length;
+		rpc.setHandler(() => { throw new Error(failure); });
+		assert.equal((await ap.call('status')).detail, failure);
+		assert.equal(rpc.calls.length - mark, 1);
+	}
+	rpc.setHandler(() => ({ ok: false, code: 'CONFIG_INVALID' }));
+	const mark = rpc.calls.length;
+	assert.equal((await ap.call('status')).code, 'CONFIG_INVALID');
+	assert.equal(rpc.calls.length - mark, 1);
+});
+
+test('overview recovery: retry retains its FIFO slot and the two-call concurrency limit', async t => {
+	const { ap, rpc } = setup(t);
+	const retry = deferred(), other = deferred();
+	let attempts = 0;
+	rpc.setHandler(method => {
+		if (method === 'status') {
+			if (++attempts === 1) throw new SyntaxError('bad JSON');
+			return retry.promise;
+		}
+		return other.promise;
+	});
+	const status = ap.call('status'), version = ap.call('version'), stats = ap.call('stats');
+	await flush();
+	assert.deepEqual(rpc.calls.map(call => call.method), ['status', 'version', 'status']);
+	retry.resolve({ state: 'running' }); await status; await flush();
+	assert.deepEqual(rpc.calls.map(call => call.method), ['status', 'version', 'status', 'stats']);
+	other.resolve({ ok: true }); await Promise.all([version, stats]);
+});
+
+test('overview recovery: disposal and original timeout fence retries', async t => {
+	const { ap, rpc } = setup(t);
+	let active = true;
+	const lifetime = { active: () => active, add: () => () => {} };
+	const first = deferred();
+	rpc.setHandler(() => first.promise);
+	const request = ap.call('status', undefined, lifetime);
+	await flush(); active = false;
+	first.reject(new SyntaxError('Unexpected end of JSON input'));
+	assert.equal((await request).code, 'RPC_FAILED');
+	assert.equal(rpc.calls.length, 1, 'leaving must not send recovery');
+	let attempts = 0;
+	rpc.setHandler(() => { if (++attempts === 1) throw new SyntaxError('bad JSON'); return new Promise(() => {}); });
+	const slow = ap.call('stats');
+	await flush();
+	assert.equal(attempts, 2);
+	t.mock.timers.tick(15000);
+	assert.equal((await slow).code, 'TIMEOUT', 'retry does not reset the original budget');
+	const late = deferred();
+	rpc.setHandler(() => late.promise);
+	const timed = ap.call('status');
+	await flush(); t.mock.timers.tick(15000);
+	assert.equal((await timed).code, 'TIMEOUT');
+	const mark = rpc.calls.length;
+	late.reject(new SyntaxError('late invalid JSON')); await flush();
+	assert.equal(rpc.calls.length, mark, 'late failure cannot retry after timeout');
+});
+
 test('T16.24: a section only renders a heading when it has a title', (t) => {
 	const { ap } = setup(t);
 	const original = globalThis.E;

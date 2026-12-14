@@ -127,6 +127,75 @@ function tr(msgid, ...args) {
 	return s;
 }
 
+test('overview real common: keep good status and traffic during recovery, expose persistent failure then recover', async t => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+	const rpc = require('./loader').createRpc();
+	const ap = loadModule(path.join(RES, 'aether-proxy/common.js'), {
+		rpc, baseclass: { extend: value => value }, ui: {}, uci: { load: async () => {}, unload() {} }
+	}, { window: {}, document: modalDocument });
+	ap.poll = () => ({ stop() {} });
+	const flush = () => new Promise(resolve => setImmediate(resolve));
+	let bad = false, rejectRecovery;
+	let statusAttempts = 0, statsAttempts = 0;
+	rpc.setHandler(method => {
+		if (method === 'status') {
+			if (bad && ++statusAttempts === 1)
+				throw new Error('RPC call to aetherproxy/status returned invalid message frame');
+			if (bad)
+				return new Promise((resolve, reject) => { rejectRecovery = reject; });
+			return { state: 'running' };
+		}
+		if (method === 'stats') {
+			if (bad && ++statsAttempts === 1) throw new SyntaxError('Unexpected end of JSON input');
+			return readings(1000 + statsAttempts * 1000, 1024, 1024, 2048, 2048);
+		}
+		return { ok: true };
+	});
+	const page = loadView({ ap });
+	page.render(await page.load());
+	await page.initialRequest;
+	const status = page.status, traffic = page.traffic;
+	bad = true;
+	const request = page.fetchRefresh();
+	await flush();
+	assert.equal(page.status, status);
+	assert.equal(page.traffic, traffic);
+	assert.equal(page.vm.error, null);
+	assert.equal(statusAttempts, 2);
+	rejectRecovery(new Error('RPC call to aetherproxy/status returned invalid message frame'));
+	await request;
+	assert.match(page.vm.error, /读取状态失败/);
+	assert.equal(statsAttempts, 2);
+	bad = false;
+	await page.fetchRefresh();
+	assert.equal(page.vm.error, null);
+	assert.equal(page.vm.state_text, '运行中');
+	page.lifetime.stop();
+});
+
+test('overview config: manual refresh joining an automatic stats read still synchronizes config', async () => {
+	const h = deferredPage('5');
+	const { page } = h;
+	page.render(await page.load());
+	await Promise.resolve();
+	await h.reply('status', { state: 'stopped' });
+	await h.reply('stats', readings(1000, 0, 0, 0, 0));
+	await page.initialRequest;
+	let syncs = 0;
+	const sync = page.refreshConfig;
+	page.refreshConfig = function(...args) {
+		if (args[2] === true) syncs++;
+		return sync.apply(this, args);
+	};
+	const automatic = page.fetchRefresh(false);
+	await h.reply('status', { state: 'stopped' });
+	assert.equal(syncs, 0);
+	assert.equal(page.fetchRefresh(), automatic);
+	await h.reply('stats', readings(2000, 0, 0, 0, 0));
+	await automatic;
+	assert.equal(syncs, 1);
+});
+
 test('scenario 7a: every documented state has its text; waiting_network and dns_failsafe', () => {
 	const cases = {
 		stopped: '已停止',
@@ -489,7 +558,7 @@ test('scenario 9: static view checks — model only, stop button negative and co
 
 	/* 5s poll, service via ap.call, notification on failure */
 	assert.match(src, /this\.startPolling\(this\.interval\)/);
-	assert.equal(loadView().readInterval(), 5000, 'default remains the original 5s poll');
+	assert.equal(loadView().readInterval(), 15000, 'default is 15s');
 	assert.match(src, /ap\.call\('service', \{ action: action \}\)/);
 	assert.match(src, /ui\.addNotification\(/);
 });
@@ -605,10 +674,12 @@ test('T8.12c scenario 1b: first sample, nulls, resets, device and clock changes 
 test('T8.12c scenario 2: refresh options and storage parsing including exceptions and Off', () => {
 	const model = dashboardModel();
 	assert.deepEqual(model.refresh_options(), [
-		{ value: '2', text: '2 秒' }, { value: '5', text: '5 秒（默认）' },
-		{ value: '10', text: '10 秒' }, { value: '30', text: '30 秒' }, { value: '0', text: '关闭' }
+		{ value: '5', text: '5 秒' }, { value: '10', text: '10 秒' },
+		{ value: '15', text: '15 秒（默认）' }, { value: '30', text: '30 秒' },
+		{ value: '60', text: '60 秒' }, { value: '0', text: '关闭' }
 	]);
-	for (const value of [ '2', '5', '10', '30', '0' ]) {
+	assert.equal(model.refresh_options(2000)[0].value, '2', 'legacy 2s remains displayable');
+	for (const value of [ '2', '5', '10', '15', '30', '60', '0' ]) {
 		const page = loadView({ window: { localStorage: { getItem: (key) => {
 			assert.equal(key, 'aether-proxy.refresh');
 			return value;
@@ -616,7 +687,7 @@ test('T8.12c scenario 2: refresh options and storage parsing including exception
 		assert.equal(page.readInterval(), Number(value) * 1000);
 	}
 	for (const value of [ null, '', '7', '5000', '05', 'false' ])
-		assert.equal(model.refresh_interval(value), 5000);
+		assert.equal(model.refresh_interval(value), 15000);
 	const saved = console.warn;
 	const warnings = [];
 	console.warn = (...args) => warnings.push(args);
@@ -625,7 +696,7 @@ test('T8.12c scenario 2: refresh options and storage parsing including exception
 			getItem: () => { throw new Error('blocked'); },
 			setItem: () => { throw new Error('blocked'); }
 		} } });
-		assert.equal(page.readInterval(), 5000);
+		assert.equal(page.readInterval(), 15000);
 		page.setInterval('0');
 		assert.equal(warnings.length, 2, 'storage failures are reported, not swallowed');
 		assert.equal(page.poller, null);
@@ -681,7 +752,7 @@ test('T8.12c scenario 4a: render, sequential serialized refresh, interval replac
 	await page.componentRequest;
 	assert.ok(calls.indexOf('stats') > calls.indexOf('status'));
 	assert.equal(findTag(root, 'h2').textContent, '以太跃迁');
-	assert.equal(polls[0].ms, 5000);
+	assert.equal(polls[0].ms, 15000);
 	const selects = findAll(root, 'select');
 	selects[0].attrs.change({ target: { value: '10' } });
 	assert.equal(polls[0].stopped, true);

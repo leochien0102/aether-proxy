@@ -635,18 +635,20 @@ return baseclass.extend({
 			destructive: false
 		};
 	},
-	refresh_options: function() {
+	refresh_options: function(interval) {
 		return [
-			{ value: '2', text: _('2 seconds', 'aether-proxy') },
-			{ value: '5', text: _('5 seconds (default)', 'aether-proxy') },
+			...(interval === 2000 ? [{ value: '2', text: _('2 seconds', 'aether-proxy') }] : []),
+			{ value: '5', text: _('5 seconds', 'aether-proxy') },
 			{ value: '10', text: _('10 seconds', 'aether-proxy') },
+			{ value: '15', text: _('15 seconds (default)', 'aether-proxy') },
 			{ value: '30', text: _('30 seconds', 'aether-proxy') },
+			{ value: '60', text: _('60 seconds', 'aether-proxy') },
 			{ value: '0', text: _('Off', 'aether-proxy') }
 		];
 	},
 
 	refresh_interval: function(value) {
-		return [ '2', '5', '10', '30', '0' ].includes(value) ? Number(value) * 1000 : 5000;
+		return [ '2', '5', '10', '15', '30', '60', '0' ].includes(value) ? Number(value) * 1000 : 15000;
 	},
 
 	traffic: function(previous, current) {

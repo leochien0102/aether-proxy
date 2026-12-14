@@ -2287,8 +2287,16 @@ msgid "2 seconds"
 msgstr "2 秒"
 
 msgctxt "aether-proxy"
-msgid "5 seconds (default)"
-msgstr "5 秒（默认）"
+msgid "5 seconds"
+msgstr "5 秒"
+
+msgctxt "aether-proxy"
+msgid "15 seconds (default)"
+msgstr "15 秒（默认）"
+
+msgctxt "aether-proxy"
+msgid "60 seconds"
+msgstr "60 秒"
 
 msgctxt "aether-proxy"
 msgid "10 seconds"

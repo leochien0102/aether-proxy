@@ -120,7 +120,8 @@ for (var method in METHODS)
 	decls[method] = rpc.declare({
 		object: 'aetherproxy',
 		method: method,
-		params: METHODS[method]
+		params: METHODS[method],
+		nobatch: method === 'status' || method === 'stats'
 	});
 
 /* In-flight counter and FIFO queue for the ≤2 concurrent calls rule. Module
@@ -157,7 +158,7 @@ function pump() {
 		}
 		queue.shift();
 		entry.release?.();
-		entry.lifetime = entry.release = null;
+		entry.release = null;
 
 		inflight++;
 		invoke(entry);
@@ -210,14 +211,23 @@ function invoke(entry) {
 		});
 	}, timeout_s * 1000);
 
-	try {
-		Promise.resolve(fn.apply(null, entry.args)).then(finish, function(e) {
-			finish({ ok: false, code: 'RPC_FAILED', detail: error_text(e) });
-		});
-	}
-	catch (e) {
-		finish({ ok: false, code: 'RPC_FAILED', detail: error_text(e) });
-	}
+	/* Keep the slot and original deadline across one malformed-read retry. */
+	var attempt = function(retried) {
+		try {
+			Promise.resolve(fn.apply(null, entry.args)).then(finish, failed);
+		}
+		catch (e) { failed(e); }
+		function failed(e) {
+			var read = entry.method === 'status' || entry.method === 'stats';
+			var malformed = e?.name === 'SyntaxError'
+				|| error_text(e) === 'RPC call to aetherproxy/' + entry.method + ' returned invalid message frame';
+			if (!settled && read && malformed && !retried && (!entry.lifetime || entry.lifetime.active()))
+				attempt(true);
+			else
+				finish({ ok: false, code: 'RPC_FAILED', detail: error_text(e) });
+		}
+	};
+	attempt(false);
 }
 
 /* Call one of the rpcd plugin methods (docs/10 「rpcd 插件」) and resolve

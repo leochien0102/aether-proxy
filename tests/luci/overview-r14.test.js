@@ -99,10 +99,27 @@ async function livePage(options = {}) {
 	return h;
 }
 
+test('overview config: initial snapshot avoids unload; slow manual sync does not block stats', async () => {
+	const h = await livePage();
+	assert.deepEqual(h.order.filter(op => op === 'load' || op === 'unload'), ['load']);
+	let release;
+	h.beforeLoad = () => new Promise(resolve => { release = resolve; });
+	h.order.length = 0;
+	const request = h.page.fetchRefresh();
+	for (let i = 0; i < 12; i++) await Promise.resolve();
+	assert.ok(h.order.includes('stats'), 'stats is dispatched while config load is pending');
+	assert.ok(release);
+	assert.equal(h.page.fetchRefresh(), request, 'manual reentry stays serialized');
+	release(); await request;
+	assert.equal(h.order.filter(op => op === 'unload').length, 1);
+});
+
 for (const interval of ['5', '0']) {
 	const name = interval === '0' ? 'manual' : 'automatic';
 	test(`T10.48 scenario 1: ${name} refresh synchronizes external enable and disable`,
-		async () => {
+		async (t) => {
+		let now = 100000;
+		t.mock.method(Date, 'now', () => now);
 		const h = await livePage({ interval });
 		assert.ok(h.page.vm.disabled_notice);
 		assert.equal(h.controls().enable.checked, false);
@@ -111,8 +128,14 @@ for (const interval of ['5', '0']) {
 		h.order.length = 0;
 		if (interval === '0')
 			await all(h.root, 'button').find(button => button.textContent === '刷新').attrs.click();
-		else
+		else {
+			now += 59999;
 			await h.polls[0].fn();
+			assert.ok(h.page.vm.disabled_notice, 'automatic config read waits for 60s');
+			assert.ok(!h.order.includes('unload'));
+			now++;
+			await h.polls[0].fn();
+		}
 		await Promise.all([h.page.versionRequest, h.page.componentRequest]);
 		assert.equal(h.page.vm.disabled_notice, null);
 		assert.equal(h.controls().enable.checked, true);

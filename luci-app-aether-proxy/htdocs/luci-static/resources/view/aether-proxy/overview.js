@@ -409,8 +409,13 @@ return view.extend({
 		return true;
 	},
 
-	refreshConfig: function(read, was_switching) {
+	refreshConfig: function(read, was_switching, force = true) {
 		const lifetime = this.lifetime;
+		if (this.configRequest)
+			return this.configRequest;
+		const now = Date.now();
+		if (!force && this.configReadAt != null && now >= this.configReadAt && now - this.configReadAt < 60000)
+			return Promise.resolve();
 		/* A newly mismatched status can be an external change, not our pending
 		   switch. Only an already-known, still-pending switch blocks the read. */
 		if (!this.isActive() || this.enabling || this.switching || (was_switching && this.vm?.switch_busy))
@@ -424,6 +429,7 @@ return view.extend({
 		}).then((data) => {
 			if (!this.isActive(lifetime) || read !== this.acceptedRead || this.enabling || this.switching)
 				return;
+			this.configReadAt = Date.now();
 			const unchanged = this.currentNode === data.node && this.currentMode === data.mode
 				&& (this.currentPortScope || 'all') === (data.port_scope || 'all')
 				&& this.enabled === data.enabled && this.heatmapCfg === data.heatmap
@@ -463,11 +469,14 @@ return view.extend({
 
 	/* Manual refresh, service actions and replacement pollers share the same
 	   promise: ap.poll alone cannot serialize these independent entry points. */
-	fetchRefresh: function() {
+	fetchRefresh: function(forceConfig = true) {
 		if (!this.isActive())
 			return Promise.resolve();
-		if (this.refreshing)
+		if (this.refreshing) {
+			this.forceConfig ||= forceConfig && !this.configRequest;
 			return this.refreshing;
+		}
+		this.forceConfig = forceConfig;
 		const lifetime = this.lifetime;
 		const read = this.nextStatusRead();
 		this.refreshing = ap.call('status', undefined, lifetime).then((reply) => {
@@ -477,10 +486,13 @@ return view.extend({
 			/* Status controls update before the slower stats/events reads. */
 			if (!this.acceptStatus(reply, read))
 				return;
-			return this.refreshConfig(read, was_switching).then(() => {
-				if (this.isActive(lifetime))
-					return ap.call('stats', undefined, lifetime);
-			}).then((stats) => {
+			const syncConfig = this.forceConfig;
+			this.forceConfig = false;
+			return Promise.all([
+				this.refreshConfig(read, was_switching, syncConfig),
+				ap.call('stats', undefined, lifetime)
+			]).then((results) => {
+				const stats = results[1];
 				if (!this.isActive(lifetime))
 					return;
 				this.updateTraffic(stats);
@@ -511,6 +523,12 @@ return view.extend({
 		}).then(() => {
 			if (this.isActive(lifetime))
 				return this.loadHeatmap();
+		}).then(() => {
+			/* A manual refresh joining a stats/history read still requests config sync. */
+			if (this.isActive(lifetime) && this.forceConfig) {
+				this.forceConfig = false;
+				return this.refreshConfig(this.acceptedRead, this.vm?.switch_busy, true);
+			}
 		}).finally(() => {
 			if (lifetime === this.lifetime)
 				this.refreshing = null;
@@ -810,7 +828,7 @@ return view.extend({
 			this.poller.stop();
 		this.interval = interval;
 		this.poller = this.isActive() && !this.initialReading && interval
-			? ap.poll(() => this.fetchRefresh(), interval, this.lifetime) : null;
+			? ap.poll(() => this.fetchRefresh(false), interval, this.lifetime) : null;
 	},
 
 	handleNode: async function(node, mode, port_scope) {
@@ -1242,7 +1260,7 @@ return view.extend({
 
 	titleLine: function(interval) {
 		const select = E('select', { change: (ev) => this.setInterval(ev.target.value) },
-			model.refresh_options().map((option) => E('option', {
+			model.refresh_options(interval).map((option) => E('option', {
 				value: option.value, selected: Number(option.value) * 1000 === interval ? 'selected' : null
 			}, [ option.text ])));
 		return E('div', {
@@ -1535,6 +1553,7 @@ return view.extend({
 		this.currentPortScope = data.port_scope || 'all';
 		this.enabled = data.enabled;
 		this.initialReading = true;
+		this.configReadAt = Date.now();
 
 		/* The raw UCI switch gates both the split layout and history reads.
 		   Controls and a neutral grid are mounted before asynchronous history. */
@@ -1588,7 +1607,7 @@ return view.extend({
 		const lifetime = this.lifetime;
 		this.initialRequest = Promise.resolve().then(() => {
 			if (this.isActive(lifetime))
-				return this.fetchRefresh();
+				return this.fetchRefresh(false);
 		});
 		this.loadVersion();
 		this.loadComponents();

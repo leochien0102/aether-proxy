@@ -277,7 +277,7 @@ for (const page of ['overview', 'logs']) {
 		h.window.emit('pagehide', { persisted: true });
 		h.window.emit('pageshow', { persisted: true });
 		assert.equal(h.view.isActive(), true, 'BFCache restore is not permanent disposal');
-		await h.tick(5000);
+		await h.tick(page === 'overview' ? 15000 : 5000);
 		assert.equal(count(), 2);
 		h.window.emit('pagehide', { persisted: false });
 		assert.equal(h.view.isActive(), false);
@@ -299,7 +299,7 @@ test('overview: BFCache restore preserves queued first-screen reads and starts n
 	slow.resolve({ ok: true, state: 'stopped' }); await flush();
 	assert.equal(settled, 2);
 	assert.deepEqual(h.rpc.calls.slice(0, 4).map(call => call.method), ['probe_sites', 'status', 'version', 'components']);
-	await h.tick(5000);
+	await h.tick(15000);
 	assert.equal(h.rpc.calls.filter(call => call.method === 'status').length, 2);
 	h.leave();
 });
@@ -325,6 +325,8 @@ for (const page of ['overview', 'logs']) {
 	test(`${page}: real FIFO cancels a queued ordinary poll without waiting for RPC timeout`, async t => {
 		const h = harness(t, page, () => ({ ok: true, state: 'stopped', events: [] }), true);
 		h.mount(); await h.tick(0); await flush();
+		if (page === 'overview')
+			h.view.setInterval('5'); // Keep blockers below their 15s hard deadline.
 		const slow = deferred();
 		h.rpc.setHandler(() => slow.promise);
 		const blockers = [h.ap.call('version'), h.ap.call('components')];
