@@ -398,7 +398,7 @@ return view.extend({
 				return node;
 			});
 		};
-		return map.render().then(node => {
+		return ap.render_form(map).then(node => {
 			const root = E('div', { class: 'aether-updates' }, [ node, this.inventory, history, E('style', {}, `
 .aether-updates #cbi-aetherproxy-update-data_period { display:flex!important;flex-direction:row!important;align-items:center;gap:.5rem }
 .aether-updates #cbi-aetherproxy-update-data_period > label,

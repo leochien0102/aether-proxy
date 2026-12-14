@@ -175,7 +175,7 @@ function loadModule(file, modules, env) {
 			return {};
 		/* Page harnesses keep their RPC/UI doubles, but exercise the shipped
 		 * config helper against their own UCI double (not a success-only stub). */
-		const shared = ['load_config', 'section', 'section_actions', 'form_section', 'hint_icon',
+		const shared = ['load_config', 'render_form', 'section', 'section_actions', 'form_section', 'hint_icon',
 			'input_action', 'field_actions', 'text_actions', 'clear_input', 'wide_input', 'view_lifetime'];
 		if (r.name == 'aether-proxy.common' && shared.some(method => !modules[r.name]?.[method])) {
 			modules[r.name] ??= {};

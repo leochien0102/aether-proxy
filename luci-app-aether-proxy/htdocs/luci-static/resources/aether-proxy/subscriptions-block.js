@@ -880,7 +880,7 @@ return baseclass.extend({
 		ap.text_actions(s, form);
 		form_defaults.section(s);
 		requiredOptions(s, model.required_fields);
-		return m.render().then(content => {
+		return ap.render_form(m).then(content => {
 			dom.content(self.root, [content, self.failoverStyle]);
 			self.show_results();
 		});

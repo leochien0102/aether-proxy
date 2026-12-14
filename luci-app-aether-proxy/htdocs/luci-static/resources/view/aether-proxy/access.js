@@ -64,7 +64,7 @@ return view.extend({
 	render: function(data) {
 		this.candidates = model.mac_candidates(data[1]);
 		this.map = this.buildMap();
-		return this.map.render();
+		return ap.render_form(this.map);
 	},
 
 	unlistedPolicy: function() {

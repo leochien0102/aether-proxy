@@ -258,7 +258,7 @@ return view.extend({
 			'click': ui.createHandlerFn(self, 'handleAddNode')
 		}, _('Add node', 'aether-proxy'));
 
-		const mapNodePromise = this.buildMap().render();
+		const mapNodePromise = ap.render_form(this.buildMap());
 
 		return mapNodePromise.then(function(mapNode) {
 			self.updateSelection();

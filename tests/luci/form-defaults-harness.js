@@ -39,7 +39,7 @@ function configData(explicit) {
 	return data;
 }
 
-function formDouble(uci, options, sections) {
+function formDouble(uci, options, sections, onMap) {
 	const form = { ...types };
 	class Section {
 		constructor(map, name) { this.map = map; this.name = name; this.children = []; sections.push(this); }
@@ -59,7 +59,10 @@ function formDouble(uci, options, sections) {
 	form.NamedSection = Section;
 	form.GridSection = Section;
 	form.Map = class {
-		constructor(config) { this.config = config; this.data = uci; this.children = []; }
+		constructor(config) {
+			this.config = config; this.data = uci; this.children = [];
+			onMap?.(this);
+		}
 		section(kind, name) { const s = new kind(this, name); this.children.push(s); return s; }
 		lookupOption(field) { return this.children.flatMap(s => s.children).filter(o => o.option == field); }
 		parse() { return Promise.all(this.children.flatMap(s => s.children
@@ -195,15 +198,23 @@ async function renderPage(page, explicit = false, adapter, fixture = {}) {
 		set: (...args) => calls.push(['set', ...args]),
 		unset: (...args) => calls.push(['unset', ...args])
 	};
-	const form = formDouble(uci, options, sections);
-	const env = { window: { setTimeout() {} }, document: {} };
+	const form = formDouble(uci, options, sections, fixture.onMap);
+	const env = { window: { setTimeout() {} }, document: {}, ...fixture.env };
 	const modules = pageModules(form, uci, env, adapter, fixture.status ??
 		{ explicit_lan: { interface: 'lan', addresses: ['192.0.2.1'] } });
+	Object.assign(modules['aether-proxy.common'], fixture.common);
 	const view = loadModule(path.join(RES, page == 'subscriptions' ? 'aether-proxy/subscriptions-block.js'
 		: 'view/aether-proxy/' + page + '.js'), modules, env);
 	if (page === 'advanced')
 		await view.load();
-	await declarePage(view, page);
+	if (fixture.renderInitial && page === 'access')
+		await view.render([null, {}]);
+	else if (fixture.renderInitial && page === 'nodes') {
+		view.selectedNodes = new Set();
+		await view.buildPage();
+	}
+	else
+		await declarePage(view, page);
 	initialInputs(options, data);
 	const parse = async () => {
 		if (page === 'advanced')

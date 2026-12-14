@@ -188,7 +188,8 @@ function leave_document() {
 	return navigation_epoch;
 }
 
-var navigation = window?.navigation;
+var document_window = typeof window === 'undefined' ? null : window;
+var navigation = document_window?.navigation;
 if (navigation?.addEventListener) {
 	navigation.addEventListener('navigate', function(event) {
 		if (event.defaultPrevented || event.hashChange || event.destination?.sameDocument
@@ -208,14 +209,14 @@ if (navigation?.addEventListener) {
 else {
 	/* Compatibility only: Navigation API browsers keep their BFCache-friendly
 	   path free of a global beforeunload listener. Never cancel the event. */
-	window?.addEventListener?.('beforeunload', leave_document);
+	document_window?.addEventListener?.('beforeunload', leave_document);
 }
-window?.addEventListener?.('pagehide', function() {
+document_window?.addEventListener?.('pagehide', function() {
 	hidden_document = true;
 	leave_document();
 	clearTimeout(navigation_timer);
 });
-window?.addEventListener?.('pageshow', function() {
+document_window?.addEventListener?.('pageshow', function() {
 	hidden_document = false;
 	resume_document();
 });
@@ -234,6 +235,28 @@ function document_ready(lifetime) {
 		if (lifetime)
 			release = lifetime.add(wake);
 	});
+}
+
+/* Only explicit initial renders, never Map.save/reset or a form prototype.
+   Catch before LuCI.view forwards rejected renders to L.error's notification. */
+async function render_form(map) {
+	for (;;) {
+		await document_ready();
+		if (departing)
+			continue;
+		var epoch = navigation_epoch, node;
+		try { node = await map.render(); }
+		catch (error) {
+			while (departing)
+				await document_ready();
+			if (epoch !== navigation_epoch)
+				continue;
+			throw error;
+		}
+		while (departing)
+			await document_ready();
+		return node;
+	}
 }
 
 function error_text(e) {
@@ -625,6 +648,7 @@ var ap = baseclass.extend({
 
 	call: call,
 	load_config: load_config,
+	render_form: render_form,
 
 	hint_icon: function({ text, label, icon = 'ⓘ' }) {
 		const bubble = E('span', {

@@ -343,6 +343,6 @@ return view.extend({
 				}
 			});
 		};
-		return m.render();
+		return ap.render_form(m);
 	}
 });

@@ -253,7 +253,7 @@ return view.extend({
 					update.disabled = false;
 				}
 			}) }, _('Update now', 'aether-proxy'));
-		return map.render().then(node => {
+		return ap.render_form(map).then(node => {
 			const editors = LISTS.map(item => this.list_editor(item));
 			const panes = editors.map(editor => editor.node);
 			const root = E('div', {}, [ node, E('div', {}, panes), ap.section({
