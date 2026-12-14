@@ -67,10 +67,10 @@ fi
 
 # T8.3 (docs/10 "公共模块与菜单"): the version comes from the shared module,
 # pages never declare rpc themselves.
-if grep -q "require aether-proxy\.common as ap" "$VIEW" && grep -q "ap\.call('version')" "$VIEW"; then
-	ok "11. overview.js gets the version via ap.call('version')"
+if grep -q "require aether-proxy\.common as ap" "$VIEW" && grep -Fq "ap.call('version', undefined, lifetime)" "$VIEW"; then
+	ok "11. overview.js gets the version via ap.call('version', undefined, lifetime)"
 else
-	bad "11. overview.js gets the version via ap.call('version')" "no 'require aether-proxy.common as ap' / ap.call('version') in overview.js"
+	bad "11. overview.js gets the version via ap.call('version', undefined, lifetime)" "no 'require aether-proxy.common as ap' / ap.call('version', undefined, lifetime) in overview.js"
 fi
 
 if grep -q "rpc\.declare" "$VIEW"; then
