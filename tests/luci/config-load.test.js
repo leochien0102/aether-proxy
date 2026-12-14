@@ -97,15 +97,15 @@ test('config load: two concurrent views have bounded retries during persistent f
 	const results = await Promise.allSettled(views.map(v => v.load()));
 	assert.ok(results.every(r => r.status === 'rejected' && r.reason === error));
 	assert.equal(s.calls.filter(c => c === 'load').length, 4, 'each view gets at most two loads');
-	assert.equal(s.calls.filter(c => c === 'unload').length, 2);
-	assert.equal(s.requests(), 3, 'initial shared failure plus one fresh request per caller');
+	assert.equal(s.calls.filter(c => c === 'unload').length, 1);
+	assert.equal(s.requests(), 2, 'concurrent callers share the single recovery request');
 });
 
 test('config load: two concurrent views recover after their shared initial failure', async () => {
 	const s = setup([ first(), {}, {} ]);
 	await Promise.all([ page('rules', s.ap, s.uci).load(), page('logs', s.ap, s.uci).load() ]);
 	assert.equal(s.calls.filter(c => c === 'load').length, 4);
-	assert.equal(s.requests(), 3);
+	assert.equal(s.requests(), 2, 'a late rejection must not evict the successful recovery cache');
 });
 
 test('config load: all six view loads use the helper and preserve auxiliary work', async () => {

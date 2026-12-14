@@ -53,16 +53,41 @@ check_script_version();
 
 /* uci.load caches rejected promises too. Clear that cache before one retry;
    leave the second rejection untouched so persistent faults remain visible. */
-function load_config(lifetime) {
-	return document_read(function() {
-		var epoch = navigation_epoch;
-		return uci.load('aetherproxy').catch(function(error) {
-			if (departing || epoch !== navigation_epoch || (lifetime && !lifetime.active()))
+var config_generation = 0;
+async function load_config(lifetime) {
+	var retried = false;
+	for (;;) {
+		await document_ready(lifetime);
+		if (lifetime && !lifetime.active())
+			return;
+		if (departing)
+			continue;
+		var epoch = navigation_epoch, generation = config_generation, result;
+		try { result = await uci.load('aetherproxy'); }
+		catch (error) {
+			while (departing && (!lifetime || lifetime.active()))
+				await document_ready(lifetime);
+			if (lifetime && !lifetime.active())
+				throw error;
+			/* Recheck the current cache after navigation, not the old rejection.
+			   unload also deletes staged edits, so success must never reach it. */
+			if (generation !== config_generation) {
+				retried = true;
+				continue;
+			}
+			if (departing || epoch !== navigation_epoch)
+				continue;
+			if (retried)
 				throw error;
 			uci.unload('aetherproxy');
-			return uci.load('aetherproxy');
-		});
-	}, lifetime, function() { uci.unload('aetherproxy'); });
+			config_generation++;
+			retried = true;
+			continue;
+		}
+		while (departing && (!lifetime || lifetime.active()))
+			await document_ready(lifetime);
+		return result;
+	}
 }
 
 /* docs/10 「rpcd 插件」: all ubus methods of the aetherproxy object with
@@ -209,30 +234,6 @@ function document_ready(lifetime) {
 		if (lifetime)
 			release = lifetime.add(wake);
 	});
-}
-
-/* UCI is plugin-owned here, not a wrapper around framework uci.changes/save. */
-async function document_read(read, lifetime, invalidate) {
-	for (;;) {
-		await document_ready(lifetime);
-		if (lifetime && !lifetime.active())
-			return;
-		if (departing)
-			continue;
-		var epoch = navigation_epoch, result, error, failed = false;
-		try { result = await read(); }
-		catch (e) { error = e; failed = true; }
-		if (departing || epoch !== navigation_epoch) {
-			await document_ready(lifetime);
-			if (lifetime && !lifetime.active())
-				return;
-			invalidate();
-			continue;
-		}
-		if (failed)
-			throw error;
-		return result;
-	}
 }
 
 function error_text(e) {

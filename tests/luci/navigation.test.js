@@ -202,18 +202,97 @@ test('a later preventDefault and superseded abort cannot leave config stuck or r
 	assert.equal((await ap.call('version')).ok, true);
 });
 
+for (const restored of [false, true]) {
+	test(`successful config across ${restored ? 'BFCache' : 'cancelled navigation'} preserves unsaved edits`, async t => {
+		const { ap, uci, navigate, window } = setup(t);
+		const pending = deferred();
+		const state = { values: { main: { enabled: '0' } }, creates: {}, changes: {}, deletes: {} };
+		let loads = 0, unloads = 0, delivered;
+		uci.load = () => { loads++; return pending.promise; };
+		// Real LuCI unload discards all three kinds of staged session edits.
+		uci.unload = () => {
+			unloads++;
+			for (const key of Object.keys(state)) state[key] = {};
+		};
+		const request = ap.load_config().then(value => { delivered = value; });
+		await flush();
+		const nav = navigate();
+		if (restored) window.emit('pagehide', { persisted: true });
+		pending.resolve(['aetherproxy']);
+		await flush();
+		assert.equal(delivered, undefined, 'successful delivery waits for the document');
+		state.creates.new_node = { protocol: 'trojan' };
+		state.changes.main = { enabled: '1' };
+		state.deletes.old_node = true;
+		const edits = structuredClone(state);
+		if (restored) window.emit('pageshow', { persisted: true });
+		else nav.abort();
+		await request;
+		assert.deepEqual(delivered, ['aetherproxy']);
+		assert.equal(unloads, 0);
+		assert.equal(loads, 1, 'successful cache is reused, not reloaded');
+		assert.deepEqual(state, edits);
+	});
+}
+
+test('a navigation-delayed rejection cannot unload a newer successful cache or its staged edits', async t => {
+	const { ap, uci, navigate } = setup(t);
+	const old = deferred();
+	let cached = old.promise, unloads = 0;
+	const changes = { main: { node: 'edited-node' } };
+	uci.load = () => cached;
+	uci.unload = () => { unloads++; delete changes.main; };
+	const request = ap.load_config();
+	await flush();
+	const nav = navigate();
+	old.reject(new Error('navigation aborted old load'));
+	await flush();
+	cached = Promise.resolve(['aetherproxy']);
+	nav.abort();
+	assert.deepEqual(await request, ['aetherproxy']);
+	assert.equal(unloads, 0);
+	assert.deepEqual(changes, { main: { node: 'edited-node' } });
+});
+
+test('concurrent navigation failures share recovery instead of unloading its newer successful cache', async t => {
+	const { ap, uci, navigate } = setup(t);
+	const old = deferred();
+	let cached = old.promise, unloads = 0;
+	const changes = {};
+	uci.load = () => {
+		if (!cached) {
+			cached = Promise.resolve(['aetherproxy']);
+			changes.main = { mode: 'new draft' };
+		}
+		return cached;
+	};
+	uci.unload = () => { unloads++; cached = undefined; delete changes.main; };
+	const requests = [ap.load_config(), ap.load_config()];
+	await flush();
+	const nav = navigate();
+	old.reject(new Error('aborted'));
+	await flush();
+	nav.abort();
+	await Promise.all(requests);
+	assert.equal(unloads, 1, 'only the confirmed rejected cache is discarded');
+	assert.deepEqual(changes, { main: { mode: 'new draft' } });
+	await ap.load_config();
+	assert.deepEqual(changes, { main: { mode: 'new draft' } });
+	assert.equal(unloads, 1);
+});
+
 test('plugin config holds and invalidates a navigation-aborted cached load, without touching framework calls', async t => {
 	const { ap, uci, navigate } = setup(t);
-	const pending = deferred(); let loads = 0, unloads = 0;
-	uci.load = () => ++loads === 1 ? pending.promise : Promise.resolve('fresh');
-	uci.unload = () => { unloads++; };
+	const pending = deferred(); let requests = 0, unloads = 0, cached;
+	uci.load = () => cached ??= ++requests === 1 ? pending.promise : Promise.resolve('fresh');
+	uci.unload = () => { unloads++; cached = undefined; };
 	let delivered;
 	const request = ap.load_config().then(value => { delivered = value; });
 	await flush(); const nav = navigate();
 	pending.reject(new Error('No related RPC reply'));
 	await flush();
 	assert.equal(delivered, undefined);
-	assert.equal(loads, 1, 'no cache retry while departing');
+	assert.equal(requests, 1, 'no cache retry while departing');
 	nav.abort(); await request;
 	assert.equal(delivered, 'fresh');
 	assert.equal(unloads, 1);
