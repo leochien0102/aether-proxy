@@ -19,7 +19,7 @@
 
 ## 七页轻量入口与受控模块加载（T16.144）
 
-七页 `overview / nodes / access / rules / advanced / updates / logs` 的路由与业务源码保持原样。包的 `Build/Prepare/luci-app-aether-proxy` 在版本盖章后运行 `tools/build-pages.py`：从准备目录的原视图生成 `aether-proxy/<page>-page.js` 控制器和原路径的轻量入口。控制器只用 `baseclass` 承载原页面对象，不启动第二个 `view` 生命周期；入口始终在同一个 view 实例上执行原 load、render 和辅助方法，保留原生默认按钮、自定义 save/apply/reset 和显式 null。翻译域、表单、未保存编辑与既有 SPA 轮询生命周期不变。入口按 view 实例缓存一次初始化（含失败），并发首次调用共用模块请求和监听安装；每次业务 `load(...args)` 仍各执行一次，并完整透传参数与原 view 的 `this`。初始化后直接返回业务调用的原始返回值，不再重挂监听、请求模块或覆盖已有辅助方法。`render(...args)` 同样完整透传，即使 LuCI 在初始化前已绑定该入口方法也保持有效。
+七页 `overview / nodes / access / rules / advanced / updates / logs` 的路由与业务源码保持原样。包的 `Build/Prepare/luci-app-aether-proxy` 在版本盖章后运行 `tools/build-pages.py`：从准备目录的原视图生成 `aether-proxy/<page>-page.js` 控制器和原路径的轻量入口。控制器只用 `baseclass` 承载原页面对象，不启动第二个 `view` 生命周期；入口始终在同一个 view 实例上执行原 load、render 和辅助方法，保留原生默认按钮、自定义 save/apply/reset 和显式 null。翻译域、表单、未保存编辑与既有 SPA 轮询生命周期不变。入口按 view 实例缓存一次初始化（含失败），并发首次调用共用模块请求和监听安装；每次业务 `load(...args)` 仍各执行一次，并完整透传参数与原 view 的 `this`。初始化后直接返回业务调用的原始返回值，不再重挂监听、请求模块或覆盖已有辅助方法。`render(...args)` 同样完整透传，即使 LuCI 在初始化前已绑定该入口方法也保持有效。概览页业务 `load(lifetime)` 单独识别 LuCI 冷启动 Promise 传入的原生 `luci-loaded` Event，将其作为无 lifetime 的首次加载；后续合法 lifetime 仍原样传给公共层，入口不筛除参数，其他事件或形似事件的无效对象也不静默放行。源码视图与生成入口均以真实 `common.load_config()` 回归冷启动、无参热启动及有效/失效 lifetime，旧实现两条冷启动回归均实跑报 `lifetime.active is not a function`。
 
 - 七个入口内联同一份 `tools/page-entry.js`，只有框架 `view` 是静态依赖；安装导航监听后才并行请求控制器及完整插件依赖闭包。共享加载代码不产生额外的未保护模块请求，不修改全局 LuCI、主题或请求层。
 - 真正离页时只延迟 `XHR request aborted by browser` 的拒绝；留页时同样的错误立即可见，其他真实错误即使离页也照常拒绝。不重试 LuCI 已缓存的模块拒绝，不返回成功的空页面。导航取消、preventDefault、十秒未确认离开后恢复原始拒绝；pagehide 后冻结至 pageshow。成功模块只延迟交付，不重载或重放业务 load。

@@ -107,6 +107,9 @@ return view.extend({
 	},
 
 	load: function(lifetime) {
+		/* LuCI's cold-start promise passes the luci-loaded Event to load(). */
+		if (lifetime?.type === 'luci-loaded' && lifetime instanceof window.Event)
+			lifetime = undefined;
 		return ap.load_config(lifetime).then(function() {
 			const labels = {};
 			uci.sections('aetherproxy', 'node', function(s) {

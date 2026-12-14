@@ -113,12 +113,55 @@ test('concurrent entry loads share initialization but each call reaches the busi
 	assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
 	assert.deepEqual(calls, ['first', 'second']);
 });
-function realPage(name, modules, window) {
-	const text = fs.readFileSync(path.join(resources, 'aether-proxy', name + '-page.js'), 'utf8');
+function realPage(name, modules, window, prepared = true) {
+	const file = prepared ? path.join(resources, 'aether-proxy', name + '-page.js')
+		: path.join(source, 'view/aether-proxy', name + '.js');
+	const text = fs.readFileSync(file, 'utf8');
 	const dependencies = scanRequires(text);
-	return new Function('window', 'document', 'L', ...dependencies.map(dep => dep.as), text)(
-		window, {}, {}, ...dependencies.map(dep => dep.name === 'baseclass'
-			? { extend: object => object } : modules[dep.name] || {})).page;
+	const exported = new Function('window', 'document', 'L', ...dependencies.map(dep => dep.as), text)(
+		window, {}, {}, ...dependencies.map(dep => ['baseclass', 'view'].includes(dep.name)
+			? { extend: object => object } : modules[dep.name] || {}));
+	return prepared ? exported.page : exported;
+}
+for (const prepared of [false, true]) {
+	test(`real overview cold start: luci-loaded Event is not a lifetime (${prepared ? 'generated entry' : 'source view'})`, async () => {
+		const h = harness('overview');
+		h.window.Event = Event;
+		const document = new Target();
+		let reads = 0;
+		const uci = { load() { reads++; return Promise.resolve(); }, unload() {}, sections() {}, get() {} };
+		const ap = loadModule(path.join(source, 'aether-proxy/common.js'), {
+			baseclass: { extend: object => object }, rpc: { declare: () => () => {} }, ui: {}, uci
+		}, { window: h.window, document });
+		const received = [];
+		const loadConfig = ap.load_config;
+		ap.load_config = function(lifetime) { received.push(lifetime); return loadConfig.call(this, lifetime); };
+		const page = realPage('overview', { uci, 'aether-proxy.common': ap }, h.window, prepared);
+		const entry = prepared ? h.entry : page;
+		// LuCI.view.__init__ when !L.loaded: Promise resolution passes the native Event to load.
+		const loading = new Promise(resolve => document.addEventListener('luci-loaded', resolve, { once: true }))
+			.then(entry.load.bind(entry));
+		loading.catch(() => {}); // Keep the expected old-code rejection observed until the assertion below.
+		document.emit('luci-loaded');
+		await tick();
+		if (prepared) h.finish(page);
+		assert.equal((await loading).mode, 'bypass_cn');
+		assert.equal(received[0], undefined);
+		assert.equal(reads, 1);
+		const active = { type: 'luci-loaded', active: () => true };
+		await entry.load(active);
+		assert.equal(received.at(-1), active, 'a legitimate lifetime is never normalized');
+		assert.equal(reads, 2);
+		const inactive = { active: () => false };
+		await entry.load(inactive);
+		assert.equal(received.at(-1), inactive);
+		assert.equal(reads, 2, 'inactive lifetime still fences the UCI read');
+		await entry.load();
+		assert.equal(reads, 3, 'warm start with no argument remains valid');
+		for (const other of [new Event('click'), { type: 'luci-loaded' }])
+			await assert.rejects(entry.load(other), /active is not a function/,
+				'only the native framework event is normalized, not arbitrary invalid arguments');
+	});
 }
 test('real overview entry: switch and periodic config callbacks retain lifetime without reinitializing', async () => {
 	const h = harness('overview');
