@@ -45,12 +45,17 @@ async function loadPage() {
 }
 
 return view.extend({
-	async load() {
-		this.page = await loadPage();
-		/* Keep native defaults, custom handlers (including null), and one view identity. */
-		for (const key of Object.keys(this.page))
-			if (key !== 'load' && key !== 'render') this[key] = this.page[key];
-		return this.page.load?.call(this);
+	load(...args) {
+		if (this.page)
+			return this.page.load?.apply(this, args);
+		this.pageReady ??= loadPage().then(page => {
+			/* Install handlers once; later business reloads must preserve view edits. */
+			for (const key of Object.keys(page))
+				if (key !== 'load' && key !== 'render') this[key] = page[key];
+			this.page = page;
+			return page;
+		});
+		return this.pageReady.then(page => page.load?.apply(this, args));
 	},
-	render(data) { return this.page.render.call(this, data); }
+	render(...args) { return this.page.render.apply(this, args); }
 });

@@ -26,6 +26,10 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 class Target extends EventTarget {
+	addEventListener(type, listener, options) {
+		(this.registrations ??= []).push(type);
+		return super.addEventListener(type, listener, options);
+	}
 	emit(type, detail = {}) {
 		const event = new Event(type, { cancelable: true });
 		Object.assign(event, detail);
@@ -56,6 +60,120 @@ function harness(name = 'nodes', navigation = true) {
 		finish(page) { waiting.forEach((request, i) => request.resolve(i ? {} : { page })); }
 	};
 }
+test('entry initializes once: all arguments, receiver, return identities and edited methods survive reload', async () => {
+	for (const name of pages) {
+		const h = harness(name);
+		const args = [{ active: () => true }, {}, 'extra'];
+		const result = Promise.resolve({});
+		let calls = 0;
+		const page = {
+			load(...received) {
+				assert.equal(this, h.entry);
+				assert.deepEqual(received, args);
+				calls++;
+				return result;
+			},
+			render(...received) {
+				assert.equal(this, h.entry);
+				assert.deepEqual(received, args);
+				return result;
+			},
+			helper() {}
+		};
+		// LuCI may bind render before asynchronous load finishes.
+		const boundRender = h.entry.render.bind(h.entry);
+		const loading = h.entry.load(...args);
+		h.finish(page);
+		assert.equal(await loading, await result);
+		const requests = h.requests.length;
+		const listeners = [h.window.registrations.length, h.window.navigation.registrations.length];
+		const editedHelper = h.entry.helper = () => 'unsaved';
+		const reloaded = h.entry.load(...args);
+		assert.equal(h.requests.length, requests, name + ': no second module wave');
+		assert.deepEqual([h.window.registrations.length, h.window.navigation.registrations.length], listeners,
+			'no second navigation guard');
+		assert.equal(reloaded, result, 'subsequent load returns the original promise');
+		assert.equal(h.entry.helper, editedHelper);
+		assert.equal(boundRender(...args), result);
+		assert.equal(h.entry.render(...args), result);
+		assert.equal(calls, 2);
+		const error = new Error('business failure');
+		page.load = function() { assert.equal(this, h.entry); throw error; };
+		assert.throws(() => h.entry.load(...args), actual => actual === error);
+	}
+});
+test('concurrent entry loads share initialization but each call reaches the business load', async () => {
+	const h = harness();
+	const calls = [];
+	const first = h.entry.load('first');
+	const requests = h.requests.length;
+	const second = h.entry.load('second');
+	assert.equal(h.requests.length, requests, 'only one initialization wave');
+	h.finish({ load(value) { calls.push(value); return value; } });
+	assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
+	assert.deepEqual(calls, ['first', 'second']);
+});
+function realPage(name, modules, window) {
+	const text = fs.readFileSync(path.join(resources, 'aether-proxy', name + '-page.js'), 'utf8');
+	const dependencies = scanRequires(text);
+	return new Function('window', 'document', 'L', ...dependencies.map(dep => dep.as), text)(
+		window, {}, {}, ...dependencies.map(dep => dep.name === 'baseclass'
+			? { extend: object => object } : modules[dep.name] || {})).page;
+}
+test('real overview entry: switch and periodic config callbacks retain lifetime without reinitializing', async () => {
+	const h = harness('overview');
+	const lifetimes = [];
+	const lifetime = { active: () => true };
+	const page = realPage('overview', {
+		uci: { unload() {}, sections() {}, get() {} },
+		'aether-proxy.common': { load_config(value) { lifetimes.push(value); return Promise.resolve(); } }
+	}, h.window);
+	const loading = h.entry.load(lifetime);
+	h.finish(page);
+	await loading;
+	const requests = h.requests.length;
+	h.entry.lifetime = lifetime;
+	const switching = h.entry.readSwitchConfig();
+	assert.equal(h.requests.length, requests, 'switch callback uses business load');
+	await switching;
+	h.entry.acceptedRead = 1;
+	const periodic = h.entry.refreshConfig(1, false);
+	await tick();
+	assert.equal(h.requests.length, requests, 'periodic callback uses business load');
+	await periodic;
+	assert.deepEqual(lifetimes, [lifetime, lifetime, lifetime]);
+});
+test('real nodes entry: rebuild preserves callback overrides and performs no module reload', async () => {
+	const h = harness('nodes');
+	let reads = 0, builds = 0;
+	const page = realPage('nodes', {
+		uci: { unload() {}, get: () => ({}) }, dom: { content() {} },
+		'aether-proxy.common': { load_config() { reads++; return Promise.resolve(); }, call: () => Promise.resolve({ ok: true }) },
+		'aether-proxy.subscriptions-block': { refresh_failover() {} }
+	}, h.window);
+	const loading = h.entry.load();
+	h.finish(page);
+	await loading;
+	const requests = h.requests.length;
+	h.entry.buildPage = () => { builds++; return Promise.resolve({}); };
+	h.entry.updateProbeColumns = () => {};
+	const rebuilding = h.entry.rebuild();
+	assert.equal(h.requests.length, requests);
+	await rebuilding;
+	assert.equal(reads, 2);
+	assert.equal(builds, 1, 'rebuild keeps the current view method and state');
+});
+test('failed entry initialization stays cached across later load calls without retrying modules', async () => {
+	const h = harness();
+	const error = new Error('HTTP 403');
+	const loading = h.entry.load();
+	h.waiting[0].reject(error);
+	h.finish({});
+	await assert.rejects(loading, actual => actual === error);
+	const requests = h.requests.length;
+	await assert.rejects(h.entry.load('later'), actual => actual === error);
+	assert.equal(h.requests.length, requests);
+});
 test('old-red control: source static module abort escapes before the view can install a guard', async () => {
 	const original = fs.readFileSync(path.join(source, 'view/aether-proxy/nodes.js'), 'utf8');
 	const requests = scanRequires(original);
