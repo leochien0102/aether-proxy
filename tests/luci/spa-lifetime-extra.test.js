@@ -50,7 +50,7 @@ test('lifetime: detached render survives, same-batch mount/removal cleans every 
 	assert.equal(delayed, 0);
 	assert.equal(h.observers.size, 0);
 	assert.equal(h.documentListeners.get('visibilitychange').size, 0);
-	assert.equal(h.windowListeners.get('pagehide').size, 0);
+	assert.equal(h.windowListeners.get('pagehide').size, 1, 'only the shared document lifecycle listener remains');
 });
 
 test('poll: stop also fences an already queued microtask; non-reentry and rejection recovery survive', async t => {

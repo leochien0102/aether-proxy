@@ -298,9 +298,11 @@ test('overview: BFCache restore preserves queued first-screen reads and starts n
 	h.window.emit('pageshow', { persisted: true });
 	slow.resolve({ ok: true, state: 'stopped' }); await flush();
 	assert.equal(settled, 2);
-	assert.deepEqual(h.rpc.calls.slice(0, 4).map(call => call.method), ['probe_sites', 'status', 'version', 'components']);
+	assert.deepEqual(h.rpc.calls.slice(0, 6).map(call => call.method),
+		['probe_sites', 'status', 'probe_sites', 'status', 'version', 'components'],
+		'restored document refreshes pre-navigation samples before queued inventory');
 	await h.tick(15000);
-	assert.equal(h.rpc.calls.filter(call => call.method === 'status').length, 2);
+	assert.equal(h.rpc.calls.filter(call => call.method === 'status').length, 3);
 	h.leave();
 });
 

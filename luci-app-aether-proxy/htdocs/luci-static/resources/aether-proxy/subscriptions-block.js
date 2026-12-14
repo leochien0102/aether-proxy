@@ -270,7 +270,7 @@ return baseclass.extend({
 	required_options: requiredOptions,
 	failover_risk: FAILOVER_RISK,
 	load: function() {
-		return uci.load('aetherproxy').then(() => {
+		return ap.load_config().then(() => {
 			if (!uci.get('aetherproxy', 'sub'))
 				uci.add('aetherproxy', 'sub', 'sub');
 		});

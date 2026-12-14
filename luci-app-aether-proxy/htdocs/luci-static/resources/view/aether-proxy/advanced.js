@@ -52,7 +52,7 @@ function option(section, tab, type, field, title, target) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			uci.load('aetherproxy'),
+			ap.load_config(),
 			ap.call('status').then(reply => {
 				// CONFIG_INVALID may still carry live candidates so other fields can be repaired.
 				this.explicitLan = reply?.explicit_lan;

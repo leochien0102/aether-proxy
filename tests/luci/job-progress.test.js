@@ -53,10 +53,10 @@ function model(name) {
 		modules['aether-proxy.model.logs'] = model('logs');
 	return loadModule(path.join(RES, 'aether-proxy/model', name + '.js'), modules, {});
 }
-function common(t) {
+function common(t, uci = {}) {
 	t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
 	return loadModule(path.join(RES, 'aether-proxy/common.js'), {
-		rpc: createRpc(), baseclass: { extend: props => props }, ui: {}
+		rpc: createRpc(), baseclass: { extend: props => props }, ui: {}, uci
 	}, {});
 }
 const status = () => ({ ok: true, updates_available: {
@@ -108,7 +108,7 @@ function formDouble(uci) {
 }
 async function harness(t, name) {
 	const jobs = [], calls = [], notifications = [], uciCalls = [], initialReads = [];
-	const ap = common(t), vm = model(name);
+	const vm = model(name);
 	const uci = {
 		sections: (config, type) => type === 'subscription' ? [{ '.name': 's_a', name: 'Alpha' }] :
 			type === 'node' ? [{ '.name': 'n_a', label: 'Node' }] : [],
@@ -118,6 +118,7 @@ async function harness(t, name) {
 		unload: config => { uciCalls.push(['unload', config]); },
 		load: async config => { uciCalls.push(['load', config]); }
 	};
+	const ap = common(t, uci);
 	ap.confirm = async () => true;
 	ap.run_job = (kind, args, on_update) => {
 		const d = deferred();

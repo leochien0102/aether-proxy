@@ -54,12 +54,15 @@ check_script_version();
 /* uci.load caches rejected promises too. Clear that cache before one retry;
    leave the second rejection untouched so persistent faults remain visible. */
 function load_config(lifetime) {
-	return uci.load('aetherproxy').catch(function(error) {
-		if (lifetime && !lifetime.active())
-			throw error;
-		uci.unload('aetherproxy');
-		return uci.load('aetherproxy');
-	});
+	return document_read(function() {
+		var epoch = navigation_epoch;
+		return uci.load('aetherproxy').catch(function(error) {
+			if (departing || epoch !== navigation_epoch || (lifetime && !lifetime.active()))
+				throw error;
+			uci.unload('aetherproxy');
+			return uci.load('aetherproxy');
+		});
+	}, lifetime, function() { uci.unload('aetherproxy'); });
 }
 
 /* docs/10 「rpcd 插件」: all ubus methods of the aetherproxy object with
@@ -129,6 +132,108 @@ for (var method in METHODS)
    covers ap.call and the job polling of every page alike. */
 var inflight = 0;
 var queue = [];
+var call_sequence = 0;
+
+/* Only observational RPCs belong to the document. Jobs and actions must never
+   be replayed, even when an action happens to return read-like data. */
+var READS = [ 'version', 'status', 'components', 'events', 'probe_results',
+	'probe_sites', 'sub_status', 'data_status', 'stats', 'stats_history', 'log', 'list_file', 'node_parse' ];
+var departing = false, hidden_document = false, navigation_epoch = 0;
+var navigation_timer = null;
+var document_waiters = new Set();
+
+function resume_document() {
+	clearTimeout(navigation_timer);
+	navigation_timer = null;
+	if (hidden_document)
+		return;
+	departing = false;
+	for (var wake of Array.from(document_waiters))
+		wake();
+	pump();
+}
+
+function leave_document() {
+	departing = true;
+	navigation_epoch++;
+	clearTimeout(navigation_timer);
+	/* A blocked navigation need not emit an error. Bound the provisional hold;
+	   pagehide takes over once the browser actually leaves/freezes the page. */
+	navigation_timer = setTimeout(resume_document, 10000);
+	return navigation_epoch;
+}
+
+var navigation = window?.navigation;
+if (navigation?.addEventListener) {
+	navigation.addEventListener('navigate', function(event) {
+		if (event.defaultPrevented || event.hashChange || event.destination?.sameDocument
+			|| event.downloadRequest != null)
+			return;
+		var epoch = leave_document();
+		var resume = function() {
+			if (epoch === navigation_epoch)
+				resume_document();
+		};
+		event.signal?.addEventListener('abort', resume, { once: true });
+		Promise.resolve().then(function() { if (event.defaultPrevented) resume(); });
+	});
+	navigation.addEventListener('navigateerror', resume_document);
+	navigation.addEventListener('navigatesuccess', resume_document);
+}
+else {
+	/* Compatibility only: Navigation API browsers keep their BFCache-friendly
+	   path free of a global beforeunload listener. Never cancel the event. */
+	window?.addEventListener?.('beforeunload', leave_document);
+}
+window?.addEventListener?.('pagehide', function() {
+	hidden_document = true;
+	leave_document();
+	clearTimeout(navigation_timer);
+});
+window?.addEventListener?.('pageshow', function() {
+	hidden_document = false;
+	resume_document();
+});
+
+function document_ready(lifetime) {
+	if (!departing || (lifetime && !lifetime.active()))
+		return Promise.resolve();
+	return new Promise(function(resolve) {
+		var release;
+		var wake = function() {
+			document_waiters.delete(wake);
+			release?.();
+			resolve();
+		};
+		document_waiters.add(wake);
+		if (lifetime)
+			release = lifetime.add(wake);
+	});
+}
+
+/* UCI is plugin-owned here, not a wrapper around framework uci.changes/save. */
+async function document_read(read, lifetime, invalidate) {
+	for (;;) {
+		await document_ready(lifetime);
+		if (lifetime && !lifetime.active())
+			return;
+		if (departing)
+			continue;
+		var epoch = navigation_epoch, result, error, failed = false;
+		try { result = await read(); }
+		catch (e) { error = e; failed = true; }
+		if (departing || epoch !== navigation_epoch) {
+			await document_ready(lifetime);
+			if (lifetime && !lifetime.active())
+				return;
+			invalidate();
+			continue;
+		}
+		if (failed)
+			throw error;
+		return result;
+	}
+}
 
 function error_text(e) {
 	if (e instanceof Error)
@@ -151,12 +256,15 @@ function cancel_queued(entry) {
 /* Send queued calls while fewer than 2 are in flight. */
 function pump() {
 	while (inflight < 2 && queue.length > 0) {
-		var entry = queue[0];
+		/* Held reads do not head-of-line block writes; otherwise retain FIFO. */
+		var entry = queue.find(function(item) { return !departing || !item.read; });
+		if (!entry)
+			return;
 		if (entry.lifetime && !entry.lifetime.active()) {
 			cancel_queued(entry);
 			continue;
 		}
-		queue.shift();
+		queue.splice(queue.indexOf(entry), 1);
 		entry.release?.();
 		entry.release = null;
 
@@ -169,6 +277,7 @@ function invoke(entry) {
 	var fn = decls[entry.method];
 	var settled = false;
 	var timer = null;
+	var epoch = navigation_epoch;
 
 	/* settle-once: only the first of reply, failure and hard timeout wins;
 	   later ones are ignored and free the queue slot exactly once. */
@@ -186,7 +295,16 @@ function invoke(entry) {
 			res = Object.assign({}, res, { events: res.events.filter(event => event.code !== 'TCP_REVOKE') });
 
 		inflight--;
-		entry.resolve(res);
+		if (entry.read && (departing || epoch !== navigation_epoch)) {
+			/* Navigation invalidates the sample, not just its error. Recovery is
+			   a new queued read; never extend or replay the old transport. */
+			queue.push(entry);
+			queue.sort(function(a, b) { return a.sequence - b.sequence; });
+			if (entry.lifetime)
+				entry.release = entry.lifetime.add(function() { cancel_queued(entry); });
+		}
+		else
+			entry.resolve(res);
 		pump();
 	};
 
@@ -212,7 +330,7 @@ function invoke(entry) {
 	}, timeout_s * 1000);
 
 	/* Keep the slot and original deadline across one malformed-read retry. */
-	var attempt = function(retried) {
+	var attempt = function() {
 		try {
 			Promise.resolve(fn.apply(null, entry.args)).then(finish, failed);
 		}
@@ -221,13 +339,15 @@ function invoke(entry) {
 			var read = entry.method === 'status' || entry.method === 'stats';
 			var malformed = e?.name === 'SyntaxError'
 				|| error_text(e) === 'RPC call to aetherproxy/' + entry.method + ' returned invalid message frame';
-			if (!settled && read && malformed && !retried && (!entry.lifetime || entry.lifetime.active()))
-				attempt(true);
+			if (!settled && !departing && epoch === navigation_epoch && read && malformed && !entry.retried && (!entry.lifetime || entry.lifetime.active())) {
+				entry.retried = true;
+				attempt();
+			}
 			else
 				finish({ ok: false, code: 'RPC_FAILED', detail: error_text(e) });
 		}
 	};
-	attempt(false);
+	attempt();
 }
 
 /* Call one of the rpcd plugin methods (docs/10 「rpcd 插件」) and resolve
@@ -236,8 +356,13 @@ function invoke(entry) {
    timeout. Never rejects. Calls beyond 2 in flight wait in FIFO order and
    are sent when a slot frees up (docs/10 「UI 规则」). Background reads may
    supply a view lifetime: disposal settles unsent entries as CANCELLED;
-   dispatched RPCs and calls without an owner (including writes) are retained. */
+   dispatched RPCs retain their hard timeout. Document-owned reads,
+   including ownerless initialization, hold delivery across real navigation and
+   re-read on recovery; actions and job tracking bypass this hold entirely. */
 function call(method, params, lifetime) {
+	var read = READS.indexOf(method) !== -1;
+	if (!read)
+		lifetime = null;
 	if (lifetime && !lifetime.active())
 		return Promise.resolve({ ok: false, code: 'CANCELLED' });
 	var names = METHODS[method] ?? [];
@@ -247,7 +372,8 @@ function call(method, params, lifetime) {
 		args.push(params ? params[names[i]] : undefined);
 
 	return new Promise(function(resolve) {
-		var entry = { method: method, args: args, resolve: resolve, lifetime: lifetime };
+		var entry = { method: method, args: args, resolve: resolve, lifetime: lifetime,
+			read: read, sequence: call_sequence++ };
 		queue.push(entry);
 		if (lifetime)
 			entry.release = lifetime.add(function() { cancel_queued(entry); });
@@ -743,13 +869,13 @@ var ap = baseclass.extend({
 		var busy = false;
 
 		var run = function() {
-			if (stopped || busy || document.hidden || (lifetime && !lifetime.active()))
+			if (stopped || busy || departing || document.hidden || (lifetime && !lifetime.active()))
 				return;
 
 			busy = true;
 
 			Promise.resolve().then(function() {
-				if (!stopped && (!lifetime || lifetime.active()))
+				if (!stopped && !departing && (!lifetime || lifetime.active()))
 					return fn();
 			}).catch(function() {}).then(function() {
 				busy = false;
