@@ -349,13 +349,10 @@ test('T10.12 scenario 6: source placeholders and prepare hook stamp both package
 	assert.match(hook, /\$\(PKG_BUILD_DIR\)\/htdocs\/luci-static\/resources\/aether-proxy\/common\.js/);
 	assert.match(hook, /\$\(PKG_BUILD_DIR\)\/htdocs\/luci-static\/resources\/aether-proxy\/build\.json/);
 
-	const dir = fs.mkdtempSync(path.join(__dirname, '.stale-build-'));
+	const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ap-stale-build-'));
 	try {
 		const resources = path.join(dir, 'htdocs', 'luci-static', 'resources', 'aether-proxy');
-		fs.mkdirSync(resources, { recursive: true });
-		fs.copyFileSync(COMMON, path.join(resources, 'common.js'));
-		fs.copyFileSync(build, path.join(resources, 'build.json'));
-		fs.copyFileSync(path.join(HTDOCS, 'aether-proxy', 'changelog.js'), path.join(resources, 'changelog.js'));
+		fs.cpSync(HTDOCS, path.dirname(resources), { recursive: true });
 		const driver = path.join(dir, 'Makefile');
 		fs.writeFileSync(driver, 'CURDIR:=' + APP + '\nPKG_BUILD_DIR:=' + dir + '\n'
 			+ 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=42\n' + hook + '\n'
@@ -365,6 +362,10 @@ test('T10.12 scenario 6: source placeholders and prepare hook stamp both package
 		assert.match(stamped, /var SCRIPT_VERSION = '1\.2\.3-r42';/);
 		assert.ok(!stamped.includes('@@VERSION@@'), 'built script contains no placeholder');
 		assert.deepEqual(JSON.parse(read(path.join(resources, 'build.json'))), { version: '1.2.3-r42' });
+		for (const name of ['overview', 'nodes', 'access', 'rules', 'advanced', 'updates', 'logs']) {
+			assert.match(read(path.join(resources, name + '-page.js')), /return baseclass\.extend\(\{ page: \{/);
+			assert.match(read(path.join(path.dirname(resources), 'view/aether-proxy', name + '.js')), /new AbortController/);
+		}
 		assert.match(read(COMMON), /var SCRIPT_VERSION = '@@VERSION@@';/, 'source script is untouched');
 		assert.deepEqual(JSON.parse(read(build)), { version: '@@VERSION@@' }, 'source metadata is untouched');
 	}

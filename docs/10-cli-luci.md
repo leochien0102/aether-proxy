@@ -17,6 +17,15 @@
 - 节点表、订阅块、高级、访问控制、更新、规则/DNS 的原生表单首次渲染统一通过 `ap.render_form(map)` 调用原生 `map.render()`。原生 `Map.load()` 的 `session.access` 权限检查仍完整执行：导航期间的渲染拒绝不传到 `LuCI.view` 的 `L.error()`，取消/失败恢复后重新执行只读渲染；正常拒绝仍由 LuCI 报错，权限返回 false 仍保持原生 readonly，绝不默认允许。成功结果只延迟交付，不重复渲染。该入口不修改 form 原型或实例方法，不包裹/重放 `save()`、`reset()`、应用和框架自身的 `uci.changes()`；框架自身的独立错误不在插件层吞掉。
 - 插件 `ap.load_config()` 同样推迟导航期间的交付和缓存失败恢复，高级页与订阅块也使用此入口。成功的配置读取只延迟交付，不因导航卸载或重新加载，保留未保存的新增、修改和删除；导航期间的旧失败恢复后先重读当前缓存，只有仍然失败才沿用原有的一次卸载恢复，并发调用共享这次恢复，不卸载它建立的较新缓存。不改变概览页的 60 秒配置同步节奏或保存/应用路径。SPA 的 view disposal、刷新偏好和 BFCache 的原 view 保持原有语义。
 
+## 七页轻量入口与受控模块加载（T16.144）
+
+七页 `overview / nodes / access / rules / advanced / updates / logs` 的路由与业务源码保持原样。包的 `Build/Prepare/luci-app-aether-proxy` 在版本盖章后运行 `tools/build-pages.py`：从准备目录的原视图生成 `aether-proxy/<page>-page.js` 控制器和原路径的轻量入口。控制器只用 `baseclass` 承载原页面对象，不启动第二个 `view` 生命周期；入口始终在同一个 view 实例上执行原 load、render 和辅助方法，保留原生默认按钮、自定义 save/apply/reset 和显式 null。翻译域、表单、未保存编辑与既有 SPA 轮询生命周期不变。
+
+- 七个入口内联同一份 `tools/page-entry.js`，只有框架 `view` 是静态依赖；安装导航监听后才并行请求控制器及完整插件依赖闭包。共享加载代码不产生额外的未保护模块请求，不修改全局 LuCI、主题或请求层。
+- 真正离页时只延迟 `XHR request aborted by browser` 的拒绝；留页时同样的错误立即可见，其他真实错误即使离页也照常拒绝。不重试 LuCI 已缓存的模块拒绝，不返回成功的空页面。导航取消、preventDefault、十秒未确认离开后恢复原始拒绝；pagehide 后冻结至 pageshow。成功模块只延迟交付，不重载或重放业务 load。
+- 构建依赖包含生成器与入口模板；不要直接把源码视图覆盖到设备上来验收此功能，必须使用准备后的资源。需要本地检查生成物时，将整个 `htdocs/luci-static/resources` 复制到仓外临时目录，再以该目录为唯一参数运行生成器；不要对源码目录运行生成器。
+- `bash tests/luci/run.sh` 保留原源码门禁，再在仓外生成七页、检查生成 JS，并通过 `AP_LUCI_RESOURCES` 对生成控制器重跑同一套业务断言。`page-entry.test.js` 单独执行真实生成入口，覆盖请求并行、导航中止/恢复、BFCache、超时恢复、真实错误与七页方法/按钮委派；原 `parallel-load.test.js` 断言不变。此快测不替代完整 SDK 构建、浏览器切页和设备验收。
+
 ## 分层
 
 ```

@@ -133,6 +133,14 @@ function createRpc() {
 /* Load `file` like LuCI would. `modules` maps require names to doubles;
  * `env` supplies window, document and L. Returns the module's export. */
 function loadModule(file, modules, env) {
+	/* Run the existing business regressions against prepared controllers too. */
+	if (process.env.AP_LUCI_RESOURCES && file.startsWith(require('node:path').resolve(__dirname,
+		'../../luci-app-aether-proxy/htdocs/luci-static/resources/view/aether-proxy') + require('node:path').sep))
+		file = require('node:path').join(process.env.AP_LUCI_RESOURCES, 'aether-proxy',
+			require('node:path').basename(file, '.js') + '-page.js');
+	const preparedPage = process.env.AP_LUCI_RESOURCES && file.startsWith(process.env.AP_LUCI_RESOURCES)
+		&& file.endsWith('-page.js');
+	if (preparedPage) modules = { ...modules, baseclass: { extend: object => object } };
 	const source = fs.readFileSync(file, 'utf8');
 	const requires = scanRequires(source);
 	const params = [ 'window', 'document', 'L' ];
@@ -194,7 +202,8 @@ function loadModule(file, modules, env) {
 	});
 
 	const L = { url: (...parts) => '/cgi-bin/luci/' + parts.join('/'), env: {}, ...env.L };
-	return factory.apply(null, [ env.window, env.document, L ].concat(instances));
+	const exported = factory.apply(null, [ env.window, env.document, L ].concat(instances));
+	return preparedPage ? exported.page : exported;
 }
 
 /* po entries as msgid → msgstr; msgid and msgstr must sit on adjacent lines.

@@ -53,6 +53,28 @@ else
 	bad "node --test tests/luci" "runner exited with code $rc"
 fi
 
+# --- 3. prepared controllers: preserve the same business assertions ----------
+prepared=$(mktemp -d)
+trap 'rm -rf "$prepared"' EXIT
+cp -R "$ROOT/luci-app-aether-proxy/htdocs/luci-static/resources" "$prepared/resources"
+if python3 "$ROOT/luci-app-aether-proxy/tools/build-pages.py" "$prepared/resources"; then
+	ok "generate seven lightweight entries"
+	while IFS= read -r f; do
+		if ! node --check "$f"; then bad "prepared syntax: $f"; fi
+	done < <(find "$prepared/resources" -name '*.js' -type f)
+	if prepared_tap=$(AP_LUCI_RESOURCES="$prepared/resources" node --test --test-reporter=tap --test-timeout=30000 tests/luci/*.test.js 2>&1); then
+		ok "prepared controllers: unchanged LuCI scenario suite"
+	else
+		bad "prepared controllers: unchanged LuCI scenario suite"
+		printf '%s\n' "$prepared_tap" | grep -A 45 -E '^[[:space:]]*not ok [0-9]+ - '
+	fi
+else
+	bad "generate seven lightweight entries"
+fi
+
+if [ "$rc" -ne 0 ]; then
+	printf '%s\n' "$tap" | grep -A 45 -E '^[[:space:]]*not ok [0-9]+ - '
+fi
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
