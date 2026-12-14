@@ -4,6 +4,8 @@
 'require dom';
 'require aether-proxy.common as ap';
 'require aether-proxy.model.logs as model';
+/* Start transitive requests now; LuCI reuses the in-flight module promises. */
+'require aether-proxy.model.conflicts as preload_conflicts';
 
 /* Log-page controller (docs/10 「日志页」). Only events are polled; raw logs
  * can be large and are fetched on demand. All untrusted content is text.

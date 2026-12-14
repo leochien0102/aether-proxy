@@ -5,6 +5,10 @@
 'require dom';
 'require aether-proxy.common as ap';
 'require aether-proxy.model.overview as model';
+/* Start transitive requests now; LuCI reuses the in-flight module promises. */
+'require aether-proxy.model.latency as preload_latency';
+'require aether-proxy.model.logs as preload_logs';
+'require aether-proxy.model.conflicts as preload_conflicts';
 
 /*
  * Overview view (docs/10 「概览页」「Dashboard：概览页升级」「其余页面先出页面」).

@@ -165,11 +165,12 @@ function loadModule(file, modules, env) {
 			for (const method of ['required_options', 'failover_column', 'refresh_failover'])
 				modules[r.name][method] = block[method].bind(block);
 		}
-		/* All page-model tests exercise the real shared latency thresholds. */
-		if (r.name == 'aether-proxy.model.latency' && !(r.name in modules))
+		/* Resolve the real preloaded models even when the parent model is stubbed. */
+		if ((r.name === 'aether-proxy.model.latency' || r.name === 'aether-proxy.model.conflicts' ||
+			r.as.startsWith('preload_')) && !(r.name in modules))
 			return loadModule(require('node:path').resolve(__dirname,
-				'../../luci-app-aether-proxy/htdocs/luci-static/resources/aether-proxy/model/latency.js'),
-			{ baseclass: { extend: object => object } }, env);
+				'../../luci-app-aether-proxy/htdocs/luci-static/resources/', r.name.replaceAll('.', '/') + '.js'),
+			{ ...modules, baseclass: { extend: object => object } }, env);
 		/* Older common-module tests only exercise RPC/UI and never read UCI. */
 		if (r.name == 'uci' && /[/\\]common\.js$/.test(file) && !(r.name in modules))
 			return {};

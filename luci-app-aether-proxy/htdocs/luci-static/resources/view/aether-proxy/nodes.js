@@ -8,6 +8,9 @@
 'require aether-proxy.common as ap';
 'require aether-proxy.model.nodes as model';
 'require aether-proxy.subscriptions-block as subscriptions';
+/* Start transitive requests now; LuCI reuses the in-flight module promises. */
+'require aether-proxy.model.latency as preload_latency';
+'require aether-proxy.model.subscriptions as preload_subscriptions';
 
 /*
  * Nodes page (docs/10 「节点页」, docs/tasks/m8.md T8.5).
