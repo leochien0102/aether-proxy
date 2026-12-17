@@ -82,6 +82,7 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 		save: () => Promise.resolve(),
 		changes: async () => ({})
 	};
+	const model = dashboardModel();
 	const view = loadModule(VIEW, {
 		view: { extend: (o) => o },
 		uci, ui: {
@@ -91,7 +92,7 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 		},
 		dom: { content: (el, node) => contentChildren(el, node) },
 		'aether-proxy.common': ap,
-		'aether-proxy.model.overview': dashboardModel()
+		'aether-proxy.model.overview': model
 	}, { window: {
 		setTimeout: () => 0, clearTimeout: () => {},
 		localStorage: {
@@ -111,7 +112,7 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 		},
 		removeEventListener(type, fn) { windowListeners.get(type)?.delete(fn); }
 	}, document: modalDocument });
-	return { view, calls, requests, state, windowListeners, savedPreferences: () => preferences,
+	return { view, model, calls, requests, state, windowListeners, savedPreferences: () => preferences,
 		emitWindow: (type, event) => [...(windowListeners.get(type) ?? [])].forEach(fn => fn(event)) };
 }
 
@@ -192,7 +193,7 @@ for (const language of ['en', 'zh']) {
 			assert.equal(usage.textContent, '63.28 GB');
 			assert.equal(view.monthlyShare.textContent, language === 'zh' ? '（63.3%）' : '(63.3%)');
 			assert.notEqual(hint, view.heatmapInfo);
-			assert.equal(hint.attrs.title, hint.children[1].textContent);
+			assert.equal(hint.attrs.title, hint.lastChild.textContent);
 			assert.ok(hint.attrs.title.includes(language === 'zh' ? '服务商账单为准' : 'provider’s bill'));
 			for (const key of ['Enter', 'Escape', ' ']) hint.emit({ type: 'keydown', key });
 			assert.equal(hint.attrs['aria-expanded'], 'true');
@@ -223,6 +224,94 @@ for (const language of ['en', 'zh']) {
 		finally { globalThis._ = previous; }
 	});
 }
+
+test('T16.145 rework: native children excludes the text glyph; cold render, quota and refresh update the bubble', async (t) => {
+	t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12).getTime());
+	const originalE = globalThis.E;
+	globalThis.E = (...args) => {
+		const node = originalE(...args);
+		if (node.attrs.role === 'button' && node.attrs['aria-label'] === tr('Monthly traffic statistics')) {
+			// Isolate native childNodes/children semantics without changing the shared offline DOM.
+			const nodes = node.childNodes;
+			Object.defineProperties(node, {
+				childNodes: { get: () => nodes },
+				children: { get: () => nodes.filter(child => child.tag !== '#text') }
+			});
+		}
+		return node;
+	};
+	try {
+		let total = 63.28e9;
+		const { view } = await mounted({
+			stats_history: () => history([entry('2026-11-16', total)], 100e9),
+			stats_quota: p => ({ ok: true, quota: { bytes: p.bytes } })
+		});
+		const hint = view.monthlyInfo, bubble = hint.lastChild;
+		assert.equal(hint.childNodes.length, 2);
+		assert.equal(hint.childNodes[0].tag, '#text');
+		assert.equal(hint.children.length, 1);
+		assert.equal(hint.children[1], undefined, 'the original indexing would throw in Chromium');
+		assert.equal(hint.children[0], bubble);
+		assert.equal(bubble.textContent, hint.attrs.title);
+		assert.equal(view.monthlyUsage.textContent, '63.28 GB');
+		assert.ok(bubble.textContent.includes('\n'));
+		// The shared inline normal must lose to this view-only important declaration.
+		assert.equal(bubble.style.whiteSpace, 'normal');
+		assert.match(view.heatmapStyle.textContent, /\.ap-heat-monthly \.ap-heat-info > span \{ white-space:pre-line!important;[^}]*max-height:min\(40vh, 156px\); overflow-y:auto; overflow-wrap:anywhere/);
+		hint.emit({ type: 'keydown', key: 'Enter' });
+		assert.equal(bubble.hidden, false);
+		await view.saveQuota(50e9);
+		assert.ok(view.monthlyShare.textContent.includes('126.6%'));
+		total = 80e9;
+		t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12, 1).getTime());
+		await view.fetchRefresh();
+		assert.equal(hint.lastChild, bubble);
+		assert.equal(bubble.textContent, hint.attrs.title);
+		assert.ok(bubble.textContent.includes('40.00 GB'));
+		assert.equal(view.monthlyUsage.textContent, '80.00 GB');
+		hint.emit({ type: 'keydown', key: 'Escape' });
+		assert.equal(bubble.hidden, true);
+	}
+	finally { globalThis.E = originalE; }
+});
+
+test('T16.145 rework: reuse the model cache until history, quota or local date changes, including failed rollover', async (t) => {
+	let now = new Date(2026, 10, 30, 23, 59, 0).getTime(), fail = false;
+	t.mock.method(Date, 'now', () => now);
+	t.mock.method(console, 'warn', () => {});
+	const h = loadView({ state: { heatmap: '1' }, replies: {
+		stats_history: () => fail ? { ok: false, code: 'TIMEOUT' }
+			: history([entry('2026-11-30', 10e9)], 100e9),
+		stats_quota: p => ({ ok: true, quota: { bytes: p.bytes } })
+	} });
+	const compute = t.mock.method(h.model, 'heatmap_view');
+	h.view.render(await h.view.load());
+	await h.view.initialRequest;
+	await tick();
+	let count = compute.mock.callCount();
+	const cached = h.view.heatmapGood;
+	for (let i = 0; i < 3; i++) {
+		h.view.updateHeatmap();
+		await h.view.fetchRefresh();
+	}
+	assert.equal(compute.mock.callCount(), count, 'same-day render and TTL cache hits never recompute 183 days');
+	assert.equal(h.view.heatmapGood, cached);
+	await h.view.saveQuota(50e9);
+	assert.equal(compute.mock.callCount(), ++count, 'quota save computes once, update consumes that result');
+	fail = true;
+	now = new Date(2026, 11, 1).getTime();
+	await h.view.fetchRefresh();
+	assert.equal(compute.mock.callCount(), count + 2, 'failed reply is checked, then cached history re-anchors once');
+	count = compute.mock.callCount();
+	assert.equal(h.view.monthlyUsage.textContent, '—');
+	assert.equal(h.view.heatmapGoodDay, '2026-12-01');
+	for (let i = 0; i < 3; i++) h.view.updateHeatmap();
+	assert.equal(compute.mock.callCount(), count, 'the failed-rollover result is cached too');
+	fail = false;
+	now += 60000;
+	await h.view.fetchRefresh();
+	assert.equal(compute.mock.callCount(), count + 1, 'fresh history computes once, not again during rendering');
+});
 
 test('T16.145 view: failed month-rollover read does not label last month as this month', async (t) => {
 	t.mock.method(console, 'warn', () => {});

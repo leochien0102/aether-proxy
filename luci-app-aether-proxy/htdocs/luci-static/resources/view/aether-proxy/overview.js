@@ -72,7 +72,9 @@ const HEATMAP_CSS = [
 		+ 'width:616px; box-sizing:border-box; max-width:100%; margin-bottom:0.5em; font-size:0.9em }',
 	'.ap-heat-monthly { display:flex; align-items:center; gap:0.25em; white-space:nowrap; font-size:0.9em }',
 	'.ap-heat-monthly small { color:var(--text-color-secondary, inherit); font-size:inherit; opacity:0.75 }',
-	'.ap-heat-monthly .ap-heat-info > span { white-space:pre-line }',
+	// Override the shared hint's inline whitespace; keep long text scrollable inside the clipped grid area.
+	'.ap-heat-monthly .ap-heat-info > span { white-space:pre-line!important; '
+		+ 'max-height:min(40vh, 156px); overflow-y:auto; overflow-wrap:anywhere; overscroll-behavior:contain }',
 	'.ap-heat-quota, .ap-heat-quota label { display:flex; align-items:center; gap:0.25em; min-width:0 }',
 	'.ap-heat-palette { width:auto; margin:0 0 0 auto; flex-shrink:0 }',
 	'.ap-heat-info { position:static!important; color:inherit }',
@@ -579,7 +581,8 @@ return view.extend({
 				return;
 			if (revision !== (this.quotaRevision ?? 0) && this.heatmapReply)
 				reply = { ...reply, quota: this.heatmapReply.quota };
-			const vm = model.heatmap_view(reply, model.heatmap_today(Date.now()));
+			const day = model.heatmap_today(Date.now());
+			const vm = model.heatmap_view(reply, day);
 			if (vm.state === 'error') {
 				if (!this.heatmapFailed)
 					console.warn('aether-proxy: reading the usage history failed:', reply?.code ?? 'RPC_FAILED');
@@ -592,6 +595,7 @@ return view.extend({
 				this.heatmapOff = vm.state === 'off';
 				this.heatmapReply = reply;
 				this.heatmapGood = vm.state === 'off' ? null : vm;
+				this.heatmapGoodDay = day;
 			}
 			this.updateHeatmap();
 		}).finally(() => {
@@ -766,7 +770,8 @@ return view.extend({
 				this.heatmapReply = {
 					...(this.heatmapReply ?? { ok: true, enabled: true, days: [] }), quota: reply.quota
 				};
-				this.heatmapGood = model.heatmap_view(this.heatmapReply, model.heatmap_today(Date.now()));
+				this.heatmapGoodDay = model.heatmap_today(Date.now());
+				this.heatmapGood = model.heatmap_view(this.heatmapReply, this.heatmapGoodDay);
 				this.quotaCommitted = reply.quota.bytes;
 				this.quotaSelection(reply.quota.bytes);
 				this.quotaErrorNode.hidden = true;
@@ -793,14 +798,19 @@ return view.extend({
 		if (!enabled)
 			return;
 		// Re-anchor cached history on local month rollover, even if the fresh read failed.
-		const vm = model.heatmap_view(this.heatmapReply ?? { ok: true, enabled: true, days: [] },
-			model.heatmap_today(Date.now()));
+		const today = model.heatmap_today(Date.now());
+		if (!this.heatmapGood || this.heatmapGoodDay !== today) {
+			this.heatmapGood = model.heatmap_view(this.heatmapReply ?? { ok: true, enabled: true, days: [] }, today);
+			this.heatmapGoodDay = today;
+		}
+		const vm = this.heatmapGood;
 		if (vm?.state === 'ok') {
 			this.monthlyUsage.textContent = vm.monthly.usage;
 			this.monthlyShare.textContent = vm.monthly.share;
 			this.monthlyShare.setAttribute('style', this.colorStyle(vm.monthly.level));
 			this.monthlyInfo.setAttribute('title', vm.monthly.tip);
-			this.monthlyInfo.children[1].textContent = vm.monthly.tip;
+			// The glyph is a text node, so native children contains only the bubble.
+			this.monthlyInfo.lastChild.textContent = vm.monthly.tip;
 			if (!this.quotaSynced && this.heatmapReply) {
 				this.quotaCommitted = vm.quota;
 				this.quotaSelection(vm.quota);
