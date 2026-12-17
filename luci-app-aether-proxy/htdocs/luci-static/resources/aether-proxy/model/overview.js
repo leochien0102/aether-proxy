@@ -836,7 +836,28 @@ return baseclass.extend({
 					: ratio < 0.25 ? 1 : ratio < 0.5 ? 2 : ratio < 0.75 ? 3 : ratio < 1 ? 4 : 5;
 			cells.push({ date, level, ratio, tip: heatmap_tip(entry, ratio) });
 		}
-		return { state: 'ok', cells, quota };
+		// Use the same normalized, last-record-wins dates as the grid; never extrapolate gaps.
+		const start = date_key(anchor).slice(0, 7) + '-01';
+		const month = [...by_date.values()].filter(entry => entry.date >= start);
+		const tx = month.reduce((sum, entry) => sum + entry.tx, 0);
+		const rx = month.reduce((sum, entry) => sum + entry.rx, 0);
+		const percent = month.length && quota > 0 ? (tx + rx) / quota * 100 : null;
+		const gb = bytes => (bytes / 1e9).toFixed(2) + ' GB';
+		const monthly = {
+			usage: month.length ? gb(tx + rx) : '—',
+			share: percent == null ? '' : fmt(_('(%s)', 'aether-proxy'), percent.toFixed(1) + '%'),
+			level: percent == null || percent < 80 ? 'neutral' : percent < 100 ? 'warn' : 'error',
+			tip: [
+				_('Monthly traffic statistics', 'aether-proxy'),
+				fmt(_('Period: %s to %s', 'aether-proxy'), start, date_key(anchor)),
+				fmt(_('Days with records: %s / %s days through today', 'aether-proxy'), month.length, anchor.getUTCDate()),
+				fmt(_('Upload: %s', 'aether-proxy'), month.length ? gb(tx) : '—'),
+				fmt(_('Download: %s', 'aether-proxy'), month.length ? gb(rx) : '—'),
+				_('Only proxy traffic in existing statistics records on this device is summed. Uncollected periods are excluded; a recorded day does not imply complete all-day collection.', 'aether-proxy'),
+				_('Statistics scope, billing periods and billing methods may differ from your provider. Please refer to your provider’s bill.', 'aether-proxy')
+			].join('\n')
+		};
+		return { state: 'ok', cells, quota, monthly };
 	},
 
 	/* Compare with effective values, not UCI: a failed reload leaves UCI ahead. */

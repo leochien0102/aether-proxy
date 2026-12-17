@@ -5,6 +5,42 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgctxt "aether-proxy"
+msgid "Used this month"
+msgstr "本月已用"
+
+msgctxt "aether-proxy"
+msgid "(%s)"
+msgstr "（%s）"
+
+msgctxt "aether-proxy"
+msgid "Monthly traffic statistics"
+msgstr "本月流量统计"
+
+msgctxt "aether-proxy"
+msgid "Period: %s to %s"
+msgstr "统计日期：%s 至 %s"
+
+msgctxt "aether-proxy"
+msgid "Days with records: %s / %s days through today"
+msgstr "有统计记录天数：%s / 截至今天 %s 天"
+
+msgctxt "aether-proxy"
+msgid "Upload: %s"
+msgstr "上传：%s"
+
+msgctxt "aether-proxy"
+msgid "Download: %s"
+msgstr "下载：%s"
+
+msgctxt "aether-proxy"
+msgid "Only proxy traffic in existing statistics records on this device is summed. Uncollected periods are excluded; a recorded day does not imply complete all-day collection."
+msgstr "仅汇总本设备已有统计记录的代理流量，未采集时段不计入，有记录不代表全天采集完整。"
+
+msgctxt "aether-proxy"
+msgid "Statistics scope, billing periods and billing methods may differ from your provider. Please refer to your provider’s bill."
+msgstr "因统计范围、计费周期及计费方式不同，可能与服务商数据存在差异，请以服务商账单为准。"
+
+msgctxt "aether-proxy"
 msgid "Update frequency"
 msgstr "更新周期"
 

@@ -151,6 +151,95 @@ function weekReply() {
 	};
 }
 
+test('T16.145 model: current local month deduplicates dates, excludes old/future/invalid and distinguishes zero', () => {
+	const model = dashboardModel();
+	const summary = (days, today = '2027-01-03', quota = 100e9) => model.heatmap_view(history(days, quota), today).monthly;
+	const days = [entry('2026-12-31', 99e9), entry('2027-01-01', 1e9),
+		{ date: '2027-01-01', tx: 20e9, rx: 40e9 }, entry('2027-01-03', 3.28e9),
+		entry('2027-01-04', 100e9), entry('2027-02-30', 100e9)];
+	const m = summary(days);
+	assert.equal(m.usage, '63.28 GB');
+	assert.equal(m.share, tr('(%s)', '63.3%'));
+	assert.equal(m.level, 'neutral');
+	assert.ok(m.tip.includes(tr('Period: %s to %s', '2027-01-01', '2027-01-03')));
+	assert.ok(m.tip.includes(tr('Days with records: %s / %s days through today', 2, 3)));
+	assert.ok(m.tip.includes(tr('Upload: %s', '21.64 GB')));
+	assert.ok(m.tip.includes(tr('Download: %s', '41.64 GB')));
+	assert.equal(summary(days, '2027-02-01').usage, '—');
+	assert.equal(summary([entry('2027-01-01', 0)]).usage, '0.00 GB');
+	assert.equal(summary([entry('2027-01-01', 0)]).share, tr('(%s)', '0.0%'));
+	assert.equal(summary([]).share, '');
+	assert.equal(summary(days, '2027-01-03', null).share, '');
+	for (const [amount, level] of [[79.99, 'neutral'], [80, 'warn'], [99.99, 'warn'], [100, 'error'], [120, 'error']])
+		assert.equal(summary([entry('2027-01-01', amount * 1e9)]).level, level);
+	assert.equal(summary([entry('2028-02-29', 1e9)], '2028-02-29').usage, '1.00 GB');
+});
+
+for (const language of ['en', 'zh']) {
+	test('T16.145 view: ' + language + ' usage, independent accessible hint, quota success/failure and refresh', async (t) => {
+		t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12).getTime());
+		const previous = globalThis._;
+		globalThis._ = language === 'zh' ? s => tr(s) : s => s;
+		try {
+			let total = 63.28e9, failed = false;
+			const { view, calls } = await mounted({
+				stats_history: () => history([entry('2026-11-16', total)], 100e9),
+				stats_quota: p => failed ? { ok: false, code: 'FS_FAILED' }
+					: { ok: true, quota: { bytes: p.action === 'clear' ? null : p.bytes } }
+			});
+			const hint = view.monthlyInfo, usage = view.monthlyUsage;
+			assert.equal(usage.tag, 'strong');
+			assert.equal(usage.textContent, '63.28 GB');
+			assert.equal(view.monthlyShare.textContent, language === 'zh' ? '（63.3%）' : '(63.3%)');
+			assert.notEqual(hint, view.heatmapInfo);
+			assert.equal(hint.attrs.title, hint.children[1].textContent);
+			assert.ok(hint.attrs.title.includes(language === 'zh' ? '服务商账单为准' : 'provider’s bill'));
+			for (const key of ['Enter', 'Escape', ' ']) hint.emit({ type: 'keydown', key });
+			assert.equal(hint.attrs['aria-expanded'], 'true');
+			hint.emit({ type: 'blur' });
+			hint.emit({ type: 'pointerdown' });
+			hint.emit({ type: 'click' });
+			assert.equal(hint.attrs['aria-expanded'], 'true');
+			await view.saveQuota(50e9);
+			assert.ok(view.monthlyShare.textContent.includes('126.6%'));
+			assert.equal(view.monthlyShare.attrs.style, view.colorStyle('error'));
+			failed = true;
+			await view.saveQuota(null);
+			assert.ok(view.monthlyShare.textContent.includes('126.6%'), 'failure does not clear share');
+			failed = false;
+			await view.saveQuota(null);
+			assert.equal(view.monthlyShare.textContent, '');
+			assert.equal(usage.textContent, '63.28 GB');
+			total = 80e9;
+			t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12, 1).getTime());
+			await view.fetchRefresh();
+			assert.equal(view.monthlyUsage, usage);
+			assert.equal(view.monthlyInfo, hint);
+			assert.equal(usage.textContent, '80.00 GB');
+			assert.equal(view.monthlyShare.attrs.style, view.colorStyle('warn'));
+			assert.equal(calls.filter(m => m === 'stats_history').length, 2);
+			assert.match(view.heatmapStyle.textContent, /\.ap-heat-monthly \{ order:3; flex-basis:100%/);
+		}
+		finally { globalThis._ = previous; }
+	});
+}
+
+test('T16.145 view: failed month-rollover read does not label last month as this month', async (t) => {
+	t.mock.method(console, 'warn', () => {});
+	t.mock.method(Date, 'now', () => new Date(2026, 10, 30, 23, 59, 50).getTime());
+	let fail = false;
+	const { view } = await mounted({ stats_history: () => fail ? { ok: false, code: 'TIMEOUT' }
+		: history([entry('2026-11-30', 10e9)], 100e9) });
+	assert.equal(view.monthlyUsage.textContent, '10.00 GB');
+	fail = true;
+	t.mock.method(Date, 'now', () => new Date(2026, 11, 1).getTime());
+	await view.fetchRefresh();
+	assert.equal(view.monthlyUsage.textContent, '—');
+	assert.equal(view.monthlyShare.textContent, '');
+	assert.ok(view.monthlyInfo.attrs.title.includes('2026-12-01'));
+	assert.equal(view.historyErrorNode.hidden, false);
+});
+
 test('heatmap: switch is only the exact UCI value 1', () => {
 	const model = dashboardModel();
 	assert.equal(model.heatmap_enabled('1'), true);
@@ -391,11 +480,12 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	assert.equal(view.heatmapContainer.children[2], view.heatmapGridNode);
 	assert.equal(view.heatmapContainer.children.length, 5);
 	const caption = view.heatmapContainer.children[0];
-	assert.deepEqual(caption.children.map((n) => n.tag), [ 'span', 'select' ]);
+	assert.deepEqual(caption.children.map((n) => n.tag), [ 'span', 'span', 'select' ]);
 	assert.equal(caption.children[0].children[0].children.at(-1), view.quotaControl);
 	assert.equal(caption.children[0].textContent.startsWith(tr('Monthly quota')), true);
 	assert.equal(caption.children[0].children.at(-1), view.heatmapInfo, 'neutral info sits directly after quota');
-	assert.equal(caption.children[1], view.heatmapPalette);
+	assert.equal(caption.children[1], view.monthlyNode);
+	assert.equal(caption.children[2], view.heatmapPalette);
 	assert.equal(view.heatmapCaption, undefined, 'no separate title line');
 	const clearActions = findAll(view.heatmapContainer, 'button');
 	assert.equal(clearActions.length, 1, 'only draft-clear, no display or quota submit button');

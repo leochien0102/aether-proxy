@@ -69,7 +69,10 @@ const HEATMAP_CSS = [
 		+ '.ap-heat-seafoam { --ap-heat-1:#354e60; '
 		+ '--ap-heat-2:#43697a; --ap-heat-3:#538797; --ap-heat-4:#71a8ac; --ap-heat-5:#9ecbc0 } }',
 	'.ap-heat-caption { position:relative; display:flex; align-items:center; gap:0.5em; '
-		+ 'width:616px; box-sizing:border-box; margin-bottom:0.5em }',
+		+ 'width:616px; box-sizing:border-box; max-width:100%; margin-bottom:0.5em; font-size:0.9em }',
+	'.ap-heat-monthly { display:flex; align-items:center; gap:0.25em; white-space:nowrap; font-size:0.9em }',
+	'.ap-heat-monthly small { color:var(--text-color-secondary, inherit); font-size:inherit; opacity:0.75 }',
+	'.ap-heat-monthly .ap-heat-info > span { white-space:pre-line }',
 	'.ap-heat-quota, .ap-heat-quota label { display:flex; align-items:center; gap:0.25em; min-width:0 }',
 	'.ap-heat-palette { width:auto; margin:0 0 0 auto; flex-shrink:0 }',
 	'.ap-heat-info { position:static!important; color:inherit }',
@@ -94,7 +97,9 @@ const HEATMAP_CSS = [
 	'.ap-heat-void { background:var(--ap-heat-void) }',
 	...[0, 1, 2, 3, 4, 5].map((n) => '.ap-heat-l' + n + ' { background:var(--ap-heat-' + n + ') }'),
 	'@media (max-width:719px) { .ap-traffic-columns { flex-direction:column; align-items:stretch } '
-		+ '.ap-heat-wrap, .ap-traffic-live { flex-basis:auto; max-width:100% } }'
+		+ '.ap-heat-wrap, .ap-traffic-live { flex-basis:auto; max-width:100% } '
+		+ '.ap-heat-caption { flex-wrap:wrap } '
+		+ '.ap-heat-monthly { order:3; flex-basis:100%; white-space:normal; flex-wrap:wrap } }'
 ].join('\n');
 
 return view.extend({
@@ -718,12 +723,22 @@ return view.extend({
 			text: _('Retains the last 183 days of history. More intense colour means more usage; missing dates stay blank.', 'aether-proxy')
 		});
 		this.heatmapInfo.setAttribute('class', 'ap-heat-info');
+		this.monthlyUsage = E('strong', {}, ['—']);
+		this.monthlyShare = E('span');
+		this.monthlyInfo = ap.hint_icon({
+			label: _('Monthly traffic statistics', 'aether-proxy'), text: ''
+		});
+		this.monthlyInfo.setAttribute('class', 'ap-heat-info');
+		this.monthlyNode = E('span', { 'class': 'ap-heat-monthly' }, [
+			E('small', {}, [_('Used this month', 'aether-proxy')]), this.monthlyUsage,
+			this.monthlyShare, this.monthlyInfo
+		]);
 		this.historyErrorNode = E('p', { hidden: true, style: this.colorStyle('warn') });
 		dom.content(this.heatmapContainer, [
 			E('div', { 'class': 'ap-heat-caption' }, [
 				E('span', { 'class': 'ap-heat-quota' }, [
 					E('label', {}, [ _('Monthly quota', 'aether-proxy'), ' ', this.quotaControl ]), this.heatmapInfo
-				]), this.heatmapPalette
+				]), this.monthlyNode, this.heatmapPalette
 			]), this.quotaErrorNode, this.heatmapGridNode, this.historyErrorNode, this.heatmapSettingsStatus
 		]);
 		this.heatmapContainer.className = 'ap-heat-wrap ap-heat-' + this.heatmapOptions.palette;
@@ -777,9 +792,16 @@ return view.extend({
 		this.mountTraffic();
 		if (!enabled)
 			return;
-		const vm = this.heatmapGood;
-		if (vm) {
-			if (!this.quotaSynced) {
+		// Re-anchor cached history on local month rollover, even if the fresh read failed.
+		const vm = model.heatmap_view(this.heatmapReply ?? { ok: true, enabled: true, days: [] },
+			model.heatmap_today(Date.now()));
+		if (vm?.state === 'ok') {
+			this.monthlyUsage.textContent = vm.monthly.usage;
+			this.monthlyShare.textContent = vm.monthly.share;
+			this.monthlyShare.setAttribute('style', this.colorStyle(vm.monthly.level));
+			this.monthlyInfo.setAttribute('title', vm.monthly.tip);
+			this.monthlyInfo.children[1].textContent = vm.monthly.tip;
+			if (!this.quotaSynced && this.heatmapReply) {
 				this.quotaCommitted = vm.quota;
 				this.quotaSelection(vm.quota);
 				this.quotaSynced = true;
