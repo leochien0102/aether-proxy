@@ -72,9 +72,9 @@ const HEATMAP_CSS = [
 		+ 'width:616px; box-sizing:border-box; max-width:100%; margin-bottom:0.5em; font-size:0.9em }',
 	'.ap-heat-monthly { display:flex; align-items:center; gap:0.25em; white-space:nowrap; font-size:0.9em }',
 	'.ap-heat-monthly small { color:var(--text-color-secondary, inherit); font-size:inherit; opacity:0.75 }',
-	'.ap-monthly-info { position:relative; display:inline-block; flex:0 0 28px; width:28px; height:28px; '
+	'.ap-port-scope-info, .ap-monthly-info { position:relative; display:inline-block; flex:0 0 28px; width:28px; height:28px; '
 		+ 'vertical-align:middle; cursor:help; font-size:0; line-height:normal }',
-	'.ap-monthly-info::before { content:"i"; position:absolute; left:6px; top:6px; '
+	'.ap-port-scope-info::before, .ap-monthly-info::before { content:"i"; position:absolute; left:6px; top:6px; '
 		+ 'display:flex; align-items:center; justify-content:center; box-sizing:border-box; '
 		+ 'width:16px; height:16px; border:1px solid currentColor; border-radius:50%; '
 		+ 'font: bold 12px/1 sans-serif }',
@@ -1421,13 +1421,15 @@ return view.extend({
 			this.portScopeEdited = select.value !== this.controlPortScope;
 			this.updateNodeButton?.();
 		});
+		const info = ap.hint_icon({
+			text: _('Only affects TCP; UDP keeps its existing proxy policy.', 'aether-proxy'),
+			label: _('Port scope information', 'aether-proxy'),
+			icon: ''
+		});
+		info.className = 'ap-port-scope-info';
 		return E('label', { style: 'display:flex; align-items:center; gap:0.5em; min-width:0' }, [
 			E('span', { style: 'flex-shrink:0' }, [
-				_('Port scope', 'aether-proxy'),
-				ap.hint_icon({
-					text: _('Only affects TCP; UDP keeps its existing proxy policy.', 'aether-proxy'),
-					label: _('Port scope information', 'aether-proxy')
-				})
+				_('Port scope', 'aether-proxy'), info
 			]), select
 		]);
 	},

@@ -4354,6 +4354,40 @@ function scopeControls(page) {
 		{ value: 'n_b', text: 'B' }] });
 }
 
+test('overview port scope info shares monthly icon geometry and retains accessible hint interactions', () => {
+	const ap = loadModule(path.join(RES, 'aether-proxy/common.js'), {
+		rpc: require('./loader').createRpc(), baseclass: { extend: value => value }, ui: {}, uci: {}
+	}, { window: {}, document: modalDocument });
+	const page = loadView({ ap });
+	const root = page.portScopeControls('common');
+	const info = findAll(root, 'span').find(node => node.className === 'ap-port-scope-info');
+	const bubble = info.children[1];
+	assert.equal(info.attrs.role, 'button');
+	assert.equal(info.attrs.tabindex, '0');
+	assert.equal(info.attrs['aria-label'], po['Port scope information']);
+	assert.equal(info.attrs.title, po['Only affects TCP; UDP keeps its existing proxy policy.']);
+	assert.equal(info.textContent, bubble.textContent, 'no font-dependent circled information glyph');
+	assert.equal(bubble.hidden, true);
+	const event = { preventDefault() {}, stopPropagation() {} };
+	info.attrs.pointerdown();
+	info.attrs.focus();
+	info.attrs.click(event);
+	assert.equal(bubble.hidden, false, 'touch focus plus click opens the hint');
+	assert.equal(info.attrs['aria-expanded'], 'true');
+	info.attrs.keydown({ ...event, key: 'Escape' });
+	assert.equal(bubble.hidden, true);
+	for (const key of ['Enter', ' ']) {
+		info.attrs.keydown({ ...event, key });
+		assert.equal(bubble.hidden, false);
+		info.attrs.blur();
+		assert.equal(bubble.hidden, true);
+	}
+	assert.equal(page.portScopeSelect.value, 'common', 'hint never changes the selected scope');
+	const source = fs.readFileSync(VIEW, 'utf8');
+	assert.match(source, /\.ap-port-scope-info, \.ap-monthly-info \{[^}]*width:28px; height:28px;[^}]*vertical-align:middle/);
+	assert.match(source, /\.ap-port-scope-info::before, \.ap-monthly-info::before \{[^}]*left:6px; top:6px;[^}]*width:16px; height:16px;[^}]*border:1px solid currentColor; border-radius:50%/);
+});
+
 test('M4-09 P6 / T16.70 port scope three-way selection applies via restricted switch transaction without uci.save/apply', async () => {
 	for (const scope of ['all', 'common', 'common_extra']) {
 		const calls = [];
@@ -4437,7 +4471,8 @@ test('M4-16: scope icon title, accessible label and non-flow bubble preserve sel
 	const [glyph, bubble] = icon.children;
 	assert.equal(text.textContent, '端口范围');
 	assert.equal(select, page.portScopeSelect);
-	assert.equal(glyph.textContent, 'ⓘ');
+	assert.equal(glyph.textContent, '');
+	assert.equal(icon.className, 'ap-port-scope-info');
 	assert.equal(icon.attrs.tabindex, '0');
 	assert.equal(icon.attrs.role, 'button');
 	assert.equal(icon.attrs.title, '只影响 TCP；UDP 始终按原策略代理。');
