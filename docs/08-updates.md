@@ -64,7 +64,7 @@
 
 ### 硬依赖闭包与支持窗口
 
-[1.3.4-r1](releases/1.3.4-r1.md) 新增热力图月度流量统计；上一正式版为 [1.3.3-r4](releases/1.3.3-r4.md)。
+[1.3.4-r2](releases/1.3.4-r2.md) 延长 dnsmasq 重启等待并预取后端回退包；上一正式版为 [1.3.4-r1](releases/1.3.4-r1.md)。
 核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗，当前为 **1.3.4 + 1.3.3**；1.3.2 及更早版本为 **manual-only**，不承诺通道直升。
 页面/RPC 的兼容与包安装的兼容是两件事：T9.39 中旧页面调用新后端成功，
 不代表旧更新器有能力安装新后端的硬依赖。
@@ -427,14 +427,14 @@ Telegram 公布的网段是事实性的 IP 地址列表，同样可以随包分�
 ### 软件包安装（`aether-proxy update package <包> [--previous]`，T7.4）
 
 1. 下载并验签清单；取本机架构与包管理器对应的资产（`--previous` 时取 `previous`），按清单校验 `size` 与 `sha256`。
-2. 记下当前已装版本（用于回滚判断）。
+2. 记下当前已装版本（用于回滚判断）。 后端有签名回退资产时，先下载并校验该包，失败则不安装后端。回退前再次核对大小和 SHA-256，不依赖届时的网络。
 3. 开始安装前记 `UPDATE_STARTED {package, version}`（下载与校验失败不记）；每个包独立记录，包括 companions 与引擎前置 aether-dns。安装：opkg 用 `opkg install <文件>`；apk 用 `apk add --allow-untrusted <文件>`。**只在第 1 步的验签与哈希都通过之后**才这样调用——
    完整性由我们的签名清单保证，`--allow-untrusted` 只是跳过 apk 对 SDK 临时构建密钥的签名检查。
 4. 安装后检查（失败 → 安装清单中的 `previous` 资产回滚，记 ERR `UPDATE_ROLLED_BACK`）：
    - `aether-xray`：服务在运行时向 daemon 发 SIGUSR2（只重启 Xray，04「信号一览」；经 procd：`ubus call service signal '{"name":"aether-proxy","signal":12}'`，`signal` 必须是整数，不带 `instance`），之后 60 秒内 `state.json` 的 `last_probe` 出现一次晚于安装时刻的成功；更新前就不健康（`state` 不是 `running`）时，只检查 TPROXY 端口在 5 秒内进入监听。服务未运行时只检查 `/usr/bin/aether-xray version` 输出的版本等于清单版本的上游部分。
-   - `aether-proxy`：`/etc/init.d/aether-proxy restart`（超时 90 秒：stop 最多等 daemon 30 秒，即 `term_timeout`，再加 `cleanup` 与 start 中的 `check`）后 120 秒内 `state` 进入 `running` 或 `degraded`；服务原本未运行时 restart 之后只检查 `aether-proxy check` 通过。
+   - `aether-proxy`：`/etc/init.d/aether-proxy restart`（超时 90 秒：stop 最多等 daemon 60 秒，即 `term_timeout`，再加 `cleanup` 与 start 中的 `check`）后 120 秒内 `state` 进入 `running` 或 `degraded`；服务原本未运行时 restart 之后只检查 `aether-proxy check` 通过。
    - luci 包：不做检查（页面文件在下次加载时生效）。
-   - **回滚之后要让旧版生效**（2026-10-20 T7.7 发现：只重装不重启，内存里跑的仍是检查失败的那一版）：`aether-proxy` 在更新前服务处于 `starting`、`running` 或 `degraded` 时执行一次 restart（同样 90 秒超时）；`aether-xray` 在更新前服务处于 `running`、`degraded` 或 `starting` 时发一次 SIGUSR2。回滚后不再做检查，结果仍是 `UPDATE_VERIFY_FAILED`（`rolled_back: true`）；restart 或信号失败记 `CMD_FAILED`。`--previous` 的检查失败、改装回 `current` 时同样处理。
+   - **回滚之后要让旧版生效**（2026-10-20 T7.7 发现：只重装不重启，内存里跑的仍是检查失败的那一版）：`aether-proxy` 在更新前服务处于 `starting`、`running` 或 `degraded` 时执行一次 restart（同样 90 秒超时）；`aether-xray` 在更新前服务处于 `running`、`degraded` 或 `starting` 时发一次 SIGUSR2。后端回退后核对安装版本，原服务活跃时还要等待 running 或 degraded；恢复失败时 detail 明示包已回退但服务恢复失败。Xray 不追加检查，结果仍是 `UPDATE_VERIFY_FAILED`（`rolled_back: true`）；restart 或信号失败记 `CMD_FAILED`。`--previous` 的检查失败、改装回 `current` 时同样处理。
 5. 安装并校验通过后记 `UPDATE_INSTALLED`，日志页显示「已完成更新」；proxy 校验包含重启，所以完成事件晚于相应的服务停止/启动事件。
 
 兼容：0.7.0 及更早的日志页不认识 `UPDATE_STARTED`，会显示原始 `code {json}`，属于可接受过渡；前后端一起升级完成后不会出现。仍保持下文「更新一起更新」的先后端、后页面顺序。
