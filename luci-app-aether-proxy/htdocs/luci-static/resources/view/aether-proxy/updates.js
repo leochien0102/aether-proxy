@@ -17,15 +17,24 @@ function task_storage(value) {
 }
 
 // The two LuCI widgets remain the sole source of form values and validation.
-function timePicker(hourRow, minuteRow) {
+function timePicker(hourRow, minuteRow, periodRow) {
 	const inputs = [hourRow, minuteRow].map(row => row.querySelector('input'));
 	const field = hourRow.querySelector('.cbi-value-field');
 	const pad = n => String(n).padStart(2, '0');
 	const value = input => Number(input.value || input.placeholder);
 	const trigger = E('button', { type: 'button', id: 'ap-update-time', class: 'cbi-input-select',
 		'aria-expanded': 'false', 'aria-controls': 'ap-time-panel',
-		style: 'width:11rem;max-width:100%;height:2.75rem;text-align:left;cursor:pointer;font-variant-numeric:tabular-nums;'
-			+ 'background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.22);color:inherit' });
+		style: 'width:100%;max-width:100%;box-sizing:border-box;text-align:start;cursor:pointer;font-variant-numeric:tabular-nums' });
+	const syncStyle = () => {
+		const select = periodRow?.querySelector('select');
+		if (!select?.getBoundingClientRect().height) return;
+		const style = window.getComputedStyle(select);
+		for (const key of ['height', 'border', 'borderRadius', 'padding', 'background', 'color', 'boxShadow', 'font'])
+			trigger.style[key] = style[key];
+		panel.style.background = style.backgroundColor;
+		panel.style.color = style.color;
+		panel.style.border = style.border;
+	};
 	trigger.disabled = inputs.some(input => input.disabled || input.readOnly);
 	hourRow.querySelector('label').htmlFor = trigger.id;
 	const refresh = () => {
@@ -35,16 +44,16 @@ function timePicker(hourRow, minuteRow) {
 	};
 	refresh();
 	const panel = E('div', { id: 'ap-time-panel',
-		style: 'display:none;position:absolute;z-index:1000;left:0;width:11rem;max-width:100%;box-sizing:border-box;'
-			+ 'padding:.4rem;border-radius:.5rem;box-shadow:0 3px 18px #0004;background:var(--background-color,Canvas);'
-			+ 'color:var(--text-color,CanvasText);font-variant-numeric:tabular-nums' });
-	const box = E('div', { style: 'position:relative;min-width:0' }, [trigger, panel]);
+		style: 'display:none;position:absolute;z-index:1000;left:0;width:100%;max-width:100%;box-sizing:border-box;'
+			+ 'padding:.4rem;border-radius:inherit;box-shadow:0 3px 18px #0004;background:Canvas;'
+			+ 'color:CanvasText;font-variant-numeric:tabular-nums' });
+	const box = E('div', { class: 'aether-update-clock', style: 'position:relative;min-width:0' }, [trigger, panel]);
 	const labels = [_('Update hour', 'aether-proxy'), _('Update minute', 'aether-proxy')];
 	const columns = inputs.map((input, index) => {
 		const max = index ? 59 : 23;
 		const column = E('div', { role: 'spinbutton', tabindex: '0', 'aria-label': labels[index],
 			'aria-valuemin': '0', 'aria-valuemax': String(max),
-			style: 'flex:1;height:12.5rem;box-sizing:border-box;padding-block:5rem;overflow-y:auto;'
+			style: 'flex:1;min-width:0;height:12.5rem;box-sizing:border-box;margin:0;border:0;padding:5rem 0;overflow-y:auto;'
 				+ 'overscroll-behavior:contain;scroll-snap-type:y mandatory;text-align:center;cursor:pointer;touch-action:pan-y' });
 		const step = () => column.firstElementChild.getBoundingClientRect().height;
 		let current;
@@ -53,10 +62,14 @@ function timePicker(hourRow, minuteRow) {
 			n = Math.min(max, Math.max(0, Math.round(n)));
 			if (align) column.scrollTop = n * step();
 			if (current === n) return;
-			if (current != null) column.children[current].style.background = '';
+			if (current != null) {
+				column.children[current].style.background = '';
+				column.children[current].style.color = '';
+			}
 			current = n;
 			column.setAttribute('aria-valuenow', String(n));
-			column.children[n].style.background = 'rgba(110,130,230,.25)';
+			column.children[n].style.background = 'Highlight';
+			column.children[n].style.color = 'HighlightText';
 			if (value(input) !== n) {
 				input.value = String(n);
 				input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -66,7 +79,8 @@ function timePicker(hourRow, minuteRow) {
 		}
 		for (let n = 0; n <= max; n++)
 			column.appendChild(E('div', { 'aria-hidden': 'true', click: () => select(n, true),
-				style: 'height:2.5rem;line-height:2.5rem;scroll-snap-align:center' }, pad(n)));
+				style: 'display:block;box-sizing:border-box;height:2.5rem;min-height:2.5rem;line-height:2.5rem;'
+					+ 'margin:0;padding:0;border:0;scroll-snap-align:center' }, pad(n)));
 		column.addEventListener('scroll', () => {
 			const height = step();
 			if (height) select(column.scrollTop / height, false);
@@ -86,6 +100,7 @@ function timePicker(hourRow, minuteRow) {
 		trigger.setAttribute('aria-expanded', String(open));
 		panel.style.display = open ? 'flex' : 'none';
 		if (open) {
+			syncStyle();
 			const rect = trigger.getBoundingClientRect();
 			const above = rect.bottom + panel.offsetHeight > window.innerHeight && rect.top > panel.offsetHeight;
 			panel.style.top = above ? 'auto' : '100%';
@@ -105,6 +120,7 @@ function timePicker(hourRow, minuteRow) {
 	});
 	for (const child of field.children) child.style.display = 'none';
 	field.appendChild(box);
+	return syncStyle;
 }
 
 /* Update inventory, job controls and policy form (docs/10 "更新页").
@@ -432,21 +448,15 @@ return view.extend({
 				const rows = [week, month, hour, minute].map(field =>
 					node.querySelector('#cbi-aetherproxy-update-' + field.option));
 				if (rows.some(row => !row)) return node;
-				const group = E('div', { class: 'aether-update-time',
-					style: 'display:flex;flex-wrap:wrap;gap:0 2rem;min-width:0' });
-				rows[0].parentNode.insertBefore(group, rows[0]);
-				for (const row of rows) {
-					row.style.minWidth = '0';
-					row.style.flex = row === rows[2] ? '0 1 auto' : '0 1 27.5rem';
-					group.appendChild(row);
-				}
-				rows[3].style.display = 'none';
-				timePicker(rows[2], rows[3]);
-				const alignTime = () => {
-					rows[2].querySelector('label').setAttribute('style', 'width:' + (period.formvalue('update') === 'daily' ? '12rem' : 'auto'));
-				};
-				alignTime();
-				node.querySelector('#cbi-aetherproxy-update-data_period')?.addEventListener('widget-change', alignTime);
+				const periodRow = node.querySelector('#cbi-aetherproxy-update-data_period');
+				for (const row of [periodRow, ...rows].filter(Boolean))
+					row.classList.add('aether-update-schedule');
+				rows[3].classList.add('aether-update-minute');
+				const syncStyle = timePicker(rows[2], rows[3], periodRow);
+				// LuCI renders detached; measure the native select after mounting or enabling.
+				const syncAfterRender = () => window.requestAnimationFrame?.(syncStyle);
+				syncAfterRender();
+				node.querySelector('#cbi-aetherproxy-update-data_auto')?.addEventListener('widget-change', syncAfterRender);
 				for (const row of rows.slice(0, 2)) {
 					const dropdown = row.querySelector('.cbi-dropdown');
 					// Keep Save validation, but do not cover the choices with its hover tooltip.
@@ -460,33 +470,16 @@ return view.extend({
 		};
 		return ap.render_form(map).then(node => {
 			const root = E('div', { class: 'aether-updates' }, [ node, this.inventory, history, E('style', {}, `
-.aether-updates #cbi-aetherproxy-update-data_period { display:flex!important;flex-direction:row!important;align-items:center;gap:.5rem }
-.aether-updates #cbi-aetherproxy-update-data_period > label,
-.aether-updates .aether-update-time .cbi-value > label { width:12rem;flex:0 0 auto!important;box-sizing:border-box }
-.aether-updates #cbi-aetherproxy-update-data_period .cbi-value-field,
-.aether-updates .aether-update-time .cbi-value-field { margin-left:0;min-width:0;padding-block:0;flex:0 0 auto }
-.aether-updates .aether-update-time .cbi-value:not(#cbi-aetherproxy-update-data_hour) .cbi-value-field { width:15rem;max-width:100% }
-.aether-updates #cbi-aetherproxy-update-data_period select,
-.aether-updates .aether-update-time .cbi-dropdown { width:15rem!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }
-.aether-updates .aether-update-time .cbi-value { display:flex!important;flex-direction:row!important;align-items:center;gap:.5rem;max-width:100%;width:auto!important }
-.aether-updates .aether-update-time #cbi-aetherproxy-update-data_hour { gap:.5rem }
-.aether-updates .aether-update-time #cbi-aetherproxy-update-data_minute,
-.aether-updates .aether-update-time .cbi-value.hidden,
-.aether-updates #cbi-aetherproxy-update-data_period.hidden { display:none!important }
-.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown { max-height:calc(13.75rem + 2px)!important;padding-block:0!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;left:0!important;right:auto!important;width:100%;box-sizing:border-box }
-.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li { height:2.75rem;min-height:2.75rem;padding-block:.5rem!important;box-sizing:border-box }
-.aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul { white-space:normal;max-height:none;max-width:calc(100% - 2rem) }
-.aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul > li[display] { white-space:normal;max-width:100%;height:auto }
-.aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul > li[display] > label { white-space:normal;overflow-wrap:anywhere }
-.aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li[selected] { background:rgba(110,130,230,.25) }
-.aether-updates .aether-update-time { container:ap-time / inline-size }
-@container ap-time (max-width:50rem) { .aether-updates .aether-update-time #cbi-aetherproxy-update-data_hour > label { width:12rem!important } }
-@media(max-width:800px) {
- .aether-updates #cbi-aetherproxy-update-data_period { display:block!important }
- .aether-updates .aether-update-time { flex-direction:column }
- .aether-updates .aether-update-time .cbi-value { flex:0 1 auto!important;display:block!important }
- .aether-updates .aether-update-time .cbi-value > label { width:auto!important }
-}
+.aether-updates .aether-update-schedule select,
+.aether-updates .aether-update-schedule .cbi-dropdown,
+.aether-updates .aether-update-clock { width:15rem!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }
+.aether-updates .aether-update-minute { display:none!important }
+.aether-updates .aether-update-schedule .cbi-dropdown > ul.dropdown { max-height:calc(13.75rem + 2px)!important;padding-block:0!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;left:0!important;right:auto!important;width:100%;box-sizing:border-box }
+.aether-updates .aether-update-schedule .cbi-dropdown > ul.dropdown > li { height:2.75rem;min-height:2.75rem;padding-block:.5rem!important;box-sizing:border-box }
+.aether-updates .aether-update-schedule .cbi-dropdown:not([open]) > ul { white-space:normal;max-height:none;max-width:calc(100% - 2rem) }
+.aether-updates .aether-update-schedule .cbi-dropdown:not([open]) > ul > li[display] { white-space:normal;max-width:100%;height:auto }
+.aether-updates .aether-update-schedule .cbi-dropdown:not([open]) > ul > li[display] > label { white-space:normal;overflow-wrap:anywhere }
+.aether-updates .aether-update-schedule .cbi-dropdown > ul.dropdown > li[selected] { background:Highlight;color:HighlightText }
 `) ]);
 			const lifetime = this.lifetime = ap.view_lifetime?.(root);
 			const operation = this.operation;

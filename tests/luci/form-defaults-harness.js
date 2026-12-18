@@ -81,6 +81,7 @@ function formDouble(uci, options, sections, onMap) {
 			const node = this.node = E('form', {}, rows);
 			for (const row of rows) {
 				row.parentNode = node; row.style = {};
+				row.classList = { add: name => row.class = [row.class, name].filter(Boolean).join(' ') };
 				row.querySelector = key => ({ label: row.children[0], '.cbi-value-field': row.children[1], input: row.children[1].children[0] })[key];
 			}
 			node.querySelector = selector => rows.find(row => '#' + row.id === selector) ?? null;

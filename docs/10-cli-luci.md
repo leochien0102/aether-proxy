@@ -511,6 +511,7 @@ r8 窗口（2026-10-20）中概览页组件两行一直「–」、更新页「�
   保存返回 `CONFIG_INVALID` 时，在该文本框下列出 `errors` 的行号与原文；成功时显示「已保存」或「内容未变化」，`reload` 为 `failed` 时提示「已保存，但重载失败」。
 - **DNS**：`dns` 段的 `china_dns`、`trust_dns`（1–2 个）、`direct_dns`、`allow_china_fallback`、`dns_probe_domain`（`dnsmasq_instance` 放在高级页）。
   这几个字段用模型做与命令行**相同规则**的格式校验（`lib/config.uc` 的 `upstream`、`lib/net.uc` 的 `ipv4`、`domain`），作为 LuCI 选项的 `validate`；理由同访问控制页。
+- **可信 DNS 行对齐**（T16.153）：两个内部行标签左对齐并共用相同列宽，地址和协议各自起点一致；内部 flex 按字段实际可用宽度换行，输入与下拉不超过容器，不改外层原生表单标签和保存逻辑。兼容目标为 Proton2025、Argon、Design、Bootstrap；宿主机 DOM / 样式契约回归不替代四主题的真实浏览器和设备验收。
 - **规则数据**：表格列出五项的名称（中文）、来源（「下载」/「包内」）、版本、行数、更新时间（相对时间）、状态（`changed` 为真 →「有更新」，假 →「最新」，`null` →「未检查」），以及上次检查时间；
   「立即更新」按钮 → `ap.run_job('update_data', [])`，结束后显示作业结果（`updated`/`unchanged`/`failed` 各项）并重新读取 `data_status`。
 
@@ -585,7 +586,9 @@ r8 窗口（2026-10-20）中概览页组件两行一直「–」、更新页「�
     下载/校验失败仍沿用既有码，必须同时看 `ok`、`code`、`detail`，不能只凭 action 判断成功。
     低于门槛的旧版更新完全保持原流程，**不产生 prerequisite 字段**；未知新增字段仍可被旧页面忽略。
 - **更新策略**（`update` 段）：`xray_auto`（`off` 不提示、`notify` 只提示、`auto` 自动安装，各附一句说明；`auto` 的说明写明「只在运行正常时安装，同一版本只尝试一次，检查失败自动回滚」）、
-  `data_auto`、`data_hour`（0–23）、`data_minute`（0–59，空表示 30，占位文字写「30」）、`channel_urls`（`DynamicList`）。
+  `data_auto`、`data_period`（daily / weekly / monthly，默认 daily）、`data_weekday` / `data_monthday`（原生 `MultiValue`）、`data_hour`（0–23）、`data_minute`（0–59，空表示 30，占位文字写「30」）、`channel_urls`（`DynamicList`）。
+  T16.153：周期、日期、时间各保留原生 LuCI 表单行，不使用外层自定义列布局或固定标签宽度；标签与字段起点由当前主题决定。日期保持紧凑多选、摘要换行与有界滚动；daily 隐藏日期，关闭自动更新隐藏全部调度字段，未保存编辑和 retain / 校验语义不变。
+  时间仅合并小时 / 分钟的展示，两项仍由原生选项校验和保存；分钟原生行始终隐藏。按钮与周期下拉共用紧凑宽度，并在挂载、重新启用和打开时从实际 select 同步高度、边框、圆角及主题外观。滚轮项明确使用 border-box 和零外边距 / 内边距 / 边框，保持两列等步长，00 与末项也能居中；键盘、触摸、保存与重置流程不变。不按主题名称分支。
   `channel_urls` 每项用模型做与命令行**相同规则**的校验（`lib/config.uc` 的 `url`：`http://` 或 `https://` 开头、主机部分非空、不含空白），作为 `validate`。列表删空时 LuCI 会删除该选项，命令行回到默认通道（05「`config update`」），所以不阻止保存，只在说明中写「留空则使用默认的发布通道」。
   T16.120：上方保留原生 `DynamicList` 编辑，自定义项沿用列表的原生编辑/复制操作，不生成通道超链接。
   默认 URL 在该字段已有说明处以可选中复制、可换行的纯文本展示，不只依赖无法选中的 placeholder；不新增只读配置字段。

@@ -705,19 +705,17 @@ test('update schedule keeps theme field indentation without changing compact and
 	const h = load_view();
 	const root = await h.page.render();
 	const css = text(root.children[3]);
-	const fields = css.match(/\.aether-updates #cbi-aetherproxy-update-data_period \.cbi-value-field,[^{]+\{([^}]+)\}/)?.[1];
-	assert.ok(fields, 'period and calendar fields share a page-local rule');
-	assert.match(fields, /padding-block:0/);
-	assert.doesNotMatch(fields, /(?:^|;)\s*padding(?:-inline(?:-start|-end)?|-left|-right)?\s*:/,
-		'leave horizontal field padding to the theme, as for Xray policy and channel URLs');
+	assert.doesNotMatch(css, /\.cbi-value-field|\.aether-update-schedule > label|@container|@media/,
+		'row layout, labels and field indentation belong to the native theme');
+	assert.match(css, /\.aether-update-minute \{ display:none!important/);
 	assert.match(css, /width:15rem!important;min-width:0!important;max-width:100%!important/);
 	assert.match(css, /max-height:calc\(13\.75rem \+ 2px\).*overflow-y:auto!important/);
-	assert.match(css, /@media\(max-width:800px\)/);
-	assert.match(css, /@container ap-time .*#cbi-aetherproxy-update-data_hour > label \{ width:12rem!important/);
-	assert.match(css, /\.aether-updates \.aether-update-time \{ flex-direction:column \}/);
 	const source = fs.readFileSync(path.join(RES, 'view/aether-proxy/updates.js'), 'utf8');
-	assert.match(source, /period\.formvalue\('update'\) === 'daily' \? '12rem' : 'auto'/);
-	assert.match(source, /display:flex;flex-wrap:wrap;gap:0 2rem;min-width:0/);
+	assert.doesNotMatch(source, /aether-update-time|alignTime|group\.appendChild|12rem/);
+	assert.match(source, /window\.getComputedStyle\(select\)/);
+	assert.match(source, /\['height', 'border', 'borderRadius', 'padding', 'background', 'color', 'boxShadow', 'font'\]/);
+	assert.match(source, /widget-change', syncAfterRender/);
+	assert.doesNotMatch(source, /var\(--background-color|var\(--text-color/);
 });
 
 test('T8.9b scenario 7: view job wiring, rollback confirmation, validation and translations', () => {

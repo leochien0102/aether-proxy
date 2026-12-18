@@ -966,6 +966,28 @@ test('T10.35 scenario 1: all three preset groups have exact values and translate
 	assert.deepEqual(trust.formvalue('dns'), ['198.51.100.53']);
 });
 
+test('T16.153 trusted DNS keeps equal label/address/protocol columns and wraps within the available field', async () => {
+	const h = load_view({ trust_dns: ['8.8.8.8', 'udp://1.1.1.1'] });
+	const root = await h.page.render();
+	const frame = descendants(root).find(node => node.class === 'aether-trust-dns');
+	assert.ok(frame);
+	const css = text(frame.children[0]);
+	assert.match(css, /align-items:center;gap:\.5em;flex-wrap:wrap/);
+	assert.match(css, /> label \{ flex:0 0 12em;max-width:100%;margin:0;text-align:start;float:none/);
+	assert.match(css, /aether-trust-address \{ flex:0 1 20em;min-width:0;max-width:100%/);
+	assert.match(css, /aether-trust-protocol \{ flex:0 1 auto;min-width:0;max-width:100%/);
+	assert.match(css, /min-width:0!important;max-width:100%!important;box-sizing:border-box/);
+	assert.doesNotMatch(css, /@media|proton|argon|bootstrap|design/i);
+	for (const [i, row] of dns_option(h, 'trust_dns').widgets.dns.entries()) {
+		assert.equal(row.node.class, 'aether-trust-row');
+		assert.equal(row.node.children[0].tag, 'label');
+		assert.ok(row.node.children[0].for.endsWith('.' + i + '.address'));
+		assert.equal(row.node.children[1].class, 'aether-trust-address');
+		assert.equal(row.node.children[2].class, 'aether-trust-protocol');
+	}
+	assert.deepEqual(h.writes, []);
+});
+
 test('T10.35 scenario 2: domestic wan validation and existing configuration stay unchanged on render', async () => {
 	const existing = ['223.5.5.5', 'tcp://1.1.1.1#53'];
 	const h = load_view({ china_dns: existing, trust_dns: ['8.8.8.8'] });

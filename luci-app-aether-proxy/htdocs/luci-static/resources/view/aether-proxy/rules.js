@@ -43,11 +43,22 @@ function trust_option(section) {
 			}, { id: id + '.protocol', disabled: (this.readonly ?? this.map.readonly) || null });
 			const select = protocol.render();
 			select.querySelector('select').style.width = 'auto';
-			return { address, protocol, node: E('div', {
-				style: 'display:flex; align-items:center; gap:0.5em; flex-wrap:wrap; margin:0.5em 0'
-			}, [ E('label', { for: 'widget.' + id + '.address' }, labels[i]), address.render(), select ]) };
+			return { address, protocol, node: E('div', { class: 'aether-trust-row' }, [
+				E('label', { for: 'widget.' + id + '.address' }, labels[i]),
+				E('div', { class: 'aether-trust-address' }, [address.render()]),
+				E('div', { class: 'aether-trust-protocol' }, [select])
+			]) };
 		});
-		return E('div', { id: this.cbid(section_id) }, this.widgets[section_id].map(row => row.node));
+		return E('div', { id: this.cbid(section_id), class: 'aether-trust-dns' }, [
+			E('style', {}, `
+.aether-trust-dns .aether-trust-row { display:flex;align-items:center;gap:.5em;flex-wrap:wrap;margin:.5em 0 }
+.aether-trust-dns .aether-trust-row > label { flex:0 0 12em;max-width:100%;margin:0;text-align:start;float:none;box-sizing:border-box }
+.aether-trust-dns .aether-trust-address { flex:0 1 20em;min-width:0;max-width:100% }
+.aether-trust-dns .aether-trust-protocol { flex:0 1 auto;min-width:0;max-width:100% }
+.aether-trust-dns input, .aether-trust-dns select { min-width:0!important;max-width:100%!important;box-sizing:border-box }
+.aether-trust-dns .aether-trust-address input { width:100%!important }
+`), ...this.widgets[section_id].map(row => row.node)
+		]);
 	};
 	option.formvalue = function(section_id) {
 		return model.trust_values(this.widgets[section_id].map(row => ({

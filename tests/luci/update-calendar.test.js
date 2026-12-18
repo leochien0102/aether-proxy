@@ -9,7 +9,8 @@ const { parsePo, loadModule, element, contentChildren } = require('./loader');
 const po = parsePo(fs.readFileSync(path.join(RES, '../../../po/zh_Hans/aether-proxy.po'), 'utf8'));
 const option = (h, key) => h.options.find(o => o.option === key);
 const input = (h, key, value) => { option(h, key).inputs.update = value; };
-const trigger = h => h.sections[0].map.node.children[0].children[2].children[1].children[1].children[0];
+const rows = h => h.sections[0].map.node.children;
+const trigger = h => rows(h)[2].children[1].children[1].children[0];
 const SDK_FORM = '/workspace/openwrt/openwrt-actions/shared/feeds/luci/modules/luci-base/htdocs/luci-static/resources/form.js';
 
 // Execute the read-only LuCI methods; only their class loader and DOM/widget edges are doubled.
@@ -56,12 +57,11 @@ test('calendar: native dropdowns share bounded summaries, ordered choices and re
 	assert.deepEqual(option(h, 'data_weekday').keylist, ['0', '1', '2', '3', '4', '5', '6']);
 	assert.deepEqual(option(h, 'data_monthday').keylist,
 		Array.from({ length: 31 }, (_, i) => String(i + 1)).concat('last'));
-	const time = h.sections[0].map.node.children[0];
-	assert.equal(time.class, 'aether-update-time');
-	assert.match(time.style, /flex-wrap:wrap/);
-	assert.deepEqual(time.children.map(row => row.id.split('-').pop()), ['data_weekday','data_monthday','data_hour','data_minute']);
-	assert.equal(time.children[3].style.display, 'none');
-	assert.equal(time.children[2].children[0].htmlFor, trigger(h).id);
+	assert.deepEqual(rows(h).map(row => row.id.split('-').pop()), ['data_weekday','data_monthday','data_hour','data_minute']);
+	assert.ok(rows(h).every(row => row.parentNode === h.sections[0].map.node), 'keep native rows, not a custom column group');
+	assert.ok(rows(h).every(row => row.class.includes('aether-update-schedule')));
+	assert.match(rows(h)[3].class, /aether-update-minute/);
+	assert.equal(rows(h)[2].children[0].htmlFor, trigger(h).id);
 	assert.equal(option(h, '_data_schedule'), undefined);
 	await h.parse();
 	assert.deepEqual(h.calls, [], 'old daily configurations must not materialize calendar defaults');
@@ -154,6 +154,94 @@ test('calendar: picker uses fallback time, handles midnight and translates its c
 	assert.match(trigger(midnight).textContent, /^00:00/);
 });
 
+test('calendar: time button copies the actual native select style after mount and enabling, and after reset', async () => {
+	const frames = [];
+	let enabled = false, changed;
+	const styles = { height: '37px', border: '2px solid rgb(20, 30, 40)', borderRadius: '7px',
+		padding: '3px 9px', background: 'rgb(40, 50, 60)', backgroundColor: 'rgb(40, 50, 60)',
+		color: 'rgb(220, 230, 240)', boxShadow: 'none', font: '14px sans-serif' };
+	const select = { getBoundingClientRect: () => ({ height: enabled ? 37 : 0 }) };
+	const period = { classList: { add() {} }, querySelector: () => select };
+	const h = await renderPage('updates', false, undefined, {
+		env: { window: { setTimeout() {}, requestAnimationFrame: fn => frames.push(fn),
+			getComputedStyle: node => { assert.equal(node, select); return styles; } } },
+		onMap(map) {
+			const render = map.renderContents;
+			map.renderContents = async function() {
+				const node = await render.call(this);
+				const query = node.querySelector;
+				node.querySelector = key => key.endsWith('-data_period') ? period : key.endsWith('-data_auto') ?
+					{ addEventListener: (event, fn) => { assert.equal(event, 'widget-change'); changed = fn; } } : query(key);
+				return node;
+			};
+		}
+	});
+	const prepare = () => {
+		trigger(h).style = {};
+		rows(h)[2].children[1].children[1].children[1].style = {};
+	};
+	prepare();
+	frames.shift()();
+	assert.deepEqual(trigger(h).style, {}, 'hidden select is not measured into a zero-height button');
+	enabled = true;
+	changed();
+	frames.shift()();
+	for (const key of ['height', 'border', 'borderRadius', 'padding', 'background', 'color', 'boxShadow', 'font'])
+		assert.equal(trigger(h).style[key], styles[key], key);
+	await h.sections[0].map.reset();
+	prepare();
+	frames.shift()();
+	assert.equal(trigger(h).style.height, '37px');
+	assert.equal(trigger(h).style.borderRadius, '7px');
+	assert.deepEqual(h.calls, []);
+});
+
+test('calendar: border-box wheel aligns both endpoints and keyboard, click and scroll still save native values', async () => {
+	const h = await calendar({ data_hour: '0', data_minute: '59' });
+	const button = trigger(h);
+	const box = rows(h)[2].children[1].children[1];
+	const panel = box.children[1];
+	button.focus = () => {};
+	button.style = {};
+	button.getBoundingClientRect = () => ({ top: 0, bottom: 40 });
+	panel.style = { display: 'none' };
+	panel.offsetHeight = 220;
+	const inputs = rows(h).slice(2).map(row => row.querySelector('input'));
+	inputs.forEach((field, i) => {
+		field.dispatchEvent = () => input(h, i ? 'data_minute' : 'data_hour', field.value);
+	});
+	for (const column of panel.children) {
+		assert.match(column.style, /box-sizing:border-box;margin:0;border:0;padding:5rem 0/);
+		column.firstElementChild = column.children[0];
+		for (const item of column.children) {
+			assert.match(item.style, /box-sizing:border-box;height:2.5rem;min-height:2.5rem;line-height:2.5rem/);
+			assert.match(item.style, /margin:0;padding:0;border:0;scroll-snap-align:center/);
+			item.style = {};
+			item.getBoundingClientRect = () => ({ height: 40 });
+		}
+	}
+	button.click();
+	assert.equal(panel.children[0].scrollTop, 0);
+	assert.equal(panel.children[1].scrollTop, 59 * 40);
+	assert.equal(panel.children[1]['aria-valuenow'], '59');
+	const key = (column, value) => column.keydown({ key: value, preventDefault() {} });
+	key(panel.children[1], 'Home');
+	assert.match(button.textContent, /^00:00/);
+	assert.equal(panel.children[1].scrollTop, 0);
+	key(panel.children[0], 'End');
+	assert.equal(panel.children[0].scrollTop, 23 * 40);
+	panel.children[1].children[59].click();
+	assert.match(button.textContent, /^23:59/);
+	panel.children[0].scrollTop = 7 * 40;
+	panel.children[0].scroll();
+	assert.match(button.textContent, /^07:59/);
+	await h.parse();
+	assert.ok(h.calls.some(call => call[3] === 'data_hour' && call[4] === '7'));
+	assert.ok(!h.calls.some(call => call[3] === 'data_minute'), 'unchanged endpoint stays a no-op');
+	box.keydown({ key: 'Escape', preventDefault() {} });
+	assert.equal(panel.style.display, 'none');
+});
+
 test('calendar: native LuCI MultiValue writes arrays, retains hidden UCI and invents no day defaults', async t => {
 	if (!fs.existsSync(SDK_FORM)) return t.skip('read-only shared LuCI form.js not available');
 	const h = await calendar();
@@ -206,21 +294,21 @@ test('calendar: real LuCI save/reset entry points rebuild rows and refresh the p
 	input(h, 'data_minute', '19');
 	await sdk.Map.prototype.save.call(map, undefined, true);
 	assert.notEqual(map.node.children[0], before);
-	assert.equal(map.node.children[0].class, 'aether-update-time');
-	assert.equal(map.node.children[0].children.length, 4);
+	assert.equal(map.node.children[0].class, 'aether-update-schedule');
+	assert.equal(map.node.children.length, 4);
 	assert.match(trigger(h).textContent, /^04:19/);
 	const savedRows = map.node.children[0];
 	input(h, 'data_period', 'monthly');
 	input(h, 'data_monthday', ['31', 'last']);
 	await sdk.Map.prototype.reset.call(map);
 	assert.notEqual(map.node.children[0], savedRows);
-	assert.equal(map.node.children[0].class, 'aether-update-time');
-	assert.equal(map.node.children[0].children.length, 4);
+	assert.equal(map.node.children[0].class, 'aether-update-schedule');
+	assert.equal(map.node.children.length, 4);
 	assert.match(trigger(h).textContent, /^04:19/);
 	assert.deepEqual(h.calls, [], 'reset and repaint never write UCI');
 	h.setSaved('update', 'data_auto', '0');
 	await sdk.Map.prototype.reset.call(map);
-	assert.equal(map.node.children[0].class, 'aether-update-time');
+	assert.equal(map.node.children[0].class, 'aether-update-schedule');
 	for (const key of ['data_period', 'data_weekday', 'data_monthday', 'data_hour', 'data_minute'])
 		assert.equal(option(h, key).isActive('update'), false);
 });
