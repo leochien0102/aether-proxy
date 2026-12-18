@@ -23,7 +23,9 @@ except FileNotFoundError:
 mode = sys.argv[1]
 if mode == 'activate':
     saved['pid'] += 1
-    saved['generation'] += 10
+    saved['generation'] = max(saved['generation'] + 10,
+                              state.get('started_at') or 0,
+                              (state.get('last_probe') or {}).get('at') or 0) + 1
     state = {'state': 'running', 'started_at': saved['generation'],
              'last_probe': {'ok': True, 'at': saved['generation'] + 1}}
     state_file.write_text(json.dumps(state))

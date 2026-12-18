@@ -960,17 +960,23 @@ function service_state(ctx) {
 // Read only procd's named daemon and its stat, never enumerate /proc or sockets.
 function backend_instance(ctx, prior) {
 	let ubus = ctx.bin_dir ? `${ctx.bin_dir}/ubus` : 'ubus';
-	let result = run([ ubus, 'call', 'service', 'list', sprintf('%.J', { name: C.UPDATE_SERVICE_NAME }) ],
+	let result = run([ ubus, 'call', 'service', 'list', sprintf('%.J', { name: C.UPDATE_SERVICE_NAME, verbose: true }) ],
 		{ timeout: 5, quiet: true });
 	let state = service_state(ctx);
-	let sample = { state, pid: null, start: null, known: false, rc: result.code };
+	let sample = { state, pid: null, start: null, known: false, rc: result.code,
+		manual_stop: fs.stat(`${ctx.run_dir}/${C.STOPPED_BY_USER_FILE}`) != null };
 	if (result.code != 0)
 		return sample;
 	let services = null;
 	try { services = json(result.stdout); } catch (e) { return sample; }
 	if (type(services) != 'object')
 		return sample;
-	let instance = services[C.UPDATE_SERVICE_NAME]?.instances?.[C.PROG];
+	let service = services[C.UPDATE_SERVICE_NAME];
+	if (service != null && (type(service) != 'object' || type(service.instances) != 'object'))
+		return sample;
+	let instance = service?.instances?.[C.PROG];
+	if (instance != null && (type(instance) != 'object' || type(instance.running) != 'bool'))
+		return sample;
 	if (instance == null || (instance.running == false && instance.pid == null)) {
 		sample.known = true;
 		// Removing a procd registration is not proof that its old daemon exited.
@@ -1015,6 +1021,15 @@ function backend_instance(ctx, prior) {
 	return sample;
 }
 
+// Diagnostics are deliberately scalar-only: state may contain credentials and large objects.
+function backend_diagnostic(sample) {
+	return { pid: type(sample?.pid) == 'int' ? sample.pid : null,
+		start: type(sample?.start) == 'string' ? sample.start : null,
+		state: type(sample?.state?.state) == 'string' ? sample.state.state : null,
+		probe_ok: type(sample?.state?.last_probe?.ok) == 'bool' ? sample.state.last_probe.ok : null,
+		rc: type(sample?.rc) == 'int' ? sample.rc : null };
+}
+
 function backend_healthy(sample) {
 	return index([ 'running', 'degraded' ], sample.state?.state) >= 0 && sample.state?.last_probe?.ok == true;
 }
@@ -1049,28 +1064,31 @@ function backend_check(ctx, opts) {
 
 function backend_verify(ctx, opts, before, admissible) {
 	let after = backend_instance(ctx, before);
-	let unchanged = () => ({ ok: false, unchanged: true, after });
+	let protected_result = () => ({ ok: false, preserve: true,
+		unchanged: backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
 	if (backend_preserve(before, after))
-		return unchanged();
+		return protected_result();
 	if (!admissible)
-		return { ok: false, after };
+		return after.pid != null && (after.state == null || backend_healthy(after))
+			? { ...protected_result(), unchanged: false } : { ok: false, after };
 	let loaded = config.load(uci.cursor(opts.confdir));
 	if (!loaded.ok)
 		return { ok: false, after };
 	if (!loaded.snapshot.main.enabled || before.state == null ||
 		index([ 'stopped', 'error' ], before.state.state) >= 0 ||
-		fs.stat(`${ctx.run_dir}/${C.STOPPED_BY_USER_FILE}`) != null)
+		before.manual_stop == true)
 		return { ok: backend_check(ctx, opts), after };
 	if (!before.known || !after.known)
-		return unchanged();
+		return protected_result();
 	let fresh = sample => sample.known && sample.pid != null && !backend_same(before, sample) &&
 		backend_healthy(sample) && type(sample.state.started_at) == 'int' && type(sample.state.last_probe.at) == 'int' &&
 		sample.state.started_at > (before.state?.started_at ?? 0) &&
+		sample.state.last_probe.at >= sample.state.started_at &&
 		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0);
 	// One bounded observation window for both package-hook startup and controlled recovery.
 	let started = monotonic_seconds();
 	let limit = wait_limit(C.UPDATE_SERVICE_WAIT_SECS);
-	if (started == null) return unchanged();
+	if (started == null) return { ...protected_result(), unchanged: false };
 	let remaining = () => max(0, started + limit - (monotonic_seconds() ?? (started + limit)));
 	if (after.pid == null) {
 		wait_for(ctx, min(poll_seconds(), remaining()), () => {
@@ -1086,21 +1104,36 @@ function backend_verify(ctx, opts, before, admissible) {
 			return { ok: true, after };
 	}
 	if (backend_preserve(before, after) || !after.known)
-		return unchanged();
+		return protected_result();
 	// Never restart a healthy instance merely because freshness could not be established.
 	if (after.pid != null && (after.state == null ||
 		index([ 'running', 'degraded' ], after.state.state) >= 0 && after.state.last_probe?.ok != false))
-		return unchanged();
+		return protected_result();
 	let init = system_path(ctx.root, C.UPDATE_INIT);
 	let action = after.pid == null ? 'start' : 'restart';
 	let recovered = run([ init, action ], { timeout: C.UPDATE_RESTART_TIMEOUT_SECS });
 	if (recovered.code != 0)
 		log.event('error', 'CMD_FAILED', { cmd: `${init} ${action}`, rc: recovered.code, stderr: trim(recovered.stderr ?? '') });
+	// A timed-out init may still have changed the daemon. Always resample before fallback.
+	after = backend_instance(ctx, before);
 	let ok = recovered.code == 0 && wait_for(ctx, remaining(), () => {
 		after = backend_instance(ctx, before);
 		return fresh(after);
 	});
-	return { ok, after, recovery_rc: recovered.code };
+	let preserve = !ok && (backend_preserve(before, after) ||
+		after.pid != null && (after.state == null || backend_healthy(after)));
+	if (!ok && !preserve && before.known && before.pid != null && backend_healthy(before)) {
+		// A failed/timed-out restart may register a new PID without reaping the old one.
+		let stat = fs.readfile(system_path(ctx.root, `${C.PROC_DIR}/${before.pid}/stat`));
+		if (stat == null)
+			preserve = fs.error() != 'No such file or directory';
+		else {
+			let fields = split(trim(substr(stat, rindex(stat, ')') + 1)), /[[:space:]]+/);
+			preserve = rindex(stat, ')') < 0 || length(fields) < 20 ||
+				(fields[19] == before.start && index([ 'Z', 'X' ], fields[0]) < 0);
+		}
+	}
+	return { ok, preserve, unchanged: false, after, recovery_rc: recovered.code };
 }
 
 function verify_installed_version(ctx, pm, name, version) {
@@ -1225,12 +1258,13 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 		log.event('error', 'FS_FAILED', { op: 'unlink', path: downloaded.path, detail: fs_error() });
 	let activation = null;
 	let actual = null;
-	let unchanged_result = observation => {
+	let protected_result = observation => {
 		discard_asset(cached?.path);
-		let detail = 'INSTANCE_UNCHANGED: ' + sprintf('%.J', {
-			before: before_instance, after: observation.after, from: from.version,
+		let untouched = observation.unchanged && activation?.recovery_rc == null;
+		let detail = (untouched ? 'INSTANCE_UNCHANGED: ' : 'INSTANCE_UNCONFIRMED: ') + sprintf('%.J', {
+			before: backend_diagnostic(before_instance), after: backend_diagnostic(observation.after), from: from.version,
 			target: asset.version, installed: actual?.version, install_rc: installed.code ?? 0,
-			version_ok: actual?.ok, recovery_rc: observation.recovery_rc });
+			recovery_rc: observation.recovery_rc ?? activation?.recovery_rc });
 		log.event('error', 'UPDATE_VERIFY_FAILED', { package: name, version: asset.version, detail });
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail,
 			value: { ok: false, package: name, from: from.version, to: asset.version,
@@ -1240,8 +1274,8 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 		actual = installed_version(ctx, pm, name);
 		activation = backend_verify(ctx, opts, before_instance,
 			installed.ok && actual.ok && actual.version == asset.version);
-		if (activation.unchanged)
-			return unchanged_result(activation);
+		if (activation.preserve)
+			return protected_result(activation);
 	}
 	if (!installed.ok) {
 		discard_asset(cached?.path);
@@ -1252,14 +1286,11 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 			&& verify_installed_version(ctx, pm, name, asset.version);
 	if (verified) {
 		discard_asset(cached?.path);
-		log.event('notice', 'UPDATE_INSTALLED', { package: name, version: asset.version,
-			...(name == C.PROG ? { before: before_instance, after: activation.after,
-				from: from.version, installed: actual.version, install_rc: installed.code ?? 0,
-				recovery_rc: activation.recovery_rc } : {}) });
+		log.event('notice', 'UPDATE_INSTALLED', { package: name, version: asset.version });
 		return { ok: true, exit: 0, value: { ok: true, package: name, from: from.version, to: asset.version, rolled_back: false, code: null } };
 	}
 	log.event('error', 'UPDATE_VERIFY_FAILED', { package: name, version: asset.version,
-		before: before_instance, after: activation?.after, installed: actual?.version,
+		before: backend_diagnostic(before_instance), after: backend_diagnostic(activation?.after), installed: actual?.version,
 		install_rc: installed.code ?? 0, recovery_rc: activation?.recovery_rc });
 	if (rollback == null)
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: 'no rollback version is available',
@@ -1280,7 +1311,8 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 		rollback_before.pid != null && (rollback_before.state == null ||
 			index([ 'running', 'degraded' ], rollback_before.state.state) >= 0 && rollback_before.state.last_probe?.ok != false))) {
 		discard_asset(rollback_file.path);
-		return unchanged_result({ after: rollback_before });
+		return protected_result({ after: rollback_before, unchanged:
+			backend_same(before_instance, rollback_before) && backend_healthy(before_instance) && backend_healthy(rollback_before) });
 	}
 	let rolled = install_package(ctx, pm, rollback_file.path, true);
 	if (fs.stat(rollback_file.path) != null && !fs.unlink(rollback_file.path))
@@ -1291,13 +1323,14 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: 'rollback installed version mismatch' };
 	log.event('error', 'UPDATE_ROLLED_BACK', { package: name, version: rollback.version });
 	let recovery = name == C.PROG ? backend_verify(ctx, opts,
-		{ ...rollback_before, state: before_state == null ? null : { ...rollback_before.state, state: before_state.state } }, true) : null;
+		{ ...rollback_before, manual_stop: before_instance.manual_stop,
+			state: before_state == null ? null : { ...rollback_before.state, state: before_state.state } }, true) : null;
 	let activated = name == C.PROG ? recovery.ok : activate_rollback(ctx, name, before_state);
 	if (name == C.PROG && !activated) {
-		let detail = (recovery?.unchanged ? 'INSTANCE_UNCHANGED: ' : '') +
+		let detail = (recovery?.preserve ? 'INSTANCE_UNCONFIRMED: ' : '') +
 			`package rolled back to ${rollback.version}; service recovery failed`;
-		if (recovery?.unchanged)
-			detail += '; ' + sprintf('%.J', { before: rollback_before, after: recovery.after, installed: rollback.version });
+		detail += '; ' + sprintf('%.J', { before: backend_diagnostic(rollback_before),
+			after: backend_diagnostic(recovery.after), installed: rollback.version, recovery_rc: recovery.recovery_rc });
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail,
 			value: { ok: false, package: name, from: from.version, to: asset.version,
 				rolled_back: true, code: 'UPDATE_VERIFY_FAILED', detail } };
@@ -1537,9 +1570,10 @@ function install_target(opts, selected, plat, target, install) {
 	if (result.ok && transaction.changed && result.value?.from == result.value?.to) {
 		let activation = backend_verify(ctx, opts, before, true);
 		if (!activation.ok) {
-			let detail = (activation.unchanged ? 'INSTANCE_UNCHANGED: ' : '') +
+			let detail = (activation.preserve ? (activation.unchanged ? 'INSTANCE_UNCHANGED: ' : 'INSTANCE_UNCONFIRMED: ') : '') +
 				'engine-only installation not activated; ' + sprintf('%.J', {
-					before, after: activation.after, installed: result.value.to, recovery_rc: activation.recovery_rc });
+					before: backend_diagnostic(before), after: backend_diagnostic(activation.after),
+					installed: result.value.to, recovery_rc: activation.recovery_rc });
 			result = { ...result, ok: false, exit: 1, code: 'UPDATE_VERIFY_FAILED', detail,
 				value: { ...result.value, ok: false, code: 'UPDATE_VERIFY_FAILED', detail } };
 			log.event('error', 'UPDATE_VERIFY_FAILED', { package: C.PROG, detail });
@@ -1549,8 +1583,9 @@ function install_target(opts, selected, plat, target, install) {
 			result.code = null;
 		}
 	}
-	let unchanged = index(result.detail ?? '', 'INSTANCE_UNCHANGED:') == 0;
-	if (!result.ok && transaction.changed && !companion_failed && !unchanged) {
+	let protected_instance = index(result.detail ?? '', 'INSTANCE_UNCHANGED:') == 0 ||
+		index(result.detail ?? '', 'INSTANCE_UNCONFIRMED:') == 0;
+	if (!result.ok && transaction.changed && !companion_failed && !protected_instance) {
 		if (!prerequisite_rollback(ctx, plat, transaction))
 			result.detail = (result.detail ?? result.code) + '; engine rollback failed';
 		// Dependency recovery must obey the same no-disruption instance policy.

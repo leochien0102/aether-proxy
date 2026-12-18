@@ -1,18 +1,31 @@
 'use strict';
 
 import * as fs from 'fs';
+import * as sys from 'aetherproxy.sys';
 import * as production_constants from 'aetherproxy.const';
+import * as production_update from 'aetherproxy.update';
 
 assert(production_constants.UPDATE_RESTART_TIMEOUT_SECS == 90, 'unsafe init command timeout');
 
 // Exercise the real transaction with deterministic network, clock and package database failures.
 let source = fs.readfile(ARGV[0]);
+let fixture_test = replace(fs.realpath(ARGV[0]), /aether-proxy\/src\/lib\/update\.uc$/, 'tests/update/instance-fixture-test.py');
+assert(fixture_test != fs.realpath(ARGV[0]), 'cannot resolve fixture regression');
+let fixture_result = sys.run([ 'python3', fixture_test ], { timeout: 10, quiet: true });
+assert(fixture_result.code == 0, 'instance fixture monotonic regression: ' + fixture_result.stderr);
+print(fixture_result.stdout);
 let start = index(source, 'function install_with_rollback(');
 let end = index(source, '\n// UI packages follow');
+let diagnostic_start = index(source, 'function backend_diagnostic(');
+let diagnostic_end = index(source, '\nfunction backend_healthy(');
+let diagnostic = loadstring('(function() {' + substr(source, diagnostic_start, diagnostic_end - diagnostic_start) +
+	' return backend_diagnostic; })')()();
+let hostile_diagnostic = diagnostic({ pid: {}, start: [], state: { state: { secret: 'SENSITIVE' }, last_probe: { ok: {} } }, rc: {} });
+assert(hostile_diagnostic.state == null, 'nested state entered scalar diagnostics');
 let dependencies = [ 'budget_ready', 'incomplete', 'installed_version', 'service_state',
 	'download_asset', 'package_asset', 'discard_asset', 'install_package',
 	'verify_package', 'verify_installed_version', 'activate_rollback', 'wait_for',
-	'wait_limit', 'file_sha256', 'fs', 'log', 'C', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy' ];
+	'wait_limit', 'file_sha256', 'fs', 'log', 'C', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy', 'backend_same', 'backend_diagnostic' ];
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { ' +
 	substr(source, start, end - start) + ' return install_with_rollback; })')();
 let hash = join('', map([1,2,3,4,5,6,7,8], () => 'abcdef01'));
@@ -21,10 +34,10 @@ let current = { url: 'backend.apk', size: 10, sha256: hash, version: '2' };
 let prior = { url: 'backend.apk', size: 10, sha256: hash, version: '1' };
 let cases = [ 'offline', 'success', 'prefetch-fails', 'no-space', 'budget', 'snapshot-budget', 'install-fails',
 	'corrupt', 'hash-corrupt', 'missing', 'wrong-version', 'restart-fails', 'unhealthy', 'no-rollback', 'previous', 'collision', 'xray',
-	'unchanged', 'unchanged-mismatch', 'unchanged-install-fails', 'recovered-before-rollback' ];
+	'unchanged', 'unchanged-mismatch', 'unchanged-install-fails', 'recovered-before-rollback', 'recovery-protected', 'rollback-protected' ];
 for (let pm in [ 'opkg', 'apk' ]) {
 for (let scenario in cases) {
-	let files = {}, downloads = [], installs = [], events = [], budgets = 0, activated = false;
+	let files = {}, downloads = [], installs = [], events = [], logs = [], budgets = 0, activated = false;
 	let backend = scenario != 'xray';
 	let forward = scenario == 'collision' ? { ...current, url: 'new-backend.apk' } : current;
 	let env = {
@@ -34,12 +47,18 @@ for (let scenario in cases) {
 		installed_version: () => ({ ok: true, version: length(installs) == 1 && scenario != 'unchanged-mismatch' ? '2' : '1' }),
 		backend_preserve: () => scenario == 'recovered-before-rollback',
 		backend_healthy: () => false,
+		backend_same: () => true,
+		backend_diagnostic: diagnostic,
 		backend_instance: () => ({ known: true, pid: 100, start: '1', state: {
-			state: scenario == 'unhealthy' ? 'error' : 'degraded', last_probe: { ok: false, at: 2 } } }),
+			state: scenario == 'unhealthy' ? 'error' : 'degraded', last_probe: { ok: false, at: 2 }, credentials: 'SENSITIVE' } }),
 		backend_verify: () => {
-			if (length(installs) == 1) return { ok: scenario == 'success', after: {}, unchanged: index(scenario, 'unchanged') == 0 };
+			if (length(installs) == 1) return { ok: scenario == 'success', after: {},
+				preserve: index(scenario, 'unchanged') == 0 || scenario == 'recovery-protected',
+				unchanged: index(scenario, 'unchanged') == 0,
+				recovery_rc: scenario == 'recovery-protected' ? 124 : null };
 			activated = true;
-			return { ok: scenario != 'restart-fails' && scenario != 'unhealthy', after: {} };
+			return { ok: index([ 'restart-fails', 'unhealthy', 'rollback-protected' ], scenario) < 0,
+				preserve: scenario == 'rollback-protected', unchanged: scenario == 'rollback-protected', after: {} };
 		},
 		service_state: () => ({ state: scenario == 'unhealthy' ? 'error' : 'running' }),
 		package_asset: (m, n, a, p, previous) => previous ? (scenario == 'no-rollback' ? null : prior) : current,
@@ -73,14 +92,14 @@ for (let scenario in cases) {
 		wait_limit: timeout => timeout,
 		file_sha256: () => scenario == 'hash-corrupt' ? 'bad-hash' : hash,
 		fs: { stat: path => files[path], unlink: path => { delete files[path]; return true; } },
-		log: { event: (level, code) => push(events, code) }
+		log: { event: (level, code, args) => { push(events, code); push(logs, { code, args }); } }
 	};
 	let result = factory(...map(dependencies, name => env[name]))({}, { download_dir: '/dl' }, { urls: [], manifest: {} },
 		backend ? 'aether-proxy' : 'aether-xray', 'x86_64', pm, forward, scenario == 'previous');
 	assert(!length(keys(files)), scenario + ': leaked cache or forward package');
 	if (index([ 'prefetch-fails', 'no-space', 'budget', 'snapshot-budget' ], scenario) >= 0)
 		assert(!length(installs), scenario + ': wrote package despite failed preflight');
-	else if (scenario == 'recovered-before-rollback' || index(scenario, 'unchanged') == 0 || index([ 'success', 'install-fails', 'corrupt', 'hash-corrupt', 'missing', 'no-rollback' ], scenario) >= 0)
+	else if (scenario == 'recovered-before-rollback' || scenario == 'recovery-protected' || index(scenario, 'unchanged') == 0 || index([ 'success', 'install-fails', 'corrupt', 'hash-corrupt', 'missing', 'no-rollback' ], scenario) >= 0)
 		assert(length(installs) == 1, scenario + ': unexpected recovery write');
 	else
 		assert(length(installs) == 2 && installs[1].previous, scenario + ': recovery missing');
@@ -93,9 +112,15 @@ for (let scenario in cases) {
 		assert(result.value.rolled_back && length(downloads) == 2, scenario + ': offline rollback failed');
 	if (scenario == 'success') assert(result.ok, 'forward success failed');
 	if (scenario == 'no-rollback') assert(length(downloads) == 1, 'no rollback changed download policy');
-	if (scenario == 'recovered-before-rollback' || index(scenario, 'unchanged') == 0)
+	if (index(scenario, 'unchanged') == 0)
 		assert(result.code == 'UPDATE_VERIFY_FAILED' && index(result.detail, 'INSTANCE_UNCHANGED:') == 0 &&
 			!result.value.rolled_back && !activated, scenario + ': healthy old instance recovery was not suppressed');
+	if (index([ 'recovered-before-rollback', 'recovery-protected', 'rollback-protected' ], scenario) >= 0)
+		assert(index(result.detail, 'INSTANCE_UNCONFIRMED:') == 0, 'intervened/uncertain result mislabeled unchanged');
+	assert(index(sprintf('%.J', { result, logs }), 'SENSITIVE') < 0, 'state leaked into diagnostics');
+	for (let event in logs)
+		if (event.code == 'UPDATE_INSTALLED')
+			assert(join(',', sort(keys(event.args))) == 'package,version', 'UPDATE_INSTALLED contract changed');
 	print('PASS backend recovery: ', pm, ' ', scenario, '\n');
 }
 }
@@ -113,11 +138,12 @@ let policy_factory = loadstring('(function(' + join(', ', names) + ') { ' +
 for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
 	'unknown', 'old-unhealthy', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
-	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'wrong-command', 'zombie', 'pid-race' ]) {
+	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
+	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version' ]) {
 	let now = 0, actions = [], reads = [], samples = 0;
 	let old = { state: 'running', started_at: 10, last_probe: { ok: true, at: 11 } };
 	let state = old, pid = 100, ticks = '1000', switched = false;
-	let uncertain = index([ 'unknown', 'wrong-command', 'zombie', 'pid-race' ], scenario) >= 0;
+	let uncertain = index([ 'unknown', 'wrong-command', 'zombie', 'pid-race', 'malformed-list', 'malformed-service', 'malformed-instance' ], scenario) >= 0;
 	if (scenario == 'stopped' || scenario == 'stopped-check-fails') state = { state: 'stopped' };
 	if (scenario == 'old-unhealthy') state = { ...old, state: 'error', last_probe: { ok: false, at: 12 } };
 	let constants = { PROG: 'aether-proxy', PROG_EXEC: '/usr/bin/aether-proxy', PROC_DIR: '/proc',
@@ -137,11 +163,14 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 		config: { load: () => ({ ok: scenario != 'invalid-config', snapshot: { main: { enabled: scenario != 'disabled' } } }) },
 		uci: { cursor: () => ({}) },
 		fs: {
-			stat: () => scenario == 'manual-stop' ? { type: 'file' } : null,
+			stat: () => scenario == 'manual-stop' || switched && index([ 'hook-stopmark', 'absent-stopmark' ], scenario) >= 0 ? { type: 'file' } : null,
 			error: () => 'No such file or directory',
 			readfile: path => {
 				push(reads, path);
-				if (pid == null && path == '/fixture/proc/100/stat') return null;
+				if (pid != 100 && path == '/fixture/proc/100/stat') {
+					if (scenario == 'recovery-survivor') return '100 (old) S ' + join(' ', map([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18], () => '0')) + ' 1000';
+					return null;
+				}
 				assert(index(path, '/fixture/proc/' + pid + '/') == 0, 'non-targeted proc read: ' + path);
 				if (index(path, 'cmdline') >= 0)
 					return join(sprintf('%c', 0), [ '/usr/bin/ucode', scenario == 'wrong-command' && switched ? '/other' : constants.PROG_EXEC, 'daemon', '' ]);
@@ -154,10 +183,15 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 		run: (argv, opts) => {
 			if (argv[0] == 'sleep') {
 				now += +argv[1];
-				if (scenario == 'delayed' || scenario == 'starting') make_new(true);
+				if (index([ 'delayed', 'starting', 'hook-stopmark' ], scenario) >= 0) make_new(true);
 				return { code: 0 };
 			}
 			if (argv[2] == 'service') {
+				let request = json(argv[4]);
+				assert(request.name == 'aether-proxy' && request.verbose == true, 'procd list request');
+				if (switched && scenario == 'malformed-list') return { code: 0, stdout: '[]' };
+				if (switched && scenario == 'malformed-service') return { code: 0, stdout: '{"aether-proxy":{}}' };
+				if (switched && scenario == 'malformed-instance') return { code: 0, stdout: '{"aether-proxy":{"instances":{"aether-proxy":[]}}}' };
 				if (scenario == 'unknown' && switched) return { code: 7 };
 				return { code: 0, stdout: sprintf('%.J', { 'aether-proxy': { instances: {
 					'aether-proxy': pid == null || scenario == 'unregistered' && switched ? { running: false } : {
@@ -168,6 +202,11 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 			if (argv[1] == 'check') return { code: scenario == 'stopped-check-fails' ? 1 : 0 };
 			assert(argv[0] == '/fixture/etc/init.d/aether-proxy' && opts.timeout == 90,
 				'controlled recovery lost its init path or safe timeout');
+			if (scenario == 'recovery-timeout-old') {
+				state = old;
+				return { code: 124 };
+			}
+			if (scenario == 'recovery-survivor') return { code: 124 };
 			if (scenario == 'recovery-failed') return { code: 7 };
 			make_new(true);
 			return { code: 0 };
@@ -178,31 +217,39 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 	let before = policy.observe(ctx);
 	assert(before.known && before.pid == 100 && before.start == '1000', scenario + ': bad initial stat parsing');
 	switched = true;
-	if (index([ 'hook', 'healthy-degraded', 'pid-reused', 'stale-state', 'starting', 'new-failed', 'recovery-failed', 'new-missing-probe' ], scenario) >= 0) make_new(true);
+	if (index([ 'hook', 'healthy-degraded', 'pid-reused', 'stale-state', 'starting', 'new-failed', 'recovery-failed', 'new-missing-probe', 'hook-stopmark', 'probe-before-start', 'recovery-survivor', 'new-wrong-version' ], scenario) >= 0) make_new(true);
 	if (scenario == 'healthy-degraded') state.state = 'degraded';
 	if (scenario == 'stale-state') state = old;
 	if (scenario == 'missing-probe' || scenario == 'new-missing-probe') state = { state: 'running', started_at: 20 };
 	if (scenario == 'missing-state') state = null;
-	if (index([ 'starting', 'new-failed', 'recovery-failed' ], scenario) >= 0) state = { ...state, state: 'starting', last_probe: { ok: false, at: 21 } };
-	if (scenario == 'old-unhealthy') {
+	if (index([ 'starting', 'new-failed', 'recovery-failed', 'recovery-survivor' ], scenario) >= 0) state = { ...state, state: 'starting', last_probe: { ok: false, at: 21 } };
+	if (scenario == 'probe-before-start') state.last_probe.at = 19;
+	if (scenario == 'hook-stopmark') state.state = 'starting';
+	if (scenario == 'old-unhealthy' || scenario == 'recovery-timeout-old') {
 		// A genuinely unhealthy old instance, not an originally stopped service.
 		before.state = old;
 		state = { ...old, state: 'degraded', last_probe: { ok: false, at: 12 } };
 	}
-	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop' ], scenario) >= 0) pid = null;
-	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy' ], scenario) < 0;
+	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop', 'absent-stopmark' ], scenario) >= 0) pid = null;
+	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version' ], scenario) < 0;
 	let result = policy.verify(ctx, {}, before, admissible);
-	if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered' ], scenario) >= 0 || uncertain) {
-		assert(result.unchanged && !result.ok && !length(actions), scenario + ': disturbed healthy/uncertain instance');
+	if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'probe-before-start', 'new-wrong-version' ], scenario) >= 0 || uncertain) {
+		assert(result.preserve && !result.ok && !length(actions), scenario + ': disturbed healthy/uncertain instance');
+		let confirmed = index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'unregistered' ], scenario) >= 0;
+		assert(result.unchanged == confirmed, scenario + ': uncertain identity mislabeled unchanged');
 	}
 	else if (scenario == 'invalid-config') assert(!result.ok && !length(actions), 'invalid config activated');
+	else if (scenario == 'recovery-survivor') assert(result.preserve && !result.unchanged && !result.ok &&
+		result.after.pid == 200 && length(actions) == 1, 'timeout missed surviving old PID behind a new registration');
+	else if (scenario == 'recovery-timeout-old') assert(result.preserve && !result.unchanged && !result.ok &&
+		result.after.pid == 100 && length(actions) == 1, 'timeout did not protect resampled healthy old daemon');
 	else if (scenario == 'recovery-failed') assert(!result.ok && length(actions) == 1, 'failed recovery retried');
 	else if (scenario == 'stopped-check-fails') assert(!result.ok && length(actions) == 1 && actions[0] == 'check', 'invalid stopped config activated');
 	else {
 		assert(result.ok, scenario + ': expected verification success');
 		if (index([ 'old-unhealthy', 'new-failed' ], scenario) >= 0)
 			assert(length(actions) == 1 && actions[0] == 'restart', scenario + ': controlled restart count');
-		else if (scenario == 'absent') assert(length(actions) == 1 && actions[0] == 'start', 'absent did not start once');
+		else if (scenario == 'absent' || scenario == 'absent-stopmark') assert(length(actions) == 1 && actions[0] == 'start', 'absent did not start once');
 		else if (scenario == 'stopped' || scenario == 'disabled' || scenario == 'manual-stop') assert(length(actions) == 1 && actions[0] == 'check', 'stopped/disabled activated');
 		else assert(!length(actions), scenario + ': redundant activation');
 	}
@@ -228,9 +275,10 @@ print('PASS backend caller: companions skipped\n');
 start = index(source, 'function install_target(');
 end = index(source, '\nfunction continue_chain(');
 let caller_names = [ 'budget_ready', 'incomplete', 'component_version', 'C', 'backend_instance',
-	'prerequisite_prepare', 'backend_verify', 'prerequisite_rollback', 'discard_asset', 'prerequisite_result', 'log' ];
+	'prerequisite_prepare', 'backend_verify', 'prerequisite_rollback', 'discard_asset', 'prerequisite_result', 'log', 'backend_diagnostic' ];
 let caller_factory = loadstring('(function(' + join(', ', caller_names) + ') {' +
 	substr(source, start, end - start) + ' return install_target; })')();
+for (let prefix in [ 'INSTANCE_UNCHANGED:', 'INSTANCE_UNCONFIRMED:' ]) {
 for (let engine_only in [ false, true ]) {
 	let discarded = false, observations = 0;
 	let env = {
@@ -238,17 +286,18 @@ for (let engine_only in [ false, true ]) {
 		component_version: { version_cmp: () => 1 }, C: { PROG: 'aether-proxy', PREREQ_ENGINE_FROM_VERSION: '1' },
 		backend_instance: () => ({ known: true, pid: 100, start: '1000', state: { state: 'running' } }),
 		prerequisite_prepare: () => ({ ok: true, changed: true, prerequisite: { action: 'installed' }, recovery: { path: '/cache' } }),
-		backend_verify: () => { observations++; return { ok: false, unchanged: true, after: { pid: 100 } }; },
+		backend_verify: () => { observations++; return { ok: false, preserve: true, unchanged: prefix == 'INSTANCE_UNCHANGED:', after: { pid: 100 } }; },
 		prerequisite_rollback: () => die('protected instance rolled back its engine'),
 		discard_asset: () => { discarded = true; },
-		prerequisite_result: (result, prerequisite) => ({ ...result, prerequisite }), log: { event: () => {} }
+		prerequisite_result: (result, prerequisite) => ({ ...result, prerequisite }), log: { event: () => {} }, backend_diagnostic: diagnostic
 	};
 	let caller = caller_factory(...map(caller_names, key => env[key]));
 	let result = caller({}, { ctx: {} }, {}, '2', () => engine_only
-		? { ok: true, value: { ok: true, from: '2', to: '2' } } : protected);
-	assert(!result.ok && index(result.detail, 'INSTANCE_UNCHANGED:') == 0 &&
+		? { ok: true, value: { ok: true, from: '2', to: '2' } } : { ...protected, detail: prefix + ' fixture' });
+	assert(!result.ok && index(result.detail, prefix) == 0 &&
 		result.prerequisite.action == 'installed' && discarded && observations == (engine_only ? 1 : 0),
 		'prerequisite caller bypassed no-disruption policy');
+}
 }
 print('PASS backend caller: prerequisite and engine-only protection\n');
 

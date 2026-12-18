@@ -427,16 +427,16 @@ Telegram 公布的网段是事实性的 IP 地址列表，同样可以随包分�
 ### 软件包安装（`aether-proxy update package <包> [--previous]`，T7.4）
 
 1. 下载并验签清单；取本机架构与包管理器对应的资产（`--previous` 时取 `previous`），按清单校验 `size` 与 `sha256`。
-2. 记下当前已装版本（用于回滚判断）。 后端有签名回退资产时，先下载并校验该包，失败则不安装后端。回退前再次核对大小和 SHA-256，不依赖届时的网络。紧邻后端安装前，快照 procd 中具名 daemon 的真实存活 PID、`/proc/<PID>/stat` 的 starttime、命令行、服务状态及探测；命令行前后复读 starttime 防 PID 复用。procd 注册消失时仍定点复核快照中的旧 PID/starttime，不能把“取消注册”当成“旧进程已退出”。不枚举 `/proc`，实例判断不读取 `/proc/net`。
+2. 记下当前已装版本（用于回滚判断）。 后端有签名回退资产时，先下载并校验该包，失败则不安装后端。回退前再次核对大小和 SHA-256，不依赖届时的网络。紧邻后端安装前，快照 procd 中具名 daemon 的真实存活 PID、`/proc/<PID>/stat` 的 starttime、命令行、服务状态、探测和安装前的手动停止标记；命令行前后复读 starttime 防 PID 复用。procd 注册消失时仍定点复核快照中的旧 PID/starttime，不能把“取消注册”当成“旧进程已退出”。不枚举 `/proc`，实例判断不读取 `/proc/net`。
 3. 开始安装前记 `UPDATE_STARTED {package, version}`（下载与校验失败不记）；每个包独立记录，包括 companions 与引擎前置 aether-dns。安装：opkg 用 `opkg install <文件>`；apk 用 `apk add --allow-untrusted <文件>`。**只在第 1 步的验签与哈希都通过之后**才这样调用——
    完整性由我们的签名清单保证，`--allow-untrusted` 只是跳过 apk 对 SDK 临时构建密钥的签名检查。
 4. 安装后检查（失败 → 安装清单中的 `previous` 资产回滚，记 ERR `UPDATE_ROLLED_BACK`）：
    - `aether-xray`：服务在运行时向 daemon 发 SIGUSR2（只重启 Xray，04「信号一览」；经 procd：`ubus call service signal '{"name":"aether-proxy","signal":12}'`，`signal` 必须是整数，不带 `instance`），之后 60 秒内 `state.json` 的 `last_probe` 出现一次晚于安装时刻的成功；更新前就不健康（`state` 不是 `running`）时，只检查 TPROXY 端口在 5 秒内进入监听。服务未运行时只检查 `/usr/bin/aether-xray version` 输出的版本等于清单版本的上游部分。
-   - `aether-proxy`：opkg/apk 同策，先核对安装返回码与包管理器中的**精确目标版本**，再判断实例是否生效。新 PID/starttime 配合晚于旧实例的 `started_at` 和成功探测才算新鲜健康；包钩子已完成健康切换时不再 restart，也不要求采到 stop 事件。新实例仍在启动时有界轮询；没有实例先短暂观察，再按需 start。新实例失败或旧实例有更新的失败探测证据时，最多一次受控恢复，再验证；观察与恢复后的轮询共用原 120 秒窗口，启动观察最多占一半，init 命令仍独立保留 90 秒安全超时。禁用、手动停止、原停止/错误状态或缺失状态不主动启动，只运行配置检查。
-   - **健康旧实例未切换是保护性失败，不是回滚条件**：不论安装 rc 或精确版本是否匹配，都不 restart、不回滚、不安装 companions、不继续 bridge 链。沿用 `UPDATE_VERIFY_FAILED`，退出 1，`detail` 固定以 `INSTANCE_UNCHANGED:` 开头，附前后 PID/starttime、状态/探测、安装前/目标/实际版本与 rc 诊断；版本已匹配也只表示文件已安装，不能冒充运行实例已生效。采样不确定、PID 复用竞态或新进程仍读到旧健康状态时同样保守失败，不以不确定性为由破坏健康实例。秒级状态时间戳无法证明新鲜时也采用此策略。
+   - `aether-proxy`：opkg/apk 同策，先核对安装返回码与包管理器中的**精确目标版本**，再判断实例是否生效。新 PID/starttime 配合晚于旧实例的 `started_at` 和成功探测（`last_probe.at >= started_at` 且晚于旧探测）才算新鲜健康；包钩子已完成健康切换时不再 restart，也不要求采到 stop 事件。新实例仍在启动时有界轮询；没有实例先短暂观察，再按需 start。新实例失败或旧实例有更新的失败探测证据时，最多一次受控恢复，再验证；观察与恢复后的轮询共用原 120 秒窗口，启动观察最多占一半，init 命令仍独立保留 90 秒安全超时。禁用、手动停止、原停止/错误状态或缺失状态不主动启动，只运行配置检查。停止意图使用安装前快照，不能因包卸载 stop 临时写入 `stopped-by-user` 而跳过新实例启动验证或阻止原运行服务在无 PID 时按需 start。受控恢复返回失败/超时后仍重新采样；还要定点检查原健康旧 PID 是否存活，避免随后回滚误伤。
+   - **健康旧实例未切换是保护性失败，不是回滚条件**：不论安装 rc 或精确版本是否匹配，都不 restart、不回滚、不安装 companions、不继续 bridge 链。沿用 `UPDATE_VERIFY_FAILED`，退出 1，只有确定健康同实例且未执行运行时恢复、未回滚时，`detail` 才以 `INSTANCE_UNCHANGED:` 开头。未知采样、新实例健康但新鲜性不足、已尝试恢复或已经回滚时使用 `INSTANCE_UNCONFIRMED:` 或准确的普通失败信息，绝不冒称“未切换且未干预”。诊断只白名单提取前后 PID/starttime、状态名、探测 ok、安装前/目标/实际版本与 rc；禁止把完整 state（可能包含敏感信息和大对象）写进日志或 detail；版本已匹配也只表示文件已安装，不能冒充运行实例已生效。采样不确定、PID 复用竞态或新进程仍读到旧健康状态时同样保守失败，不以不确定性为由破坏健康实例。秒级状态时间戳无法证明新鲜时也采用此策略。
    - luci 包：不做检查（页面文件在下次加载时生效）。
-   - **回滚之后要让旧版生效**（2026-10-20 T7.7）：后端写回前再次检查实例，若旧实例已恢复健康则放弃回滚。回退后先核对精确安装版本，再复用上述实例判断；回退包钩子已完成健康切换时不重复 restart，原停止/禁用状态仍只校验配置。失败时 detail 明示包已回退但服务恢复失败。引擎前置事务的失败收尾也不能绕过健康实例保护；`INSTANCE_UNCHANGED:` 时不回退引擎、不额外激活服务，保留实际 prerequisite 结果。`aether-xray` 保持原策略：更新前 `running`、`degraded` 或 `starting` 时发一次 SIGUSR2，不追加检查；结果仍为 `UPDATE_VERIFY_FAILED`（`rolled_back: true`），信号失败记 `CMD_FAILED`。内部降级恢复与 bridge 各步复用同一后端判断；不新增应用 `--previous` 入口，也不接管用户在外部运行的 opkg/apk。
-5. 安装并校验通过后才记 `UPDATE_INSTALLED`，日志页显示「已完成更新」。后端以实例新鲜健康或原停止状态下配置检查通过为准，不再要求必须发生一次重启。
+   - **回滚之后要让旧版生效**（2026-10-20 T7.7）：后端写回前再次检查实例，若旧实例已恢复健康则放弃回滚。回退后先核对精确安装版本，再复用上述实例判断；回退包钩子已完成健康切换时不重复 restart，原停止/禁用状态仍只校验配置。失败时 detail 明示包已回退但服务恢复失败。引擎前置事务的失败收尾也不能绕过健康实例保护；`INSTANCE_UNCHANGED:` 与保护性 `INSTANCE_UNCONFIRMED:` 时都不回退引擎、不额外激活服务，保留实际 prerequisite 结果。`aether-xray` 保持原策略：更新前 `running`、`degraded` 或 `starting` 时发一次 SIGUSR2，不追加检查；结果仍为 `UPDATE_VERIFY_FAILED`（`rolled_back: true`），信号失败记 `CMD_FAILED`。内部降级恢复与 bridge 各步复用同一后端判断；不新增应用 `--previous` 入口，也不接管用户在外部运行的 opkg/apk。
+5. 安装并校验通过后才记 `UPDATE_INSTALLED {package, version}`（严格保留这两个字段的旧事件契约），日志页显示「已完成更新」。后端以实例新鲜健康或原停止状态下配置检查通过为准，不再要求必须发生一次重启。
 
 兼容：0.7.0 及更早的日志页不认识 `UPDATE_STARTED`，会显示原始 `code {json}`，属于可接受过渡；前后端一起升级完成后不会出现。仍保持下文「更新一起更新」的先后端、后页面顺序。
 

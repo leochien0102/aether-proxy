@@ -21,7 +21,7 @@ function helper(start_name, end_name) {
 
 let dependencies = [ 'clock', 'chain_deadline', 'C', 'fs', 'log', 'installed_version',
 	'service_state', 'download_asset', 'install_package', 'verify_package',
-	'verify_installed_version', 'package_asset', 'version_newer', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy' ];
+	'verify_installed_version', 'package_asset', 'version_newer', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy', 'backend_same', 'backend_diagnostic' ];
 let function_name = mode == 'proxy' ? 'install_with_rollback' : 'update_companion';
 let function_end = mode == 'proxy' ? 'update_companion' : 'update_together';
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
@@ -64,7 +64,8 @@ for (let pm in [ 'opkg', 'apk' ]) {
 		() => ({ state: 'stopped' }), download_asset, install_package, verify_package,
 		() => trim(fs.readfile(inventory)) == asset.version, () => asset, () => true,
 		() => die('expired admission sampled an instance'), () => die('expired admission activated backend'),
-		() => die('expired admission classified an instance'), () => die('expired admission checked health'));
+		() => die('expired admission classified an instance'), () => die('expired admission checked health'),
+		() => die('expired admission compared identity'), () => die('expired admission emitted diagnostics'));
 	if (!tested.ready() || tested.left() != 390)
 		die('test must enter with enough budget to start, not fail the first admission');
 	let selected = { urls: [ 'signed-channel' ], manifest: {} };
