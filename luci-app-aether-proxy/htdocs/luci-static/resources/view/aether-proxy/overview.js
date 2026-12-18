@@ -68,14 +68,20 @@ const HEATMAP_CSS = [
 		+ '--ap-heat-3:#7079a1; --ap-heat-4:#9197bd; --ap-heat-5:#bab7d6 } '
 		+ '.ap-heat-seafoam { --ap-heat-1:#354e60; '
 		+ '--ap-heat-2:#43697a; --ap-heat-3:#538797; --ap-heat-4:#71a8ac; --ap-heat-5:#9ecbc0 } }',
-	'.ap-heat-caption { position:relative; display:flex; align-items:center; gap:0.5em; '
+	'.ap-heat-caption { position:sticky; left:0; display:flex; align-items:center; gap:0.5em; '
 		+ 'width:616px; box-sizing:border-box; max-width:100%; margin-bottom:0.5em; font-size:0.9em }',
 	'.ap-heat-monthly { display:flex; align-items:center; gap:0.25em; white-space:nowrap; font-size:0.9em }',
 	'.ap-heat-monthly small { color:var(--text-color-secondary, inherit); font-size:inherit; opacity:0.75 }',
+	'.ap-monthly-info { position:relative; display:inline-block; flex:0 0 28px; width:28px; height:28px; '
+		+ 'vertical-align:middle; cursor:help; font-size:0; line-height:normal }',
+	'.ap-monthly-info::before { content:"i"; position:absolute; left:6px; top:6px; '
+		+ 'display:flex; align-items:center; justify-content:center; box-sizing:border-box; '
+		+ 'width:16px; height:16px; border:1px solid currentColor; border-radius:50%; '
+		+ 'font: bold 12px/1 sans-serif }',
 	'.ap-monthly-popup { position:fixed; inset:auto; margin:0; box-sizing:border-box; '
 		+ 'width:300px; max-width:calc(100vw - 16px); padding:12px; white-space:normal; '
 		+ 'background:var(--background-color, Canvas); color:var(--text-color, CanvasText); '
-		+ 'border:1px solid currentColor; border-radius:6px; font-size:0.9rem; text-align:start; '
+		+ 'border:1px solid currentColor; border-radius:6px; font:normal 0.9rem/1.5 sans-serif; text-align:start; '
 		+ 'overflow:auto; overscroll-behavior:contain }',
 	'.ap-monthly-popup dl { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:6px 12px; margin:10px 0 }',
 	'.ap-monthly-popup dt, .ap-monthly-popup dd { margin:0; overflow-wrap:anywhere }',
@@ -641,7 +647,7 @@ return view.extend({
 		this.closeMonthlyInfo = () => show(false);
 		this.monthlyInfo = E('span', { role: 'button', tabindex: '0',
 			'aria-label': _('Monthly traffic statistics', 'aether-proxy'), 'aria-expanded': 'false',
-			style: 'cursor:help; margin-left:0.25em',
+			'class': 'ap-monthly-info',
 			pointerdown: () => { pointerOpen = open; },
 			pointercancel: () => { pointerOpen = null; },
 			focus: () => show(true),
@@ -655,7 +661,7 @@ return view.extend({
 				event.preventDefault(); event.stopPropagation(); pointerOpen = null;
 				if (!event.repeat) show(event.key !== 'Escape' && !open);
 			}
-		}, ['ⓘ', this.monthlyPopup]);
+		}, ['i', this.monthlyPopup]);
 	},
 
 	positionMonthlyInfo: function() {

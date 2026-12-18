@@ -650,7 +650,7 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 		/\.ap-quota-control \{[^}]*min-width:0; max-width:100%/,
 		/\.ap-traffic-live \{ flex:1 1 auto; min-width:0/,
 		/gap:1.5em; align-items:flex-start; flex-wrap:wrap/,
-		/\.ap-heat-caption \{ position:relative; display:flex; align-items:center/,
+		/\.ap-heat-caption \{ position:sticky; left:0; display:flex; align-items:center/,
 		/@media \(max-width:719px\)/, /prefers-color-scheme: dark/,
 		/color-mix\(in srgb, currentColor/, /\.ap-heat-mono/ ])
 		assert.match(css, pattern);
@@ -1147,7 +1147,8 @@ for (const language of ['en', 'zh']) {
 			const info = view.monthlyInfo;
 			assert.equal(info.attrs['aria-label'], translate('Monthly traffic statistics'));
 			assert.equal(info.attrs.title, undefined);
-			assert.equal(info.children[0].textContent, 'ⓘ', 'neutral existing hint glyph');
+			assert.equal(info.children[0].textContent, 'i', 'ASCII fallback, no circled Unicode font dependency');
+			assert.equal(info.attrs.class, 'ap-monthly-info');
 			info.emit({ type: 'focus' });
 			assert.equal(info.attrs['aria-expanded'], 'true');
 			info.emit({ type: 'keydown', key: 'Escape' });
@@ -1170,7 +1171,13 @@ for (const language of ['en', 'zh']) {
 			assert.match(css, /\.ap-heat-caption \{[^}]*width:616px/);
 			assert.match(css, /\.ap-heat-grid \{[^}]*width:616px/);
 			assert.match(css, /\.ap-heat-palette \{[^}]*margin:0 0 0 auto/);
-			assert.match(css, /overflow-x:auto/);
+			assert.match(css, /\.ap-heat-wrap \{[^}]*overflow-x:auto/);
+			assert.match(css, /\.ap-heat-caption \{ position:sticky; left:0;/);
+			assert.match(css, /\.ap-monthly-info \{[^}]*width:28px; height:28px/);
+			assert.match(css, /\.ap-monthly-info::before \{ content:"i";[^}]*border-radius:50%/);
+			assert.match(css, /\.ap-monthly-popup \{[^}]*font:normal 0\.9rem\/1\.5 sans-serif/);
+			assert.doesNotMatch(css, /\.ap-monthly-popup \{[^}]*display:(?:inline-)?flex/);
+			assert.doesNotMatch(fs.readFileSync(VIEW, 'utf8'), /ⓘ/);
 			assert.match(css, /\.ap-heat-cell \{ width:18px; height:18px/);
 			assert.doesNotMatch(css, /ap-heat-panel|ap-heat-display|ap-heat-settings/);
 			assert.doesNotMatch(css, /ap-heat-info/);
