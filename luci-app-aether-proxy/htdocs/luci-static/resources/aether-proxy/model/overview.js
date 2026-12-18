@@ -847,15 +847,12 @@ return baseclass.extend({
 			usage: month.length ? gb(tx + rx) : '—',
 			share: percent == null ? '' : fmt(_('(%s)', 'aether-proxy'), percent.toFixed(1) + '%'),
 			level: percent == null || percent < 80 ? 'neutral' : percent < 100 ? 'warn' : 'error',
-			tip: [
-				_('Monthly traffic statistics', 'aether-proxy'),
-				fmt(_('Period: %s to %s', 'aether-proxy'), start, date_key(anchor)),
-				fmt(_('Days with records: %s / %s days through today', 'aether-proxy'), month.length, anchor.getUTCDate()),
-				fmt(_('Upload: %s', 'aether-proxy'), month.length ? gb(tx) : '—'),
-				fmt(_('Download: %s', 'aether-proxy'), month.length ? gb(rx) : '—'),
-				_('Only proxy traffic in existing statistics records on this device is summed. Uncollected periods are excluded; a recorded day does not imply complete all-day collection.', 'aether-proxy'),
-				_('Statistics scope, billing periods and billing methods may differ from your provider. Please refer to your provider’s bill.', 'aether-proxy')
-			].join('\n')
+			rows: [
+				[_('Statistics period', 'aether-proxy'), start.slice(5).replace('-', '/') + ' – ' + date_key(anchor).slice(5).replace('-', '/')],
+				[_('Recorded days', 'aether-proxy'), fmt(_('%s / %s days', 'aether-proxy'), month.length, anchor.getUTCDate())],
+				[_('Uploaded traffic', 'aether-proxy'), month.length ? gb(tx) : '—'],
+				[_('Downloaded traffic', 'aether-proxy'), month.length ? gb(rx) : '—']
+			]
 		};
 		return { state: 'ok', cells, quota, monthly };
 	},

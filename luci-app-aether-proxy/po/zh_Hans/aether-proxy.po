@@ -17,28 +17,32 @@ msgid "Monthly traffic statistics"
 msgstr "本月流量统计"
 
 msgctxt "aether-proxy"
-msgid "Period: %s to %s"
-msgstr "统计日期：%s 至 %s"
+msgid "Statistics period"
+msgstr "统计周期"
 
 msgctxt "aether-proxy"
-msgid "Days with records: %s / %s days through today"
-msgstr "有统计记录天数：%s / 截至今天 %s 天"
+msgid "Recorded days"
+msgstr "记录天数"
 
 msgctxt "aether-proxy"
-msgid "Upload: %s"
-msgstr "上传：%s"
+msgid "%s / %s days"
+msgstr "%s / %s 天"
 
 msgctxt "aether-proxy"
-msgid "Download: %s"
-msgstr "下载：%s"
+msgid "Uploaded traffic"
+msgstr "上传流量"
+
+msgctxt "aether-proxy"
+msgid "Downloaded traffic"
+msgstr "下载流量"
 
 msgctxt "aether-proxy"
 msgid "Only proxy traffic in existing statistics records on this device is summed. Uncollected periods are excluded; a recorded day does not imply complete all-day collection."
 msgstr "仅汇总本设备已有统计记录的代理流量，未采集时段不计入，有记录不代表全天采集完整。"
 
 msgctxt "aether-proxy"
-msgid "Statistics scope, billing periods and billing methods may differ from your provider. Please refer to your provider’s bill."
-msgstr "因统计范围、计费周期及计费方式不同，可能与服务商数据存在差异，请以服务商账单为准。"
+msgid "Only recorded proxy traffic on this device is counted; it may differ from your provider’s billing data."
+msgstr "仅统计本设备已记录的代理流量，可能与服务商计费数据存在差异。"
 
 msgctxt "aether-proxy"
 msgid "Update frequency"
@@ -3395,10 +3399,6 @@ msgid "Saved in this browser."
 msgstr "已保存在当前浏览器。"
 
 msgctxt "aether-proxy"
-msgid "Heatmap information"
-msgstr "热力图说明"
-
-msgctxt "aether-proxy"
 msgid "Monochrome"
 msgstr "单色"
 
@@ -3406,6 +3406,3 @@ msgctxt "aether-proxy"
 msgid "Colour scale"
 msgstr "色阶"
 
-msgctxt "aether-proxy"
-msgid "Retains the last 183 days of history. More intense colour means more usage; missing dates stay blank."
-msgstr "保留近 183 天历史，颜色越浓用量越大，缺失日期留空。"

@@ -72,13 +72,17 @@ const HEATMAP_CSS = [
 		+ 'width:616px; box-sizing:border-box; max-width:100%; margin-bottom:0.5em; font-size:0.9em }',
 	'.ap-heat-monthly { display:flex; align-items:center; gap:0.25em; white-space:nowrap; font-size:0.9em }',
 	'.ap-heat-monthly small { color:var(--text-color-secondary, inherit); font-size:inherit; opacity:0.75 }',
-	// Override the shared hint's inline whitespace; keep long text scrollable inside the clipped grid area.
-	'.ap-heat-monthly .ap-heat-info > span { white-space:pre-line!important; '
-		+ 'max-height:min(40vh, 156px); overflow-y:auto; overflow-wrap:anywhere; overscroll-behavior:contain }',
+	'.ap-monthly-popup { position:fixed; inset:auto; margin:0; box-sizing:border-box; '
+		+ 'width:300px; max-width:calc(100vw - 16px); padding:12px; white-space:normal; '
+		+ 'background:var(--background-color, Canvas); color:var(--text-color, CanvasText); '
+		+ 'border:1px solid currentColor; border-radius:6px; font-size:0.9rem; text-align:start; '
+		+ 'overflow:auto; overscroll-behavior:contain }',
+	'.ap-monthly-popup dl { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:6px 12px; margin:10px 0 }',
+	'.ap-monthly-popup dt, .ap-monthly-popup dd { margin:0; overflow-wrap:anywhere }',
+	'.ap-monthly-popup dd { text-align:end }',
+	'.ap-monthly-popup p { margin:0; padding-top:8px; border-top:1px solid; overflow-wrap:anywhere }',
 	'.ap-heat-quota, .ap-heat-quota label { display:flex; align-items:center; gap:0.25em; min-width:0 }',
 	'.ap-heat-palette { width:auto; margin:0 0 0 auto; flex-shrink:0 }',
-	'.ap-heat-info { position:static!important; color:inherit }',
-	'.ap-heat-info > span { box-sizing:border-box; max-width:100%!important }',
 	'.ap-quota-control { display:inline-flex; position:relative; align-items:center; min-width:0; max-width:100% }',
 	'.ap-quota-control select { width:8em; min-width:0; max-width:100% }',
 	'.ap-quota-control > span { position:absolute; inset:0 1.5em 0 0; display:inline-flex; '
@@ -606,6 +610,70 @@ return view.extend({
 		return request;
 	},
 
+	/* Local top-layer popover: no shared hint or ancestor overflow changes. */
+	createMonthlyInfo: function() {
+		this.closeMonthlyInfo?.();
+		this.monthlyDetails = E('dl');
+		this.monthlyPopup = E('div', { popover: 'manual', 'class': 'ap-monthly-popup',
+			role: 'region', 'aria-label': _('Monthly traffic statistics', 'aether-proxy') }, [
+			E('strong', {}, [_('Monthly traffic statistics', 'aether-proxy')]), this.monthlyDetails,
+			E('p', {}, [_('Only recorded proxy traffic on this device is counted; it may differ from your provider’s billing data.', 'aether-proxy')])
+		]);
+		let open = false, pointerOpen = null;
+		const position = () => this.positionMonthlyInfo();
+		const outside = event => {
+			if (!this.monthlyInfo.contains(event.target)) show(false);
+		};
+		const show = visible => {
+			if (visible === open) return;
+			open = visible;
+			this.monthlyInfo.setAttribute('aria-expanded', String(open));
+			if (open) {
+				this.monthlyPopup.showPopover();
+				position();
+			}
+			else this.monthlyPopup.hidePopover();
+			for (const [type, handler] of [['resize', position], ['scroll', position], ['pointerdown', outside]])
+				window[open ? 'addEventListener' : 'removeEventListener'](type, handler, true);
+			for (const type of ['resize', 'scroll'])
+				window.visualViewport?.[open ? 'addEventListener' : 'removeEventListener'](type, position);
+		};
+		this.closeMonthlyInfo = () => show(false);
+		this.monthlyInfo = E('span', { role: 'button', tabindex: '0',
+			'aria-label': _('Monthly traffic statistics', 'aether-proxy'), 'aria-expanded': 'false',
+			style: 'cursor:help; margin-left:0.25em',
+			pointerdown: () => { pointerOpen = open; },
+			pointercancel: () => { pointerOpen = null; },
+			focus: () => show(true),
+			blur: () => { pointerOpen = null; show(false); },
+			click: event => {
+				event.preventDefault(); event.stopPropagation();
+				show(!(pointerOpen ?? open)); pointerOpen = null;
+			},
+			keydown: event => {
+				if (!['Escape', 'Enter', ' '].includes(event.key)) return;
+				event.preventDefault(); event.stopPropagation(); pointerOpen = null;
+				if (!event.repeat) show(event.key !== 'Escape' && !open);
+			}
+		}, ['ⓘ', this.monthlyPopup]);
+	},
+
+	positionMonthlyInfo: function() {
+		const popup = this.monthlyPopup;
+		const viewport = window.visualViewport;
+		const left = (viewport?.offsetLeft ?? 0) + 8, top = (viewport?.offsetTop ?? 0) + 8;
+		const right = left + (viewport?.width ?? window.innerWidth) - 16;
+		const bottom = top + (viewport?.height ?? window.innerHeight) - 16;
+		const anchor = this.monthlyInfo.getBoundingClientRect();
+		popup.style.maxWidth = Math.max(0, right - left) + 'px';
+		popup.style.maxHeight = Math.max(0, bottom - top) + 'px';
+		const { width, height } = popup.getBoundingClientRect();
+		popup.style.left = Math.max(left, Math.min(anchor.right - width, right - width)) + 'px';
+		const below = anchor.bottom + 6;
+		popup.style.top = Math.max(top, Math.min(below + height <= bottom ? below : anchor.top - 6 - height,
+			bottom - height)) + 'px';
+	},
+
 	quotaSelection: function(bytes) {
 		this.quotaSelect.value = bytes == null ? 'none'
 			: QUOTA_PRESETS.includes(bytes / 1e9) ? String(bytes / 1e9) : 'custom';
@@ -722,17 +790,9 @@ return view.extend({
 			E('option', { value: 'seafoam' }, [_('Sea-mist teal', 'aether-proxy')]) ]);
 		this.heatmapPalette.value = this.heatmapOptions.palette;
 		this.heatmapSettingsStatus = E('small', { 'class': 'ap-heat-status', role: 'status', 'aria-live': 'polite' });
-		this.heatmapInfo = ap.hint_icon({
-			label: _('Heatmap information', 'aether-proxy'),
-			text: _('Retains the last 183 days of history. More intense colour means more usage; missing dates stay blank.', 'aether-proxy')
-		});
-		this.heatmapInfo.setAttribute('class', 'ap-heat-info');
 		this.monthlyUsage = E('strong', {}, ['—']);
 		this.monthlyShare = E('span');
-		this.monthlyInfo = ap.hint_icon({
-			label: _('Monthly traffic statistics', 'aether-proxy'), text: ''
-		});
-		this.monthlyInfo.setAttribute('class', 'ap-heat-info');
+		this.createMonthlyInfo();
 		this.monthlyNode = E('span', { 'class': 'ap-heat-monthly' }, [
 			E('small', {}, [_('Used this month', 'aether-proxy')]), this.monthlyUsage,
 			this.monthlyShare, this.monthlyInfo
@@ -741,7 +801,7 @@ return view.extend({
 		dom.content(this.heatmapContainer, [
 			E('div', { 'class': 'ap-heat-caption' }, [
 				E('span', { 'class': 'ap-heat-quota' }, [
-					E('label', {}, [ _('Monthly quota', 'aether-proxy'), ' ', this.quotaControl ]), this.heatmapInfo
+					E('label', {}, [ _('Monthly quota', 'aether-proxy'), ' ', this.quotaControl ])
 				]), this.monthlyNode, this.heatmapPalette
 			]), this.quotaErrorNode, this.heatmapGridNode, this.historyErrorNode, this.heatmapSettingsStatus
 		]);
@@ -791,6 +851,7 @@ return view.extend({
 		if (enabled && !this.heatmapContainer.children.length)
 			this.createHeatmap();
 		if (!enabled && this.heatmapContainer.children.length) {
+			this.closeMonthlyInfo?.();
 			dom.content(this.heatmapContainer, []);
 			this.heatmapCells = null;
 		}
@@ -808,9 +869,11 @@ return view.extend({
 			this.monthlyUsage.textContent = vm.monthly.usage;
 			this.monthlyShare.textContent = vm.monthly.share;
 			this.monthlyShare.setAttribute('style', this.colorStyle(vm.monthly.level));
-			this.monthlyInfo.setAttribute('title', vm.monthly.tip);
-			// The glyph is a text node, so native children contains only the bubble.
-			this.monthlyInfo.lastChild.textContent = vm.monthly.tip;
+			dom.content(this.monthlyDetails, vm.monthly.rows.flatMap(([label, value], index) => [
+				E('dt', index === 1 ? { title: _('Only proxy traffic in existing statistics records on this device is summed. Uncollected periods are excluded; a recorded day does not imply complete all-day collection.', 'aether-proxy') } : {}, [label]), E('dd', {}, [value])
+			]));
+			if (this.monthlyInfo.getAttribute('aria-expanded') === 'true')
+				this.positionMonthlyInfo();
 			if (!this.quotaSynced && this.heatmapReply) {
 				this.quotaCommitted = vm.quota;
 				this.quotaSelection(vm.quota);
@@ -1637,6 +1700,7 @@ return view.extend({
 			[this.actionFields, this.switchOverlay, this.heatmapStyle]);
 
 		this.lifetime = ap.view_lifetime(root, () => {
+			this.closeMonthlyInfo?.();
 			this.poller?.stop();
 			this.poller = null;
 			this.initialReading = false;

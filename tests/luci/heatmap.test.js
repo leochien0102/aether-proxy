@@ -24,7 +24,18 @@ const po = parsePo(fs.readFileSync(PO, 'utf8'));
    so the assertions check the documented Chinese wording end to end. */
 globalThis._ = (s) => po[s] ?? s;
 
-globalThis.E = element;
+globalThis.E = (...args) => {
+	const node = element(...args);
+	node.getBoundingClientRect = () => node.attrs.popover
+		? { width: Math.min(300, parseFloat(node.style.maxWidth) || 300), height: 230 }
+		: { left: 180, right: 196, top: 80, bottom: 96 };
+	if (node.attrs.popover) {
+		node.hidden = true;
+		node.showPopover = () => { node.hidden = false; };
+		node.hidePopover = () => { node.hidden = true; };
+	}
+	return node;
+};
 
 function tr(msgid, ...args) {
 	let s = po[msgid] ?? msgid;
@@ -57,7 +68,7 @@ function dashboardModel() {
    double that records every call and answers from `replies` (method → value
    or function of the params). `state.heatmap` is what UCI reports for
    stats.heatmap_enabled and can be flipped between refreshes. */
-function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { count: 90, size: 25, palette: 'multi' }, storageError = false, storageReadError = false, rawPreferences } = {}) {
+function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { count: 90, size: 25, palette: 'multi' }, storageError = false, storageReadError = false, rawPreferences, viewportWidth = 390, viewportHeight = 844 } = {}) {
 	// Each fixture is a fresh page, not focus moving out of the previous test.
 	modalDocument.activeElement = null;
 	const calls = [];
@@ -94,6 +105,7 @@ function loadView({ replies = {}, state = { heatmap: '0' }, preferences = { coun
 		'aether-proxy.common': ap,
 		'aether-proxy.model.overview': model
 	}, { window: {
+		innerWidth: viewportWidth, innerHeight: viewportHeight,
 		setTimeout: () => 0, clearTimeout: () => {},
 		localStorage: {
 			getItem: key => {
@@ -162,10 +174,14 @@ test('T16.145 model: current local month deduplicates dates, excludes old/future
 	assert.equal(m.usage, '63.28 GB');
 	assert.equal(m.share, tr('(%s)', '63.3%'));
 	assert.equal(m.level, 'neutral');
-	assert.ok(m.tip.includes(tr('Period: %s to %s', '2027-01-01', '2027-01-03')));
-	assert.ok(m.tip.includes(tr('Days with records: %s / %s days through today', 2, 3)));
-	assert.ok(m.tip.includes(tr('Upload: %s', '21.64 GB')));
-	assert.ok(m.tip.includes(tr('Download: %s', '41.64 GB')));
+	assert.deepEqual(m.rows, [
+		[tr('Statistics period'), '01/01 – 01/03'],
+		[tr('Recorded days'), tr('%s / %s days', 2, 3)],
+		[tr('Uploaded traffic'), '21.64 GB'],
+		[tr('Downloaded traffic'), '41.64 GB']
+	]);
+	assert.equal(summary([]).rows[1][1], tr('%s / %s days', 0, 3));
+	assert.equal(summary([]).rows[2][1], '—');
 	assert.equal(summary(days, '2027-02-01').usage, '—');
 	assert.equal(summary([entry('2027-01-01', 0)]).usage, '0.00 GB');
 	assert.equal(summary([entry('2027-01-01', 0)]).share, tr('(%s)', '0.0%'));
@@ -192,9 +208,9 @@ for (const language of ['en', 'zh']) {
 			assert.equal(usage.tag, 'strong');
 			assert.equal(usage.textContent, '63.28 GB');
 			assert.equal(view.monthlyShare.textContent, language === 'zh' ? '（63.3%）' : '(63.3%)');
-			assert.notEqual(hint, view.heatmapInfo);
-			assert.equal(hint.attrs.title, hint.lastChild.textContent);
-			assert.ok(hint.attrs.title.includes(language === 'zh' ? '服务商账单为准' : 'provider’s bill'));
+			assert.equal(view.heatmapInfo, undefined);
+			assert.equal(hint.attrs.title, undefined, 'no competing native tooltip');
+			assert.ok(hint.lastChild.textContent.includes(language === 'zh' ? '服务商计费数据' : 'billing data'));
 			for (const key of ['Enter', 'Escape', ' ']) hint.emit({ type: 'keydown', key });
 			assert.equal(hint.attrs['aria-expanded'], 'true');
 			hint.emit({ type: 'blur' });
@@ -252,12 +268,12 @@ test('T16.145 rework: native children excludes the text glyph; cold render, quot
 		assert.equal(hint.children.length, 1);
 		assert.equal(hint.children[1], undefined, 'the original indexing would throw in Chromium');
 		assert.equal(hint.children[0], bubble);
-		assert.equal(bubble.textContent, hint.attrs.title);
 		assert.equal(view.monthlyUsage.textContent, '63.28 GB');
-		assert.ok(bubble.textContent.includes('\n'));
-		// The shared inline normal must lose to this view-only important declaration.
-		assert.equal(bubble.style.whiteSpace, 'normal');
-		assert.match(view.heatmapStyle.textContent, /\.ap-heat-monthly \.ap-heat-info > span \{ white-space:pre-line!important;[^}]*max-height:min\(40vh, 156px\); overflow-y:auto; overflow-wrap:anywhere/);
+		assert.equal(bubble.attrs.popover, 'manual', 'native top layer escapes clipped ancestors');
+		assert.equal(findAll(bubble, 'dt').length, 4);
+		assert.equal(findAll(bubble, 'dd').length, 4);
+		assert.match(view.heatmapStyle.textContent, /grid-template-columns:auto minmax\(0, 1fr\)/);
+		assert.doesNotMatch(view.heatmapStyle.textContent, /156px|40vh/);
 		hint.emit({ type: 'keydown', key: 'Enter' });
 		assert.equal(bubble.hidden, false);
 		await view.saveQuota(50e9);
@@ -266,7 +282,6 @@ test('T16.145 rework: native children excludes the text glyph; cold render, quot
 		t.mock.method(Date, 'now', () => new Date(2026, 10, 16, 12, 1).getTime());
 		await view.fetchRefresh();
 		assert.equal(hint.lastChild, bubble);
-		assert.equal(bubble.textContent, hint.attrs.title);
 		assert.ok(bubble.textContent.includes('40.00 GB'));
 		assert.equal(view.monthlyUsage.textContent, '80.00 GB');
 		hint.emit({ type: 'keydown', key: 'Escape' });
@@ -325,8 +340,47 @@ test('T16.145 view: failed month-rollover read does not label last month as this
 	await view.fetchRefresh();
 	assert.equal(view.monthlyUsage.textContent, '—');
 	assert.equal(view.monthlyShare.textContent, '');
-	assert.ok(view.monthlyInfo.attrs.title.includes('2026-12-01'));
+	assert.equal(findAll(view.monthlyDetails, 'dd')[0].textContent, '12/01 – 12/01');
 	assert.equal(view.historyErrorNode.hidden, false);
+});
+
+test('monthly popover: 320/390/820/1440 clamp, right alignment, downward default and upward avoidance', async () => {
+	for (const viewportWidth of [320, 390, 820, 1440]) {
+		const { view, windowListeners, emitWindow, state } = loadView({ viewportWidth,
+			state: { heatmap: '1' }, replies: { stats_history: history() } });
+		view.render(await view.load());
+		await view.initialRequest;
+		const popup = view.monthlyPopup, icon = view.monthlyInfo;
+		for (const right of [24, viewportWidth / 2, viewportWidth - 8]) {
+			for (const bottom of [96, 800]) {
+				icon.getBoundingClientRect = () => ({ right, bottom, top: bottom - 16 });
+				icon.emit({ type: 'focus' });
+				view.positionMonthlyInfo();
+				const { width, height } = popup.getBoundingClientRect();
+				const x = parseFloat(popup.style.left), y = parseFloat(popup.style.top);
+				assert.ok(x >= 8 && x + width <= viewportWidth - 8);
+				assert.ok(y >= 8 && y + height <= 836);
+				if (right - width >= 8) assert.equal(x + width, right);
+				assert.equal(y, bottom === 96 ? bottom + 6 : bottom - 16 - 6 - height);
+				icon.emit({ type: 'keydown', key: 'Escape' });
+				assert.equal(popup.hidden, true);
+			}
+		}
+		icon.emit({ type: 'pointerdown' });
+		icon.emit({ type: 'focus' });
+		icon.emit({ type: 'click' });
+		assert.equal(popup.hidden, false, 'touch focus does not immediately close');
+		emitWindow('scroll');
+		emitWindow('resize');
+		emitWindow('pointerdown', { target: view.quotaSelect });
+		assert.equal(popup.hidden, true, 'outside touch closes');
+		icon.emit({ type: 'focus' });
+		state.heatmap = '0';
+		await view.fetchRefresh();
+		assert.equal(popup.hidden, true);
+		for (const type of ['pointerdown', 'scroll', 'resize'])
+			assert.equal(windowListeners.get(type)?.size ?? 0, 0, 'listeners removed: ' + type);
+	}
 });
 
 test('heatmap: switch is only the exact UCI value 1', () => {
@@ -572,7 +626,8 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	assert.deepEqual(caption.children.map((n) => n.tag), [ 'span', 'span', 'select' ]);
 	assert.equal(caption.children[0].children[0].children.at(-1), view.quotaControl);
 	assert.equal(caption.children[0].textContent.startsWith(tr('Monthly quota')), true);
-	assert.equal(caption.children[0].children.at(-1), view.heatmapInfo, 'neutral info sits directly after quota');
+	assert.equal(caption.children[0].children.length, 1, 'quota has only its label and control');
+	assert.equal(view.heatmapInfo, undefined, 'colour information icon was removed');
 	assert.equal(caption.children[1], view.monthlyNode);
 	assert.equal(caption.children[2], view.heatmapPalette);
 	assert.equal(view.heatmapCaption, undefined, 'no separate title line');
@@ -628,7 +683,7 @@ test('T16.135 view: fitted columns, persistent caption and responsive theme-awar
 	const mono = css.split('.ap-heat-mono {')[1].split('}')[0];
 	for (const [i, percent] of [22, 38, 54, 72].entries())
 		assert.ok(mono.includes('--ap-heat-' + (i + 1) + ':color-mix(in srgb, currentColor ' + percent + '%, transparent)'));
-	assert.doesNotMatch(css, /(?:^|[;{\s])border(?:-(?:top|right|bottom|left|color|style|width))?\s*:/);
+	assert.doesNotMatch(css.split('.ap-heat-grid {')[1].split('}')[0], /border\s*:/);
 	assert.ok(css.includes('--ap-heat-5:currentColor'));
 	assert.doesNotMatch(css, /legend|swatch|ap-rel-|box-shadow|::after|repeat\((15|30)/);
 	assert.doesNotMatch(css, /max-width:400px|inline-size|379\.5px|35%|65%/);
@@ -1087,9 +1142,11 @@ for (const language of ['en', 'zh']) {
 			assert.equal(view.heatmapSettingsStatus.attrs.role, 'status');
 			assert.equal(view.heatmapSettingsStatus.attrs['aria-live'], 'polite');
 
-			const info = view.heatmapInfo;
-			assert.equal(info.attrs['aria-label'], translate('Heatmap information'));
-			assert.equal(info.attrs.title, translate('Retains the last 183 days of history. More intense colour means more usage; missing dates stay blank.'));
+			assert.equal(view.heatmapInfo, undefined);
+			assert.equal(findAll(toolbar, 'span').filter(n => n.attrs.role === 'button').length, 1);
+			const info = view.monthlyInfo;
+			assert.equal(info.attrs['aria-label'], translate('Monthly traffic statistics'));
+			assert.equal(info.attrs.title, undefined);
 			assert.equal(info.children[0].textContent, 'ⓘ', 'neutral existing hint glyph');
 			info.emit({ type: 'focus' });
 			assert.equal(info.attrs['aria-expanded'], 'true');
@@ -1101,7 +1158,7 @@ for (const language of ['en', 'zh']) {
 			info.emit({ type: 'blur' });
 			assert.equal(info.attrs['aria-expanded'], 'false');
 
-			if (language === 'zh') assert.equal(info.attrs.title, '保留近 183 天历史，颜色越浓用量越大，缺失日期留空。');
+			if (language === 'zh') assert.equal(findAll(view.monthlyPopup, 'strong')[0].textContent, '本月流量统计');
 			select.focus();
 			select.value = 'seafoam';
 			select.emit('change');
@@ -1116,8 +1173,7 @@ for (const language of ['en', 'zh']) {
 			assert.match(css, /overflow-x:auto/);
 			assert.match(css, /\.ap-heat-cell \{ width:18px; height:18px/);
 			assert.doesNotMatch(css, /ap-heat-panel|ap-heat-display|ap-heat-settings/);
-			assert.match(css, /\.ap-heat-info \{ position:static!important/);
-			assert.match(css, /\.ap-heat-info > span \{[^}]*max-width:100%!important/);
+			assert.doesNotMatch(css, /ap-heat-info/);
 			assert.match(css, /\.ap-heat-status:not\(\.ap-heat-error\) \{ position:absolute;/);
 			assert.doesNotMatch(css, /\.ap-traffic-live \{[^}]*height:/);
 			assert.equal(view.heatmapContainer.children[0], toolbar);
