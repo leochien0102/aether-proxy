@@ -136,7 +136,7 @@ let policy_factory = loadstring('(function(' + join(', ', names) + ') { ' +
 	substr(source, wait_start, wait_end - wait_start) + substr(source, start, end - start) +
 	' return { observe: backend_instance, verify: backend_verify }; })')();
 for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
-	'unknown', 'old-unhealthy', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
+	'unknown', 'old-unhealthy', 'old-recovery-failed', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
 	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
 	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version' ]) {
@@ -207,7 +207,7 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 				return { code: 124 };
 			}
 			if (scenario == 'recovery-survivor') return { code: 124 };
-			if (scenario == 'recovery-failed') return { code: 7 };
+			if (scenario == 'old-recovery-failed' || scenario == 'recovery-failed') return { code: 7 };
 			make_new(true);
 			return { code: 0 };
 		}
@@ -225,7 +225,7 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 	if (index([ 'starting', 'new-failed', 'recovery-failed', 'recovery-survivor' ], scenario) >= 0) state = { ...state, state: 'starting', last_probe: { ok: false, at: 21 } };
 	if (scenario == 'probe-before-start') state.last_probe.at = 19;
 	if (scenario == 'hook-stopmark') state.state = 'starting';
-	if (scenario == 'old-unhealthy' || scenario == 'recovery-timeout-old') {
+	if (scenario == 'old-recovery-failed' || scenario == 'old-unhealthy' || scenario == 'recovery-timeout-old') {
 		// A genuinely unhealthy old instance, not an originally stopped service.
 		before.state = old;
 		state = { ...old, state: 'degraded', last_probe: { ok: false, at: 12 } };
@@ -243,6 +243,7 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 		result.after.pid == 200 && length(actions) == 1, 'timeout missed surviving old PID behind a new registration');
 	else if (scenario == 'recovery-timeout-old') assert(result.preserve && !result.unchanged && !result.ok &&
 		result.after.pid == 100 && length(actions) == 1, 'timeout did not protect resampled healthy old daemon');
+	else if (scenario == 'old-recovery-failed') assert(!result.ok && !result.preserve && length(actions) == 1 && actions[0] == 'restart', 'confirmed unhealthy old daemon blocked rollback');
 	else if (scenario == 'recovery-failed') assert(!result.ok && length(actions) == 1, 'failed recovery retried');
 	else if (scenario == 'stopped-check-fails') assert(!result.ok && length(actions) == 1 && actions[0] == 'check', 'invalid stopped config activated');
 	else {

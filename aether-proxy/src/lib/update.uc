@@ -1122,7 +1122,7 @@ function backend_verify(ctx, opts, before, admissible) {
 	});
 	let preserve = !ok && (backend_preserve(before, after) ||
 		after.pid != null && (after.state == null || backend_healthy(after)));
-	if (!ok && !preserve && before.known && before.pid != null && backend_healthy(before)) {
+	if (!ok && !preserve && !backend_same(before, after) && before.known && before.pid != null && backend_healthy(before)) {
 		// A failed/timed-out restart may register a new PID without reaping the old one.
 		let stat = fs.readfile(system_path(ctx.root, `${C.PROC_DIR}/${before.pid}/stat`));
 		if (stat == null)
