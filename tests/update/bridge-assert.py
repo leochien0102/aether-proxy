@@ -27,6 +27,8 @@ if mode == 'installed':
 for call, version, name in zip(calls, expected, names):
     filename = (f'{name}_{version}_aarch64_generic.ipk' if manager == 'opkg'
                 else f'{name}-{version}_aarch64_generic.apk')
+    if mode in ('rollback', 'mismatch-rollback') and version == installed:
+        filename = 'new-' + filename
     assert Path(call.split()[-1]).name == filename, calls
     assert ('install ' if manager == 'opkg' else 'add --allow-untrusted ') in call, call
 if mode in ('rollback', 'mismatch-rollback') and manager == 'opkg':

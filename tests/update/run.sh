@@ -72,6 +72,8 @@ PY
  "$USIGN" -S -m "$T/ch2/manifest.json" -s "$T/sec" >/dev/null 2>&1
 }
 make_manifest
+"$UCODE" "$ROOT/tests/update/backend-recovery.uc" -- "$ROOT/aether-proxy/src/lib/update.uc" \
+	&& ok 'backend offline recovery unit regressions' || bad 'backend offline recovery unit regressions'
 cat > "$T/bin/aether-proxy" <<WRAPPER
 #!/bin/sh
 exec "$UCODE" -S "$ENTRY" -- "\$@"
@@ -543,7 +545,11 @@ rollback_case() {
 	rc=$?
 	expect "T8.23 $label exit 1" 1 "$rc"
 	expect "T8.23 $label remains UPDATE_VERIFY_FAILED" UPDATE_VERIFY_FAILED "$(get "$out" code)"
-	expect "T8.23 $label rolled_back true" true "$(get "$out" rolled_back)"
+	if [ "$label" = 'luci app group backend mismatch rejects recovery' ]; then
+		expect "T8.23 $label rolled_back false" false "$(get "$out" rolled_back)"
+	else
+		expect "T8.23 $label rolled_back true" true "$(get "$out" rolled_back)"
+	fi
 	expect "T8.23 $label restart count" "$restarts" "$(wc -l < "$UPDATE_INIT_CALLS" | tr -d ' ')"
 	expect "T8.23 $label SIGUSR2 count" "$signals" "$(wc -l < "$UPDATE_SIGNAL_CALLS" | tr -d ' ')"
 	expect "T8.23 $label installs exactly twice" 2 "$(wc -l < "$UPDATE_PACKAGE_CALLS" | tr -d ' ')"
@@ -554,7 +560,8 @@ import json, pathlib, sys
 events = [json.loads(line) for line in pathlib.Path(events_file).read_text().splitlines()]
 update_events = [event['code'] for event in events
                  if event['code'] in ('UPDATE_VERIFY_FAILED', 'UPDATE_ROLLED_BACK', 'UPDATE_INSTALLED')]
-assert update_events == ['UPDATE_VERIFY_FAILED', 'UPDATE_ROLLED_BACK'], update_events
+expected_events = ['UPDATE_VERIFY_FAILED'] if package == 'luci-app-aether-proxy' else ['UPDATE_VERIFY_FAILED', 'UPDATE_ROLLED_BACK']
+assert update_events == expected_events, update_events
 for line in pathlib.Path(signals_file).read_text().splitlines():
     assert line.startswith('call service signal '), line
     request = json.loads(line[len('call service signal '):])
@@ -613,7 +620,8 @@ unset UPDATE_SIGNAL_EXIT
 # T9.38: app requests now check the backend, so its mismatch recovers with restart.
 # Standalone i18n still rolls back without activating the service.
 export UPDATE_STATUS_VERSION=0.0.0-r0
-rollback_case 'luci app group backend mismatch activates recovery' luci-app-aether-proxy running no none 2 0
+# Backend recovery now rejects the still-mismatched installed version before activation.
+rollback_case 'luci app group backend mismatch rejects recovery' luci-app-aether-proxy running no none 1 0
 rollback_case 'luci i18n rollback has no activation' luci-i18n-aether-proxy-zh-cn running no none 0 0
 unset UPDATE_STATUS_VERSION
 rm "$T/bin/aether-xray"

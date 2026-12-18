@@ -36,7 +36,7 @@ let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
 	+ helper('fs_error', 'system_path')
 	+ helper('system_path', 'read_object')
 	+ helper('unlink_file', 'asset_filename')
-	+ helper('install_with_rollback', 'companion_candidate')
+	+ helper('discard_asset', 'companion_candidate')
 	+ package_update_selected_src
 	+ package_update_src
 	+ '\nreturn { package_update, ready: budget_ready, left: budget_left }; })')();

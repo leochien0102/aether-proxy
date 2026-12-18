@@ -31,6 +31,8 @@ def asset_call(package, version, previous):
     else:
         prefix = 'add --allow-untrusted '
         filename = f'{package}-{version}_aarch64_generic.apk'
+    if package == backend and previous:
+        filename = 'new-' + filename
     return prefix + str(root / 'root/tmp/aether-proxy-dl' / filename)
 
 

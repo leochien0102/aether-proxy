@@ -991,12 +991,12 @@ function restart_service(ctx) {
 
 function activate_rollback(ctx, name, before_state) {
 	if (index([ 'starting', 'running', 'degraded' ], before_state?.state) < 0)
-		return;
-	// Best effort only: do not verify again or turn a completed rollback into a new result.
+		return true;
 	if (name == 'aether-proxy')
-		restart_service(ctx);
-	else if (name == C.XRAY_CORE_PACKAGE)
-		signal_xray(ctx);
+		return restart_service(ctx);
+	if (name == C.XRAY_CORE_PACKAGE)
+		return signal_xray(ctx);
+	return true;
 }
 
 function verify_package(ctx, opts, pm, name, version, before_state, before_probe) {
@@ -1044,6 +1044,11 @@ function verify_package(ctx, opts, pm, name, version, before_state, before_probe
 	return false;
 }
 
+function discard_asset(path) {
+	if (path != null && unlink_file(path) == null)
+		log.event('error', 'FS_FAILED', { op: 'unlink', path, detail: fs_error() });
+}
+
 // Install one manifest-selected package. All package-manager calls happen only after the
 // signed manifest and downloaded asset have both been verified.
 function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previous) {
@@ -1059,43 +1064,83 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 		let code = selected.bridge_step && downloaded.code == 'UPDATE_VERIFY_FAILED' ? 'BRIDGE_UNAVAILABLE' : downloaded.code;
 		return { ok: false, code, exit: 1, detail: downloaded.detail ?? downloaded.code };
 	}
+	let prior = package_asset(selected.manifest, name, arch, pm, false);
+	let previous_asset = package_asset(selected.manifest, name, arch, pm, true);
+	// --previous restores current on failure; bridge callers supply their signed predecessor.
+	let rollback = previous == true ? prior : previous_asset;
+	let cached = null;
+	if (name == C.PROG && rollback != null) {
+		if (!budget_ready()) {
+			discard_asset(downloaded.path);
+			return incomplete();
+		}
+		// Keep the package extension, but never collide with the forward asset or its .part.
+		let cache_name = `new-${rollback.url}`;
+		while (cache_name == asset.url || cache_name + '.part' == asset.url || cache_name == asset.url + '.part')
+			cache_name = `new-${cache_name}`;
+		cached = download_asset(opts, selected.urls, rollback, cache_name);
+		if (!cached.ok) {
+			discard_asset(downloaded.path);
+			discard_asset(`${ctx.download_dir}/${cache_name}`);
+			discard_asset(`${ctx.download_dir}/${cache_name}.part`);
+			return { ok: false, code: cached.code, exit: 1,
+				detail: `rollback asset unavailable before install: ${cached.detail ?? cached.code}` };
+		}
+	}
 	if (!budget_ready()) {
-		if (unlink_file(downloaded.path) == null)
-			log.event('error', 'FS_FAILED', { op: 'unlink', path: downloaded.path, detail: fs_error() });
+		discard_asset(downloaded.path);
+		discard_asset(cached?.path);
 		return incomplete();
 	}
 	log.event('notice', 'UPDATE_STARTED', { package: name, version: asset.version });
 	let installed = install_package(ctx, pm, downloaded.path, previous == true);
 	if (fs.stat(downloaded.path) != null && !fs.unlink(downloaded.path))
 		log.event('error', 'FS_FAILED', { op: 'unlink', path: downloaded.path, detail: fs_error() });
-	if (!installed.ok)
+	if (!installed.ok) {
+		discard_asset(cached?.path);
 		return { ok: false, code: 'CMD_FAILED', exit: 1, detail: installed.detail };
+	}
 	let verified = verify_package(ctx, opts, pm, name, asset.version, before_state, before_probe);
 	if (verified && !verify_installed_version(ctx, pm, name, asset.version))
 		verified = false;
 	if (verified) {
+		discard_asset(cached?.path);
 		log.event('notice', 'UPDATE_INSTALLED', { package: name, version: asset.version });
 		return { ok: true, exit: 0, value: { ok: true, package: name, from: from.version, to: asset.version, rolled_back: false, code: null } };
 	}
 	log.event('error', 'UPDATE_VERIFY_FAILED', { package: name, version: asset.version });
-	let prior = package_asset(selected.manifest, name, arch, pm, false);
-	let previous_asset = package_asset(selected.manifest, name, arch, pm, true);
-	// --previous is an explicit downgrade request, not a failed upgrade; restore current only if
-	// its post-install check fails.
-	let rollback = previous == true ? prior : previous_asset;
 	if (rollback == null)
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: 'no rollback version is available',
 			value: { ok: false, package: name, from: from.version, to: asset.version, rolled_back: false, code: 'UPDATE_VERIFY_FAILED', detail: '无可回滚的版本' } };
-	let rollback_file = download_asset(opts, selected.urls, rollback, rollback.url);
+	let rollback_file = cached ?? download_asset(opts, selected.urls, rollback, rollback.url);
 	if (!rollback_file.ok)
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: `rollback asset unavailable: ${rollback_file.code}` };
+	// Recheck the retained bytes immediately before recovery, without any network fallback.
+	if (cached != null) {
+		let stat = fs.stat(cached.path);
+		if (stat == null || stat.type != 'file' || stat.size != rollback.size || file_sha256(cached.path) != lc(rollback.sha256)) {
+			discard_asset(cached.path);
+			return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: 'rollback cache size or sha256 mismatch' };
+		}
+	}
 	let rolled = install_package(ctx, pm, rollback_file.path, true);
 	if (fs.stat(rollback_file.path) != null && !fs.unlink(rollback_file.path))
 		log.event('error', 'FS_FAILED', { op: 'unlink', path: rollback_file.path, detail: fs_error() });
 	if (!rolled.ok)
 		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: `rollback failed: ${rolled.detail}` };
+	if (name == C.PROG && !verify_installed_version(ctx, pm, name, rollback.version))
+		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: 'rollback installed version mismatch' };
 	log.event('error', 'UPDATE_ROLLED_BACK', { package: name, version: rollback.version });
-	activate_rollback(ctx, name, before_state);
+	let activated = activate_rollback(ctx, name, before_state);
+	if (name == C.PROG && activated && index([ 'starting', 'running', 'degraded' ], before_state?.state) >= 0)
+		activated = wait_for(ctx, wait_limit(C.UPDATE_SERVICE_WAIT_SECS), () =>
+			index([ 'running', 'degraded' ], service_state(ctx)?.state) >= 0);
+	if (name == C.PROG && !activated) {
+		let detail = `package rolled back to ${rollback.version}; service recovery failed`;
+		return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail,
+			value: { ok: false, package: name, from: from.version, to: asset.version,
+				rolled_back: true, code: 'UPDATE_VERIFY_FAILED', detail } };
+	}
 	return { ok: false, code: 'UPDATE_VERIFY_FAILED', exit: 1, detail: `verification failed; rolled back to ${rollback.version}`,
 		value: { ok: false, package: name, from: from.version, to: asset.version, rolled_back: true, code: 'UPDATE_VERIFY_FAILED' } };
 }
@@ -1234,11 +1279,6 @@ function prerequisite_asset(manifest, plat, previous) {
 	return asset != null && substr(asset.url, -length(extension)) == extension ? asset : null;
 }
 
-function discard_prerequisite_asset(path) {
-	if (path != null && unlink_file(path) == null)
-		log.event('error', 'FS_FAILED', { op: 'unlink', path, detail: fs_error() });
-}
-
 function prerequisite_prepare(opts, selected, plat) {
 	let ctx = selected.ctx;
 	let cursor = uci.cursor(opts.confdir);
@@ -1280,13 +1320,13 @@ function prerequisite_prepare(opts, selected, plat) {
 	if (!downloaded.ok)
 		return { ...downloaded, prerequisite, recovery };
 	if (!budget_ready()) {
-		discard_prerequisite_asset(downloaded.path);
-		discard_prerequisite_asset(recovery?.path);
+		discard_asset(downloaded.path);
+		discard_asset(recovery?.path);
 		return { ...incomplete(), prerequisite };
 	}
 	log.event('notice', 'UPDATE_STARTED', { package: 'aether-dns', version: asset.version });
 	let installed_new = install_package(ctx, plat.pm, downloaded.path, installed.version != null);
-	discard_prerequisite_asset(downloaded.path);
+	discard_asset(downloaded.path);
 	let transaction = { ok: true, changed: true, prerequisite, recovery, original: installed.version };
 	prerequisite.version = asset.version;
 	prerequisite.action = 'installed';
@@ -1353,7 +1393,7 @@ function install_target(opts, selected, plat, target, install) {
 		activate_rollback(ctx, C.PROG, before);
 	}
 	if (transaction.recovery?.path != null)
-		discard_prerequisite_asset(transaction.recovery.path);
+		discard_asset(transaction.recovery.path);
 	if (result.ok && !transaction.changed && result.value?.from == target && result.value?.to == target) {
 		if (index(values(result.value.companions ?? {}), 'installed') < 0) {
 			result.code = 'UPDATE_UP_TO_DATE';
