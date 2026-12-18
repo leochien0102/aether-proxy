@@ -419,6 +419,8 @@ return view.extend({
 .aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul > li[display] { white-space:normal;max-width:100%;height:auto }
 .aether-updates .aether-update-time .cbi-dropdown:not([open]) > ul > li[display] > label { white-space:normal;overflow-wrap:anywhere }
 .aether-updates .aether-update-time .cbi-dropdown > ul.dropdown > li[selected] { background:rgba(110,130,230,.25) }
+.aether-updates .aether-update-time { container:ap-time / inline-size }
+@container ap-time (max-width:50rem) { .aether-updates .aether-update-time #cbi-aetherproxy-update-data_hour > label { width:12rem!important } }
 @media(max-width:800px) {
  .aether-updates #cbi-aetherproxy-update-data_period { display:block!important }
  .aether-updates .aether-update-time { flex-direction:column }

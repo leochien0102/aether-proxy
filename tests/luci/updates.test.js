@@ -713,6 +713,7 @@ test('update schedule keeps theme field indentation without changing compact and
 	assert.match(css, /width:15rem!important;min-width:0!important;max-width:100%!important/);
 	assert.match(css, /max-height:calc\(13\.75rem \+ 2px\).*overflow-y:auto!important/);
 	assert.match(css, /@media\(max-width:800px\)/);
+	assert.match(css, /@container ap-time .*#cbi-aetherproxy-update-data_hour > label \{ width:12rem!important/);
 	assert.match(css, /\.aether-updates \.aether-update-time \{ flex-direction:column \}/);
 	const source = fs.readFileSync(path.join(RES, 'view/aether-proxy/updates.js'), 'utf8');
 	assert.match(source, /period\.formvalue\('update'\) === 'daily' \? '12rem' : 'auto'/);
