@@ -57,7 +57,7 @@ function common(t, uci = {}) {
 	t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
 	return loadModule(path.join(RES, 'aether-proxy/common.js'), {
 		rpc: createRpc(), baseclass: { extend: props => props }, ui: {}, uci
-	}, {});
+	}, { window: { addEventListener() {}, removeEventListener() {} } });
 }
 const status = () => ({ ok: true, updates_available: {
 	arch: 'test_arch', checked: 100, packages: {

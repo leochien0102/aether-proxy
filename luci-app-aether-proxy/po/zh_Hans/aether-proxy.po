@@ -5,6 +5,22 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgctxt "aether-proxy"
+msgid "The update did not take effect. The original service is still running normally; it was not restarted or rolled back. Please check the installation result."
+msgstr "更新未生效，原服务仍正常运行，未重启、未回滚，请检查安装结果。"
+
+msgctxt "aether-proxy"
+msgid "Attaching to the running update job…"
+msgstr "正在附着到运行中的更新作业…"
+
+msgctxt "aether-proxy"
+msgid "Update job complete"
+msgstr "更新作业已完成"
+
+msgctxt "aether-proxy"
+msgid "Previous version snapshot; actions require a fresh status read."
+msgstr "上一次版本摘要，仅供参考；重新读取状态成功后方可操作。"
+
+msgctxt "aether-proxy"
 msgid "Used this month"
 msgstr "本月已用"
 

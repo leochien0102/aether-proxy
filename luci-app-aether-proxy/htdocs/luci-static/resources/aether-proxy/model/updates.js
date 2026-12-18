@@ -37,6 +37,8 @@ function relative(at, now) {
 	return _('%s days ago', 'aether-proxy').format(Math.floor(seconds / 86400));
 }
 function failure(r) {
+	if (r.code == 'UPDATE_VERIFY_FAILED' && typeof r.detail == 'string' && r.detail.startsWith('INSTANCE_UNCHANGED:'))
+		return _('The update did not take effect. The original service is still running normally; it was not restarted or rolled back. Please check the installation result.', 'aether-proxy');
 	const messages = {
 		UPDATE_FETCH_FAILED: _('Cannot reach the release channel', 'aether-proxy'),
 		MANIFEST_BAD_SIGNATURE: _('Signature verification failed', 'aether-proxy'),
@@ -104,6 +106,8 @@ function companion_result(r) {
 	return text == original ? _('%s %s', 'aether-proxy').format(text, refresh) : text + ' ' + refresh;
 }
 function package_result(name, r) {
+	if (r.code == 'UPDATE_VERIFY_FAILED' && typeof r.detail == 'string' && r.detail.startsWith('INSTANCE_UNCHANGED:'))
+		return failure(r);
 	if (r.code == 'UPDATE_UP_TO_DATE')
 		return _('Already up to date: %s', 'aether-proxy').format(r.package ?? name);
 	if (r.rolled_back)
@@ -119,7 +123,39 @@ function package_result(name, r) {
 		' ' + _('Page files may have changed; please refresh your browser.', 'aether-proxy') : '');
 }
 return baseclass.extend({
+	// Persist versions only, never channel URLs, assets, paths or backend details.
+	version_summary: function(status) {
+		const packages = {};
+		for (const name of PACKAGES) {
+			const p = status?.updates_available?.packages?.[name];
+			if (!p) continue;
+			packages[name] = {};
+			for (const key of ['installed', 'available', 'previous']) {
+				const value = key == 'available' ? p.next_step?.version ?? p[key] : p[key];
+				if (typeof value == 'string' && value.length <= 128)
+					packages[name][key] = value;
+			}
+		}
+		return { updates_available: { packages } };
+	},
+	saved_task: function(raw, now = Date.now()) {
+		try {
+			if (!raw || raw.length > 4096) return null;
+			const task = JSON.parse(raw);
+			if (!/^j_[0-9]+_[0-9]+$/.test(task.id) || task.id.length > 80 ||
+				!['update_check', 'update_package', 'update_data', 'update_unknown'].includes(task.kind) ||
+				(task.name != null && !PACKAGES.includes(task.name)) ||
+				typeof task.started != 'number' || !Number.isFinite(task.started) ||
+				task.started > now || now - task.started > 620000) return null;
+			return { id: task.id, kind: task.kind, name: task.name,
+				started: task.started, versions: this.version_summary(task.versions) };
+		} catch (_) { return null; }
+	},
 	job_progress: function(kind, name, previous, status) {
+		if (kind == 'update_unknown')
+			return _('Attaching to the running update job…', 'aether-proxy');
+		if (kind == 'update_data')
+			return _('Updating rule data…', 'aether-proxy');
 		if (kind == 'update_check')
 			return _('Checking for updates…', 'aether-proxy');
 		if (previous)
@@ -232,6 +268,8 @@ return baseclass.extend({
 	job_result: function(kind, name, job) {
 		// Job transport errors have no result; completed CLI failures do.
 		const r = job.result ?? { ...job, code: job.code ?? job.error };
+		if (kind == 'update_data' || kind == 'update_unknown')
+			return r.ok === false || job.state == 'failed' ? failure(r) : _('Update job complete', 'aether-proxy');
 		if (kind == 'update_check') {
 			if (r.ok === false || job.state == 'failed')
 				return failure(r);

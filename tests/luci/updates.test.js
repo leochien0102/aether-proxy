@@ -248,7 +248,7 @@ function buttons(node) {
 		return [];
 	return (node.tag == 'button' ? [ node ] : []).concat(node.children.flatMap(buttons));
 }
-function load_view(config = {}) {
+function load_view(config = {}, sessionStorage) {
 	globalThis.E = element;
 	const calls = [], loads = [], timers = [], maps = [], jobs = [], confirmations = [], writes = [] = [];
 	const ap = {
@@ -309,7 +309,7 @@ function load_view(config = {}) {
 		'aether-proxy.model.updates': model,
 		'aether-proxy.changelog': changelog,
 		'aether-proxy.common': ap
-	}, { window: { setTimeout: (fn, delay) => { timers.push({ fn, delay }); } }, document: {} });
+	}, { window: { sessionStorage, setTimeout: (fn, delay) => { timers.push({ fn, delay }); } }, document: {} });
 	return { page, calls, loads, timers, maps, jobs, ap, confirmations, writes,
 		start: () => {
 			assert.equal(timers.length, 1);
@@ -723,8 +723,8 @@ test('update schedule keeps theme field indentation without changing compact and
 test('T8.9b scenario 7: view job wiring, rollback confirmation, validation and translations', () => {
 	const source = fs.readFileSync(path.join(RES, 'view/aether-proxy/updates.js'), 'utf8');
 	assert.match(source, /new form.Map\('aetherproxy'/);
-	assert.match(source, /ap.run_job\('update_check', \[\]/);
-	assert.match(source, /ap.run_job\('update_package', previous \? \[ name, '--previous' \]/);
+	assert.match(source, /ap.run_job\(task.kind, task.kind == 'update_check' \? \[\]/);
+	assert.match(source, /previous \? \[task.name, '--previous'\]/);
 	assert.match(source, /cbi-button-remove/);
 	assert.match(source, /previous && !await ap\.confirm\(/);
 	assert.match(source, /text: row.confirmation,/);
@@ -738,6 +738,160 @@ test('T8.9b scenario 7: view job wiring, rollback confirmation, validation and t
 		for (const match of text.matchAll(/_\('([^']+)', 'aether-proxy'\)/g))
 			assert.ok(po[match[1]], 'missing translation: ' + match[1]);
 	}
+});
+
+function taskSession(initial) {
+	let raw = initial;
+	return { getItem: () => raw, setItem: (key, value) => { raw = value; }, removeItem: () => { raw = null; } };
+}
+function taskLifetime() {
+	let active = true;
+	const stops = new Set();
+	return { active: () => active, add(fn) { stops.add(fn); return () => stops.delete(fn); },
+		stop() { active = false; for (const fn of stops) fn(); stops.clear(); } };
+}
+test('update recovery: bounded version-only record rejects expiry, malformed fields and secrets', () => {
+	const versions = model.version_summary(all_packages_status());
+	const task = { id: 'j_100_20', kind: 'update_package', name: 'aether-proxy', started: 100000, versions };
+	assert.deepEqual(model.saved_task(JSON.stringify(task), 120000), task);
+	for (const patch of [{id: '../job'}, {kind: 'sub_update'}, {name: 'bad'}, {started: -600000},
+		{started: 120001}, {started: '100000'}])
+		assert.equal(model.saved_task(JSON.stringify({...task, ...patch}), 120000), null);
+	assert.equal(model.saved_task('broken'), null);
+	assert.equal(model.saved_task(' '.repeat(4097)), null);
+	const secret = status({...entry});
+	secret.components = {xray: {path: '/secret'}};
+	secret.updates_available.url = 'https://user:password@private/';
+	secret.updates_available.packages['aether-xray'].detail = 'private';
+	assert.doesNotMatch(JSON.stringify(model.version_summary(secret)), /private|password|secret|asset|detail|url/);
+});
+test('update recovery: snapshot is visible but inert, resume passes ID and cumulative start, completion clears and refreshes', async () => {
+	const started = Date.now() - 30000;
+	const task = { id: 'j_100_20', kind: 'update_package', name: 'aether-proxy', started,
+		versions: model.version_summary(all_packages_status()) };
+	const storage = taskSession(JSON.stringify(task));
+	const h = load_view({}, storage);
+	const root = await h.page.render();
+	assert.match(text(root), /CURRENT-1/);
+	assert.ok(buttons(h.page.inventory).every(button => button.disabled));
+	const starts = [];
+	h.ap.job_progress = (target, label, at) => { starts.push(at); return {stop() {}}; };
+	let finish;
+	h.ap.run_job = (kind, args, update, options) => {
+		assert.equal(options.id, task.id);
+		assert.equal(options.started, started);
+		update({id: task.id, kind: 'update_package', argv: ['update', 'package', 'aether-proxy'], started: started / 1000});
+		return new Promise(resolve => { finish = resolve; });
+	};
+	h.start();
+	assert.equal(h.page.busy, true);
+	await h.page.run('update_check');
+	assert.equal(h.calls.length, 0, 'no parallel initial status or conflicting action');
+	finish({state: 'ok', result: {ok: true, code: 'BRIDGE_INSTALLED', from: 'OLD', to: 'NEW'}});
+	await settle();
+	assert.deepEqual(h.calls.map(call => call.method), ['status']);
+	h.calls[0].resolve(all_packages_status());
+	await settle();
+	assert.equal(storage.getItem(), null);
+	assert.equal(h.page.busy, false);
+	assert.equal(h.page.stale, false);
+	assert.ok(starts.every(at => at === started));
+	assert.match(text(h.page.summary), /请刷新页面后继续下一步更新/);
+});
+test('update recovery: BUSY uses actual task type and departing/older task cannot overwrite new state', async () => {
+	const storage = taskSession();
+	const h = load_view({}, storage);
+	await h.page.render();
+	h.page.status = all_packages_status();
+	h.page.lifetime = taskLifetime();
+	let finish, update;
+	h.ap.run_job = (kind, args, onUpdate, options) => {
+		options.on_start('j_200_30', true);
+		update = onUpdate;
+		return new Promise(resolve => { finish = resolve; });
+	};
+	const pending = h.page.run('update_check');
+	update({kind: 'update_package', argv: ['update', 'package', 'aether-xray', '--previous'], started: Date.now() / 1000});
+	assert.equal(JSON.parse(storage.getItem()).kind, 'update_package');
+	assert.equal(JSON.parse(storage.getItem()).name, 'aether-xray');
+	h.page.lifetime.stop();
+	const newer = JSON.stringify({ id: 'j_300_40', kind: 'update_check', started: Date.now(), versions: {} });
+	storage.setItem('', newer);
+	h.page.summary.textContent = 'new view';
+	update({kind: 'update_data', started: Date.now() / 1000});
+	finish({state: 'failed', result: {ok: false, code: 'UPDATE_VERIFY_FAILED'}});
+	await pending;
+	assert.equal(storage.getItem(), newer);
+	assert.equal(h.page.summary.textContent, 'new view');
+	assert.equal(h.calls.length, 0);
+});
+test('update recovery: failed status keeps versions inert and check available; malformed/blocked storage degrades safely', async () => {
+	const h = await ready_view();
+	const retained = buttons(h.page.inventory).find(button => text(button) === '立即更新');
+	h.ap.run_job = async () => ({state: 'failed', result: {ok: false, code: 'JOB_NOT_FOUND'}});
+	h.ap.call = async () => ({ok: false, code: 'RPC_FAILED'});
+	await h.page.run('update_check');
+	assert.match(text(h.page.inventory), /CURRENT-1/);
+	assert.equal(buttons(h.page.inventory).length, 1);
+	assert.equal(buttons(h.page.inventory)[0].disabled, false);
+	const before = h.jobs.length;
+	await retained.click();
+	assert.equal(h.jobs.length, before);
+	for (const storage of [taskSession('broken'), {getItem() { throw Error('denied'); }, removeItem() { throw Error('denied'); }}]) {
+		const page = load_view({}, storage);
+		await page.page.render();
+		page.start();
+		assert.equal(page.calls[0].method, 'status');
+	}
+});
+test('update recovery: bridge follow-up replaces completed ID and late acceptance survives leaving', async () => {
+	const storage = taskSession();
+	const h = load_view({}, storage);
+	await h.page.render();
+	h.page.status = bridge_status();
+	h.page.lifetime = taskLifetime();
+	let finishCheck;
+	h.ap.run_job = (kind, args, update, options) => {
+		if (kind === 'update_package') {
+			options.on_start('j_100_20', false);
+			return Promise.resolve({state: 'ok', result: {ok: true, from: 'OLD', to: 'NEW'}});
+		}
+		options.on_start('j_200_30', false);
+		return new Promise(resolve => { finishCheck = resolve; });
+	};
+	const pending = h.page.run('update_package', 'aether-proxy');
+	await settle();
+	assert.equal(JSON.parse(storage.getItem()).id, 'j_200_30');
+	assert.equal(JSON.parse(storage.getItem()).kind, 'update_check');
+	h.page.lifetime.stop();
+	finishCheck({cancelled: true});
+	await pending;
+	assert.equal(JSON.parse(storage.getItem()).id, 'j_200_30');
+	storage.removeItem();
+	const late = load_view({}, storage);
+	await late.page.render();
+	late.page.status = all_packages_status();
+	late.page.lifetime = taskLifetime();
+	let accept;
+	late.ap.run_job = (kind, args, update, options) => new Promise(resolve => {
+		accept = () => { options.on_start('j_300_40', false); resolve({cancelled: true}); };
+	});
+	const request = late.page.run('update_package', 'aether-proxy');
+	late.page.lifetime.stop();
+	accept();
+	await request;
+	assert.equal(JSON.parse(storage.getItem()).id, 'j_300_40');
+	assert.equal(late.calls.length, 0);
+});
+
+test('update result: INSTANCE_UNCHANGED wire result overrides generic verification/rollback wording only for the exact prefix', () => {
+	const job = {state: 'failed', error: 'UPDATE_VERIFY_FAILED', result: {ok: false,
+		code: 'UPDATE_VERIFY_FAILED', detail: 'INSTANCE_UNCHANGED: installed bytes differ', rolled_back: true}};
+	assert.equal(model.job_result('update_package', 'aether-proxy', job),
+		'更新未生效，原服务仍正常运行，未重启、未回滚，请检查安装结果。');
+	job.result.detail = 'OTHER: failed';
+	job.result.rolled_back = false;
+	assert.match(model.job_result('update_package', 'aether-proxy', job), /校验失败/);
 });
 
 function all_packages_status() {

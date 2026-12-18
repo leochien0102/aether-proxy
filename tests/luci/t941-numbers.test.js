@@ -47,7 +47,7 @@ async function updateOptions(saved) {
 			section() { return section; }
 			render() { return this.renderContents(); }
 			renderContents() { const node = element('form'); node.querySelector = () => null; return Promise.resolve(node); }
-		} }, uci: {}, ui: {}, 'aether-proxy.common': {}, 'aether-proxy.model.updates': {}
+		} }, uci: {}, ui: {}, 'aether-proxy.common': {}, 'aether-proxy.model.updates': { saved_task: () => null }
 	}, { window: { setTimeout() {} }, document: {} });
 	view.show_inventory = () => {};
 	globalThis.E = element;

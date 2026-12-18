@@ -7,6 +7,15 @@
 'require aether-proxy.model.updates as model';
 'require aether-proxy.changelog as changelog';
 
+const TASK_KEY = 'aether-proxy.updates.task';
+function task_storage(value) {
+	try {
+		if (value === undefined) return window.sessionStorage?.getItem(TASK_KEY);
+		if (value === null) window.sessionStorage?.removeItem(TASK_KEY);
+		else window.sessionStorage?.setItem(TASK_KEY, JSON.stringify(value));
+	} catch (_) { /* Storage may be disabled; in-page tracking still works. */ }
+}
+
 // The two LuCI widgets remain the sole source of form values and validation.
 function timePicker(hourRow, minuteRow) {
 	const inputs = [hourRow, minuteRow].map(row => row.querySelector('input'));
@@ -110,49 +119,88 @@ return view.extend({
 	load: function() {
 		return ap.load_config();
 	},
-	run: async function(kind, name, previous) {
+	run: async function(kind, name, previous, saved) {
+		if (this.busy || (this.restoring && !saved)) return;
+		const operation = this.operation = {};
+		const lifetime = this.lifetime;
+		const active = () => this.operation === operation && (!lifetime || lifetime.active());
 		const bridge = kind == 'update_package' && !previous &&
 			this.status?.updates_available?.packages?.[name]?.bridge_required === true;
+		let task = saved ?? { kind, name, started: Date.now(), versions: model.version_summary(this.status) };
 		this.busy = true;
 		let timer;
+		const progress = () => {
+			timer?.stop();
+			timer = ap.job_progress(this.progress, model.job_progress(task.kind, task.name, previous, this.status), task.started);
+		};
+		const persist = () => {
+			const current = model.saved_task(task_storage());
+			if ((!current && this.operation === operation) || current?.id === task.id)
+				task_storage(task);
+		};
+		const track = (resume) => ap.run_job(task.kind, task.kind == 'update_check' ? [] :
+			(previous ? [task.name, '--previous'] : [task.name]), job => {
+			if (!active()) return;
+			// BUSY can attach a check to an installation (or a rule-data update).
+			if (['update_check', 'update_package', 'update_data'].includes(job.kind)) {
+				task.kind = job.kind;
+				task.name = job.kind == 'update_package' ? job.argv?.[2] : undefined;
+				previous = job.argv?.includes('--previous') === true;
+				if (Number.isFinite(job.started) && job.started > 0 && job.started * 1000 <= Date.now())
+					task.started = job.started * 1000;
+				persist();
+				progress();
+			}
+		}, { id: resume ? task.id : undefined, started: task.started, lifetime,
+			on_start: (id, attached) => {
+				task.id = id;
+				if (attached) { task.kind = 'update_unknown'; task.name = undefined; }
+				persist();
+			} });
+		const release = lifetime?.add(() => timer?.stop());
 		try {
 			this.summary.textContent = '';
 			this.show_inventory();
-			const text = model.job_progress(kind, name, previous, this.status);
-			timer = ap.job_progress(this.progress, text);
-			const job = kind == 'update_check' ? await ap.run_job('update_check', []) :
-				await ap.run_job('update_package', previous ? [ name, '--previous' ] : [ name ]);
+			progress();
+			const job = await track(!!saved);
+			if (!active() || job.cancelled) return;
 			timer.stop();
-			this.summary.textContent = model.job_result(kind, name, job);
-			if (bridge && job.state == 'ok' && job.result?.ok !== false) {
-				// Re-check only: each following step still requires a separate click.
-				// Clear stale actions if the check or subsequent status read fails.
-				this.status = { updates_available: null };
-				timer = ap.job_progress(this.progress, model.job_progress('update_check'));
-				const check = await ap.run_job('update_check', []);
-				timer.stop();
-				this.summary.textContent += ' ' + model.job_result('update_check', null, check) + ' ' +
-					_('Please refresh the page before continuing to the next update step.', 'aether-proxy');
-				if (check.state == 'failed' || check.result?.ok === false)
-					return;
+			this.stale = true;
+			this.summary.textContent = model.job_result(task.kind, task.name, job);
+			if ((bridge || job.result?.code == 'BRIDGE_INSTALLED') && task.kind == 'update_package' &&
+				job.state == 'ok' && job.result?.ok !== false) {
+				this.summary.textContent += ' ' + _('Please refresh the page before continuing to the next update step.', 'aether-proxy');
+				if (!saved) {
+					// Preserve the existing bridge recheck, but never replay it on recovery.
+					if (model.saved_task(task_storage())?.id === task.id) task_storage(null);
+					task = { kind: 'update_check', started: Date.now(), versions: model.version_summary(this.status) };
+					progress();
+					const check = await track(false);
+					if (!active() || check.cancelled) return;
+					this.summary.textContent += ' ' + model.job_result(task.kind, task.name, check);
+					if (check.state == 'failed' || check.result?.ok === false) return;
+				}
 			}
-			this.status = await ap.call('status');
+			const status = await ap.call('status');
+			if (!active()) return;
+			if (status?.ok !== false) { this.status = status; this.stale = false; }
+			else this.summary.textContent += ' ' + model.job_result('update_check', null, status);
 		}
 		catch (e) {
-			this.summary.textContent = _('Operation failed: %s', 'aether-proxy').format(e?.message ?? String(e));
+			if (active()) {
+				this.stale = true;
+				this.summary.textContent = _('Operation failed: %s', 'aether-proxy').format(e?.message ?? String(e));
+			}
 		}
 		finally {
-			this.busy = false;
-			if (timer)
-				timer.stop();
-			// Restore existing controls even if rebuilding the inventory throws.
-			for (const button of this.jobButtons ?? [])
-				button.disabled = false;
-			try {
-				this.show_inventory();
-			}
-			catch (e) {
-				this.summary.textContent = _('Operation failed: %s', 'aether-proxy').format(e?.message ?? String(e));
+			release?.();
+			timer?.stop();
+			if (active()) {
+				if (model.saved_task(task_storage())?.id === task.id) task_storage(null);
+				this.busy = false;
+				for (const button of this.jobButtons ?? []) button.disabled = false;
+				try { this.show_inventory(); }
+				catch (e) { this.summary.textContent = _('Operation failed: %s', 'aether-proxy').format(e?.message ?? String(e)); }
 			}
 		}
 	},
@@ -167,7 +215,7 @@ return view.extend({
 					destructive: true
 				}))
 					return;
-				if (row.disabled)
+				if (row.disabled || this.busy || this.stale)
 					return;
 				// Companion rows must not install the target's page/translation independently.
 				return this.run('update_package', row.bridge_required && !previous ? 'aether-proxy' : row.name, previous);
@@ -175,6 +223,11 @@ return view.extend({
 	},
 	show_inventory: function() {
 		const vm = model.table(this.status, this.busy, Date.now() / 1000);
+		if (this.stale) vm.rows.forEach(row => {
+			row.disabled = true;
+			row.install = row.update = row.rollback = row.blocked = false;
+		});
+		if (this.restoring) vm.can_check = false;
 		const check = E('button', {
 			type: 'button', class: 'cbi-button cbi-button-action', disabled: !vm.can_check || null,
 			click: ui.createHandlerFn(this, function() { return this.run('update_check'); })
@@ -220,6 +273,7 @@ return view.extend({
 			]),
 			this.summary,
 			this.progress,
+			...(this.stale ? [E('span', {}, _('Previous version snapshot; actions require a fresh status read.', 'aether-proxy'))] : []),
 			...(vm.error ? [ E('span', { style: 'min-width:0; overflow-wrap:anywhere' }, [ vm.error ]) ] : []),
 			E('div', { style: 'display:flex; flex-wrap:wrap; align-items:center; min-width:0; gap:0.5em 1em; margin-inline-start:auto' },
 				[ check ])
@@ -246,7 +300,13 @@ return view.extend({
 		this.jobButtons = jobButtons;
 	},
 	render: function() {
-		this.status = undefined;
+		this.lifetime?.stop();
+		this.operation = {};
+		const saved = model.saved_task(task_storage());
+		if (!saved) task_storage(null);
+		this.status = saved?.versions;
+		this.stale = !!saved;
+		this.restoring = !!saved;
 		this.busy = false;
 		this.inventory = E('div');
 		this.changelogBody = E('div');
@@ -428,9 +488,18 @@ return view.extend({
  .aether-updates .aether-update-time .cbi-value > label { width:auto!important }
 }
 `) ]);
+			const lifetime = this.lifetime = ap.view_lifetime?.(root);
+			const operation = this.operation;
 			// A new turn lets LuCI display the complete page before starting RPC.
 			window.setTimeout(() => {
+				if ((lifetime && !lifetime.active()) || this.operation !== operation) return;
+				if (saved) {
+					this.restoring = false;
+					this.run(saved.kind, saved.name, false, saved);
+					return;
+				}
 				ap.call('status').then(status => {
+					if ((lifetime && !lifetime.active()) || this.operation !== operation) return;
 					this.status = status;
 					this.show_inventory();
 				});

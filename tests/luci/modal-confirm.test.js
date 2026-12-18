@@ -160,8 +160,8 @@ for (const answer of [ true, false ]) {
 				job_progress: () => ({ stop() {} }),
 				confirm: options => { asked.push(options); return gate.promise; },
 				call: async (...args) => { effects.push([ 'call', ...args ]); return { ok: true }; },
-				run_job: async (...args) => {
-					effects.push([ 'job', ...args ]);
+				run_job: async (kind, args) => {
+					effects.push([ 'job', kind, args ]);
 					return { result: { ok: true, from: '2', to: '1' } };
 				}
 			};

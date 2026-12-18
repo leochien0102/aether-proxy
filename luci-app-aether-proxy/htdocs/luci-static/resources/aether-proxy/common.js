@@ -762,8 +762,7 @@ var ap = baseclass.extend({
 	},
 
 	/* Use elapsed wall time, not tick counts: background tabs can delay timers. */
-	job_progress: function(target, text) {
-		const started = Date.now();
+	job_progress: function(target, text, started = Date.now()) {
 		let stopped = false;
 		const update = function() {
 			if (!stopped)
@@ -936,22 +935,41 @@ var ap = baseclass.extend({
 	   failure object of job_start / job_status (USAGE, JOB_NOT_FOUND,
 	   RPC_FAILED, TIMEOUT, …), or { ok: false, code: "TIMEOUT" } once the
 	   total time exceeds ap.TIMEOUTS.job. Never rejects. */
-	run_job: function(kind, args, on_update) {
-		var started_at = Date.now();
+	run_job: function(kind, args, on_update, options = {}) {
+		var started_at = options.started ?? Date.now();
+		var active = () => !options.lifetime || options.lifetime.active();
 
 		/* One job_status at a time: the next poll is scheduled only after the
 		   previous reply, so a slow reply (up to the 15s call timeout) never
 		   stacks polls, never takes both request slots and never reports a
 		   status after the job already resolved. */
 		var track = function(id, attached) {
-			return new Promise(function(resolve) {
+			return new Promise(function(done) {
+				var timer, release, stopped = false;
+				var resolve = function(value) {
+					if (stopped) return;
+					stopped = true;
+					clearTimeout(timer);
+					release?.();
+					done(value);
+				};
+				if (options.lifetime)
+					release = options.lifetime.add(() => resolve({ cancelled: true }));
 				var poll_once = function() {
+					if (stopped || !active()) {
+						resolve({ cancelled: true });
+						return;
+					}
 					if (Date.now() - started_at > TIMEOUTS.job * 1000) {
 						resolve({ ok: false, code: 'TIMEOUT' });
 						return;
 					}
 
 					call('job_status', { id: id }).then(function(st) {
+						if (stopped || !active()) {
+							resolve({ cancelled: true });
+							return;
+						}
 						if (!st || st.ok === false) {
 							resolve(st ?? { ok: false, code: 'RPC_FAILED', detail: 'job_status returned nothing' });
 							return;
@@ -967,7 +985,7 @@ var ap = baseclass.extend({
 							return;
 						}
 
-						setTimeout(poll_once, TIMEOUTS.job_poll * 1000);
+						timer = setTimeout(poll_once, TIMEOUTS.job_poll * 1000);
 					});
 				};
 
@@ -976,7 +994,14 @@ var ap = baseclass.extend({
 			});
 		};
 
+		if (options.id)
+			return track(options.id, true);
+		if (!active())
+			return Promise.resolve({ cancelled: true });
 		return call('job_start', { kind: kind, args: args ?? [] }).then(function(started) {
+			// Preserve an accepted job even if its initiating view just left.
+			if (typeof started?.job == 'string')
+				options.on_start?.(started.job, started.code == 'BUSY');
 			/* BUSY with a job id: attach to the already running job instead of
 			   failing (docs/10 「公共模块与菜单」). */
 			if (started && started.code == 'BUSY' && typeof started.job == 'string')
