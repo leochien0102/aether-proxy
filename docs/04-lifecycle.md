@@ -183,9 +183,9 @@ monitor 节点 IP 刷新与 SIGUSR2 替代 child 共用。门失败走原失败�
     **daemon 启动后第一件事**是写 `state.json`：`state: starting`、`since`、`started_at`（守护进程启动时刻，早于组件就绪；等待网络及组件就绪后的状态写入均沿用它）、`node_id` 与 `mode` 取 UCI 原值（此时尚未校验），然后才读配置。
     同时写 `dns_tier`：UCI 原值 `dns.direct_dns_enabled` 为 `1` 时 `T2`，否则 `T1`（与随后的初始级别一致；2026-10-23 r14：原来这份早期状态没有 `dns_tier`，启动的十几秒里状态页的 DNS 级别是空的）。
     配置无效等失败照「启动」各步记事件（`CONFIG_INVALID` 等）、进入 `error` 并按退避重试——页面经 T10.11 的失败原因能看到为什么。
-  - `service_stopped`：执行 `aether-proxy cleanup --wait 35`。这是**幂等**的清理（删表、删 rule/route、删 dnsmasq 片段、
+  - `service_stopped`：执行 `aether-proxy cleanup --wait 65`。这是**幂等**的清理（删表、删 rule/route、删 dnsmasq 片段、
     杀掉残留子进程），兜底 daemon 被 SIGKILL 时来不及清理的情况。
-    procd 的停止是异步的：`service_stopped` 运行时 daemon 往往还在自己的有序退出中（最多 `term_timeout` 30 秒）并持有锁。`--wait <秒>` 让 cleanup 在锁被占用时每秒重试、最多等这么久，拿到锁再清理；等满仍拿不到才按原来的 `BUSY` 处理。
+    procd 的停止是异步的：`service_stopped` 运行时 daemon 往往还在自己的有序退出中（最多 `term_timeout` 60 秒）并持有锁。`--wait <秒>` 让 cleanup 在锁被占用时每秒重试、最多等这么久，拿到锁再清理；等满仍拿不到才按原来的 `BUSY` 处理。
     （2026-10-22 定，r12 窗口：运行中用 opkg 重装时 cleanup 撞上 daemon 的锁，记了一条 `BUSY {holder: daemon}` warn，backlog B15 第 2 条。）
     拿锁失败不区分「被占用」与锁文件 I/O 错误，两者都按上面重试、等满记 `BUSY`（T9.25 复核定：`sys.lock` 只返回句柄或 null，没有更细的原因）。
     **还要等 daemon 进程退出**（2026-10-23 改，r13 窗口：daemon 在 monitor 阶段不持锁，`service_stopped` 的 cleanup 立刻拿到锁、先删了表，daemon 的有序退出再导出动态集合时表已不在，
@@ -196,6 +196,7 @@ monitor 节点 IP 刷新与 SIGUSR2 替代 child 共用。门失败走原失败�
   做法：停止完成后（`service_stopped` 的清理之后）重新向 procd 登记不带实例的服务与 `service_triggers`，与 `enabled=0` 开机时相同。
 - **restart DNS 交接意图**（2026-11-07，T15.1）：`/var/run/aether-proxy/restart-intent`（只在 tmpfs）。init 的 `restart` 必须在 `stop` 向旧 daemon 发信号前原子建立它；旧 daemon 的有序 shutdown、`service_stopped` 的 `cleanup --wait`、新 daemon 的启动残留清理看到它时都保留 dnsmasq 片段，且不执行因删除片段产生的 dnsmasq restart。新 daemon 只有在 `dnsmasq_install()` 成功后才删除意图；安装前失败/退避时保留意图和旧片段，允许本地 DNS timeout/SERVFAIL，但不回落直连。手动 `stop` 与 `enabled=0` 在停止旧 daemon 前先清意图，因此仍删除片段、恢复系统 DNS；这也用于收口一次失败的 restart。整机重启会自然清掉意图，不改变开机语义。
   - **保护范围（2026-11-08交叉审查收口）**：保护由已有intent触发。未完成restart的失败重试/respawn若继承intent仍保留handoff；正常运行后daemon崩溃的普通procd respawn不调用init.restart、也不新建intent。无intent且启动正常推进到cleanup时，可能移除旧handoff并暂回系统resolver。独立stop/start的opkg升级、首次接管、人工stop也不宣称同等restart连续性。本轮接受这一边界，不扩保；服务事件间隔不当成已测泄漏时长，未在设备制造崩溃。
+- **dnsmasq 慢启动**：安装或删除片段时，单次 restart 最多等待 25 秒。超时或非零退出时恢复原片段并报告失败；恢复文件不代表服务已经恢复。即使片段内容相同，也不能证明当前进程已加载它，因此安装仍执行 restart。不会更改 DHCP 冲突检测设置。
 - **手动停止标记**（同日定，仓库所有者：手动点了「停止」，之后改配置不应把服务拉起来）：`/var/run/aether-proxy/stopped-by-user`（重启路由器自然清掉）。
   - init 的 `stop`（页面「停止」、命令行 `/etc/init.d/aether-proxy stop`）写这个标记；`start`、`restart` 清掉它（`restart` 是先 stop 后 start，结果是清掉）。
   - `reload_service`：`enabled=0` → 停止（若在运行）并**清掉标记**；`enabled=1` 且没在运行 → 有标记就什么都不做，没有才 `start`；在运行 → 照旧发 HUP。

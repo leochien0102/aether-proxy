@@ -11,6 +11,8 @@ import * as log from 'aetherproxy.log';
 import * as conflict_scan from 'aetherproxy.conflicts';
 import * as bootstrap_dns from 'aetherproxy.bootstrap_dns';
 
+const DNSMASQ_RESTART_TIMEOUT_SECS = 25;
+
 function system_path(ctx, path) {
 	let root = ctx.root ?? '';
 	return root == '' ? path : replace(root, /\/$/, '') + path;
@@ -467,7 +469,7 @@ function restart_intent_clear(ctx) {
 
 function dnsmasq_restart(ctx) {
 	let path = system_path(ctx, C.DNSMASQ_INIT);
-	let r = sys.run([ path, 'restart' ], { timeout: 10 });
+	let r = sys.run([ path, 'restart' ], { timeout: DNSMASQ_RESTART_TIMEOUT_SECS });
 	return r.code == 0 ? null : `dnsmasq restart failed (${r.code}): ${r.stderr}`;
 };
 

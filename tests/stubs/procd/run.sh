@@ -30,6 +30,7 @@ run_init() {
 	: > "$log"
 	(
 		export PROCD_LOG="$log" TEST_ENABLED="$enabled" CHECK_RC="$check_rc"
+		export AETHER_PROXY_RUN_DIR="$T/$4.run"
 		config_load() { return 0; }
 		config_get_bool() { printf -v "$1" '%s' "$TEST_ENABLED"; }
 		procd_open_instance() { printf 'open %s\n' "$*" >> "$PROCD_LOG"; }
@@ -70,6 +71,8 @@ expect "enabled start succeeds" 0 "$rc"
 grep -Fxq "open aether-proxy" "$T/init-start.log" && ok "start opens named instance" || bad "start opens named instance"
 grep -Fxq "set command $T/bin-aether-proxy daemon" "$T/init-start.log" && ok "start command is daemon" || bad "start command is daemon"
 grep -Fxq 'set respawn 3600 5 5' "$T/init-start.log" && ok "respawn policy recorded" || bad "respawn policy recorded"
+grep -Fxq 'set term_timeout 60' "$T/init-start.log" \
+	&& ok "slow DNS stop gets term_timeout 60" || bad "slow DNS stop gets term_timeout 60"
 grep -Fxq 'set stdout 1' "$T/init-start.log" && grep -Fxq 'set stderr 1' "$T/init-start.log" \
 	&& ok "stdout/stderr inherited by procd" || bad "stdout/stderr inherited by procd"
 
@@ -115,8 +118,8 @@ grep -Fxq 'open_service aether-proxy /etc/init.d/aether-proxy' "$T/init-stop.log
 	&& grep -Fxq 'trigger aetherproxy' "$T/init-stop.log" && grep -Fxq close_service "$T/init-stop.log" \
 	&& ok "T9.32 service_stopped re-registers the service with triggers" \
 	|| bad "T9.32 service_stopped re-registers the service with triggers"
-grep -Fxq 'aether-proxy cleanup --wait 35' "$T/init-stop.log" \
-	&& ok "service_stopped runs cleanup --wait 35" || bad "service_stopped runs cleanup --wait 35"
+grep -Fxq 'aether-proxy cleanup --wait 65' "$T/init-stop.log" \
+	&& ok "service_stopped runs cleanup --wait 65" || bad "service_stopped runs cleanup --wait 65"
 run_init stop 1 3 init-stop-busy; rc=$?
 expect "service_stopped preserves cleanup failure status" 3 "$rc"
 grep -Fxq close_service "$T/init-stop-busy.log" \

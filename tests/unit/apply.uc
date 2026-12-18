@@ -6,6 +6,7 @@ import * as apply from 'aetherproxy.apply';
 import * as net from 'aetherproxy.net';
 import * as sys from 'aetherproxy.sys';
 import * as C from 'aetherproxy.const';
+import * as daemon from 'aetherproxy.daemon';
 
 const ROOT = fs.realpath(sourcepath(0, true) + '/../..');
 const STUB_SRC = ROOT + '/tests/stubs/bin';
@@ -17,6 +18,8 @@ export const cases = [
 	{ name: 'dynamic set export converts ranges and save/load', expect: 'PASS', kind: 'sets' },
 	{ name: 'policy route add and delete are idempotent', expect: 'PASS', kind: 'routes' },
 	{ name: 'dnsmasq directory selection and fragment lifecycle', expect: 'PASS', kind: 'dnsmasq' },
+	{ name: 'slow dnsmasq restart has bounded budget and timeout rollback', expect: 'PASS', kind: 'dnsmasq_slow' },
+	{ name: 'cleanup wait accepts 65 within unchanged 0 to 120 bounds', expect: 'PASS', kind: 'cleanup_args' },
 	{ name: 'node resolution uses literal DNS and matching LKG', expect: 'PASS', kind: 'resolve' },
 	{ name: 'bootstrap retries exit failure and invalid output then succeeds quietly on attempt three',
 	  expect: 'PASS', kind: 'retry' },
@@ -210,6 +213,26 @@ function make_dnsmasq_tree(t) {
 	write(`${root}/stubs/stub.env`, read(`${root}/stubs/stub.env`) + 'STUB_KILLALL_RC=0\n');
 	write(`${root}/etc/init.d/dnsmasq`, '#!/bin/sh\n. "$(dirname "$0")/../../stubs/stub.env"\nprintf "dnsmasq %s\\n" "$*" >>"$STUB_LOG"\nexit 0\n');
 	fs.chmod(`${root}/etc/init.d/dnsmasq`, 493);
+};
+
+function run_dnsmasq_slow() {
+	let t = prepare();
+	if (t.error) return fail(t.error);
+	make_dnsmasq_tree(t);
+	let init = `${t.base}/etc/init.d/dnsmasq`;
+	let fragment = `${t.base}/tmp/dnsmasq.d/aether-proxy.conf`;
+	write(init, '#!/bin/sh\nexec sleep 11\n'); fs.chmod(init, 493);
+	if (!apply.dnsmasq_install(t.ctx, 'old\n').ok)
+		return fail('restart over the old 10 second budget failed');
+	write(init, '#!/bin/sh\nexec sleep 30\n'); fs.chmod(init, 493);
+	let started = time(), installed = apply.dnsmasq_install(t.ctx, 'new\n');
+	if (installed.ok || index(installed.detail, '(124)') < 0 || read(fragment) != 'old\n' || time() - started > 29)
+		return fail(`timeout swallowed or rollback/budget failed: ${sprintf('%.J', installed)}`);
+	write(init, '#!/bin/sh\nexit 124\n'); fs.chmod(init, 493);
+	let removed = apply.dnsmasq_remove(t.ctx);
+	if (removed.ok || read(fragment) != 'old\n')
+		return fail('removal 124 swallowed or rollback failed');
+	return 'PASS';
 };
 
 function run_dnsmasq() {
@@ -481,11 +504,21 @@ function run_misc() {
 };
 
 export function run(c) {
+	if (c.kind == 'cleanup_args') {
+		for (let value in [ '0', '65', '120' ])
+			if (daemon.parse_options([ '--wait', value ], false, true).opts?.wait != +value)
+				return fail(`valid cleanup wait ${value} rejected`);
+		for (let value in [ '121', '-1', '1.5', '' ])
+			if (daemon.parse_options([ '--wait', value ], false, true).error == null)
+				return fail(`invalid cleanup wait ${value} accepted`);
+		return 'PASS';
+	}
 	if (c.kind == 'range') return run_range();
 	if (c.kind == 'nft') return run_nft();
 	if (c.kind == 'sets') return run_sets();
 	if (c.kind == 'routes') return run_routes();
 	if (c.kind == 'dnsmasq') return run_dnsmasq();
+	if (c.kind == 'dnsmasq_slow') return run_dnsmasq_slow();
 	if (c.kind == 'resolve') return run_resolve();
 	if (c.kind == 'retry') return run_retry();
 	if (c.kind == 'retry_end') return run_retry_end();
