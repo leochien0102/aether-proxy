@@ -973,11 +973,12 @@ test('T16.153 trusted DNS keeps equal label/address/protocol columns and wraps w
 	assert.ok(frame);
 	const css = text(frame.children[0]);
 	assert.match(css, /align-items:center;gap:\.5em;flex-wrap:wrap/);
-	assert.match(css, /> label \{ flex:0 0 12em;max-width:100%;margin:0;text-align:start;float:none/);
-	assert.match(css, /aether-trust-address \{ flex:0 1 20em;min-width:0;max-width:100%/);
+	assert.match(css, /> label \{ flex:0 0 10em;max-width:100%;margin:0;text-align:start;float:none/);
+	assert.match(css, /aether-trust-address \{ flex:0 1 14em;min-width:0;max-width:100%/);
 	assert.match(css, /aether-trust-protocol \{ flex:0 1 auto;min-width:0;max-width:100%/);
 	assert.match(css, /min-width:0!important;max-width:100%!important;box-sizing:border-box/);
-	assert.doesNotMatch(css, /@media|proton|argon|bootstrap|design/i);
+	assert.match(css, /@media .*clear:both/);
+	assert.doesNotMatch(css, /proton|argon|bootstrap|design/i);
 	for (const [i, row] of dns_option(h, 'trust_dns').widgets.dns.entries()) {
 		assert.equal(row.node.class, 'aether-trust-row');
 		assert.equal(row.node.children[0].tag, 'label');

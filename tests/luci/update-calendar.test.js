@@ -178,6 +178,7 @@ test('calendar: time button copies the actual native select style after mount an
 	});
 	const prepare = () => {
 		trigger(h).style = {};
+		trigger(h).classList = { toggle: key => assert.equal(key, 'ap-clock-arrow') };
 		rows(h)[2].children[1].children[1].children[1].style = {};
 	};
 	prepare();
@@ -215,7 +216,7 @@ test('calendar: border-box wheel aligns both endpoints and keyboard, click and s
 		column.firstElementChild = column.children[0];
 		for (const item of column.children) {
 			assert.match(item.style, /box-sizing:border-box;height:2.5rem;min-height:2.5rem;line-height:2.5rem/);
-			assert.match(item.style, /margin:0;padding:0;border:0;scroll-snap-align:center/);
+			assert.match(item.style, /margin:0;padding:0;border:0;scroll-margin:0;scroll-snap-align:center/);
 			item.style = {};
 			item.getBoundingClientRect = () => ({ height: 40 });
 		}

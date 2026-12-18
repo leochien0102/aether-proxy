@@ -51,11 +51,14 @@ function trust_option(section) {
 		});
 		return E('div', { id: this.cbid(section_id), class: 'aether-trust-dns' }, [
 			E('style', {}, `
+.aether-trust-dns { display:flow-root }
+@media (max-width: 48rem) { .aether-trust-dns { clear:both } }
 .aether-trust-dns .aether-trust-row { display:flex;align-items:center;gap:.5em;flex-wrap:wrap;margin:.5em 0 }
-.aether-trust-dns .aether-trust-row > label { flex:0 0 12em;max-width:100%;margin:0;text-align:start;float:none;box-sizing:border-box }
-.aether-trust-dns .aether-trust-address { flex:0 1 20em;min-width:0;max-width:100% }
+.aether-trust-dns .aether-trust-row > label { flex:0 0 10em;max-width:100%;margin:0;text-align:start;float:none;box-sizing:border-box }
+.aether-trust-dns .aether-trust-address { flex:0 1 14em;min-width:0;max-width:100% }
 .aether-trust-dns .aether-trust-protocol { flex:0 1 auto;min-width:0;max-width:100% }
 .aether-trust-dns input, .aether-trust-dns select { min-width:0!important;max-width:100%!important;box-sizing:border-box }
+.aether-trust-dns .aether-trust-address .cbi-dropdown { width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }
 .aether-trust-dns .aether-trust-address input { width:100%!important }
 `), ...this.widgets[section_id].map(row => row.node)
 		]);

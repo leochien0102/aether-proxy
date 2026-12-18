@@ -31,7 +31,13 @@ function timePicker(hourRow, minuteRow, periodRow) {
 		const style = window.getComputedStyle(select);
 		for (const key of ['height', 'border', 'borderRadius', 'padding', 'background', 'color', 'boxShadow', 'font'])
 			trigger.style[key] = style[key];
-		panel.style.background = style.backgroundColor;
+		trigger.classList.toggle('ap-clock-arrow', style.backgroundImage === 'none');
+		// Translucent form fields need a solid surface behind the wheel.
+		let background = style.backgroundColor;
+		for (let el = select.parentElement; el && background.startsWith('rgba('); el = el.parentElement)
+			background = window.getComputedStyle(el).backgroundColor;
+		panel.style.background = background.startsWith('rgba(') ? 'Canvas' : background;
+		panel.style.borderRadius = style.borderRadius;
 		panel.style.color = style.color;
 		panel.style.border = style.border;
 	};
@@ -39,7 +45,7 @@ function timePicker(hourRow, minuteRow, periodRow) {
 	hourRow.querySelector('label').htmlFor = trigger.id;
 	const refresh = () => {
 		const time = inputs.map(input => pad(value(input))).join(':');
-		trigger.textContent = time + '　▾';
+		trigger.textContent = time;
 		trigger.setAttribute('aria-label', _('Update time', 'aether-proxy') + ' ' + time);
 	};
 	refresh();
@@ -80,7 +86,7 @@ function timePicker(hourRow, minuteRow, periodRow) {
 		for (let n = 0; n <= max; n++)
 			column.appendChild(E('div', { 'aria-hidden': 'true', click: () => select(n, true),
 				style: 'display:block;box-sizing:border-box;height:2.5rem;min-height:2.5rem;line-height:2.5rem;'
-					+ 'margin:0;padding:0;border:0;scroll-snap-align:center' }, pad(n)));
+					+ 'margin:0;padding:0;border:0;scroll-margin:0;scroll-snap-align:center' }, pad(n)));
 		column.addEventListener('scroll', () => {
 			const height = step();
 			if (height) select(column.scrollTop / height, false);
@@ -472,7 +478,10 @@ return view.extend({
 			const root = E('div', { class: 'aether-updates' }, [ node, this.inventory, history, E('style', {}, `
 .aether-updates .aether-update-schedule select,
 .aether-updates .aether-update-schedule .cbi-dropdown,
+.aether-updates #ap-update-time,
 .aether-updates .aether-update-clock { width:15rem!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }
+.aether-updates #ap-update-time { display:block!important;text-align:start!important }
+.aether-updates #ap-update-time.ap-clock-arrow::after { content:'▾';float:right }
 .aether-updates .aether-update-minute { display:none!important }
 .aether-updates .aether-update-schedule .cbi-dropdown > ul.dropdown { max-height:calc(13.75rem + 2px)!important;padding-block:0!important;overflow-y:auto!important;overscroll-behavior:contain;touch-action:pan-y;left:0!important;right:auto!important;width:100%;box-sizing:border-box }
 .aether-updates .aether-update-schedule .cbi-dropdown > ul.dropdown > li { height:2.75rem;min-height:2.75rem;padding-block:.5rem!important;box-sizing:border-box }
