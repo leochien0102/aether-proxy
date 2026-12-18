@@ -44,7 +44,7 @@ for scenario in T1 T2 T3 T4-download T4-hash T5 T6 T7 T8 T9 T10 T12 T14 T14-brid
 			prereq_binary aether-dns 2026.11.04 ;;
 		T8)
 			prereq_binary custom-engine 0.1.0
-			printf "config main 'main'\n option chinadns_bin '%s'\n" "$T/bin/custom-engine" >> "$T/conf/aetherproxy" ;;
+			printf " option chinadns_bin '%s'\n" "$T/bin/custom-engine" >> "$T/conf/aetherproxy" ;;
 		T10|T14|T14-bridge)
 			python3 "$ROOT/tests/update/prerequisite-manifest.py" "$T" "$scenario"
 			if [ "$scenario" != T10 ]; then
@@ -97,7 +97,8 @@ for scenario in T1 T2 T3 T4-download T4-hash T5 T6 T7 T8 T9 T10 T12 T14 T14-brid
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
-p.write_text(p.read_text().split("config main 'main'")[0])
+p.write_text(''.join(line for line in p.read_text().splitlines(keepends=True)
+                     if 'option chinadns_bin' not in line))
 PY
 	fi
 done

@@ -1,6 +1,9 @@
 'use strict';
 
 import * as fs from 'fs';
+import * as production_constants from 'aetherproxy.const';
+
+assert(production_constants.UPDATE_RESTART_TIMEOUT_SECS == 90, 'unsafe init command timeout');
 
 // Exercise the real transaction with deterministic network, clock and package database failures.
 let source = fs.readfile(ARGV[0]);
@@ -9,24 +12,35 @@ let end = index(source, '\n// UI packages follow');
 let dependencies = [ 'budget_ready', 'incomplete', 'installed_version', 'service_state',
 	'download_asset', 'package_asset', 'discard_asset', 'install_package',
 	'verify_package', 'verify_installed_version', 'activate_rollback', 'wait_for',
-	'wait_limit', 'file_sha256', 'fs', 'log', 'C' ];
+	'wait_limit', 'file_sha256', 'fs', 'log', 'C', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy' ];
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { ' +
 	substr(source, start, end - start) + ' return install_with_rollback; })')();
 let hash = join('', map([1,2,3,4,5,6,7,8], () => 'abcdef01'));
 let current = { url: 'backend.apk', size: 10, sha256: hash, version: '2' };
 // Deliberately collide with the first cache candidate to test disjoint local filenames.
 let prior = { url: 'backend.apk', size: 10, sha256: hash, version: '1' };
-let cases = [ 'offline', 'success', 'prefetch-fails', 'no-space', 'budget', 'install-fails',
-	'corrupt', 'hash-corrupt', 'missing', 'wrong-version', 'restart-fails', 'unhealthy', 'no-rollback', 'previous', 'collision', 'xray' ];
+let cases = [ 'offline', 'success', 'prefetch-fails', 'no-space', 'budget', 'snapshot-budget', 'install-fails',
+	'corrupt', 'hash-corrupt', 'missing', 'wrong-version', 'restart-fails', 'unhealthy', 'no-rollback', 'previous', 'collision', 'xray',
+	'unchanged', 'unchanged-mismatch', 'unchanged-install-fails', 'recovered-before-rollback' ];
+for (let pm in [ 'opkg', 'apk' ]) {
 for (let scenario in cases) {
 	let files = {}, downloads = [], installs = [], events = [], budgets = 0, activated = false;
 	let backend = scenario != 'xray';
 	let forward = scenario == 'collision' ? { ...current, url: 'new-backend.apk' } : current;
 	let env = {
 		C: { PROG: 'aether-proxy', UPDATE_SERVICE_WAIT_SECS: 0 },
-		budget_ready: () => { budgets++; return scenario != 'budget' || budgets < 3; },
+		budget_ready: () => { budgets++; return (scenario != 'budget' || budgets < 3) && (scenario != 'snapshot-budget' || budgets < 4); },
 		incomplete: () => ({ ok: false, code: 'BRIDGE_INCOMPLETE' }),
-		installed_version: () => ({ ok: true, version: '1' }),
+		installed_version: () => ({ ok: true, version: length(installs) == 1 && scenario != 'unchanged-mismatch' ? '2' : '1' }),
+		backend_preserve: () => scenario == 'recovered-before-rollback',
+		backend_healthy: () => false,
+		backend_instance: () => ({ known: true, pid: 100, start: '1', state: {
+			state: scenario == 'unhealthy' ? 'error' : 'degraded', last_probe: { ok: false, at: 2 } } }),
+		backend_verify: () => {
+			if (length(installs) == 1) return { ok: scenario == 'success', after: {}, unchanged: index(scenario, 'unchanged') == 0 };
+			activated = true;
+			return { ok: scenario != 'restart-fails' && scenario != 'unhealthy', after: {} };
+		},
 		service_state: () => ({ state: scenario == 'unhealthy' ? 'error' : 'running' }),
 		package_asset: (m, n, a, p, previous) => previous ? (scenario == 'no-rollback' ? null : prior) : current,
 		download_asset: (opts, urls, asset, name) => {
@@ -50,7 +64,7 @@ for (let scenario in cases) {
 					if (scenario == 'missing') delete files[cached];
 				}
 			}
-			return { ok: scenario != 'install-fails', detail: 'install failed' };
+			return { ok: scenario != 'install-fails' && scenario != 'unchanged-install-fails', code: scenario == 'unchanged-install-fails' ? 7 : 0, detail: 'install failed' };
 		},
 		verify_package: () => scenario == 'success',
 		verify_installed_version: () => scenario != 'wrong-version',
@@ -62,11 +76,11 @@ for (let scenario in cases) {
 		log: { event: (level, code) => push(events, code) }
 	};
 	let result = factory(...map(dependencies, name => env[name]))({}, { download_dir: '/dl' }, { urls: [], manifest: {} },
-		backend ? 'aether-proxy' : 'aether-xray', 'x86_64', 'apk', forward, scenario == 'previous');
+		backend ? 'aether-proxy' : 'aether-xray', 'x86_64', pm, forward, scenario == 'previous');
 	assert(!length(keys(files)), scenario + ': leaked cache or forward package');
-	if (index([ 'prefetch-fails', 'no-space', 'budget' ], scenario) >= 0)
+	if (index([ 'prefetch-fails', 'no-space', 'budget', 'snapshot-budget' ], scenario) >= 0)
 		assert(!length(installs), scenario + ': wrote package despite failed preflight');
-	else if (index([ 'success', 'install-fails', 'corrupt', 'hash-corrupt', 'missing', 'no-rollback' ], scenario) >= 0)
+	else if (scenario == 'recovered-before-rollback' || index(scenario, 'unchanged') == 0 || index([ 'success', 'install-fails', 'corrupt', 'hash-corrupt', 'missing', 'no-rollback' ], scenario) >= 0)
 		assert(length(installs) == 1, scenario + ': unexpected recovery write');
 	else
 		assert(length(installs) == 2 && installs[1].previous, scenario + ': recovery missing');
@@ -79,5 +93,185 @@ for (let scenario in cases) {
 		assert(result.value.rolled_back && length(downloads) == 2, scenario + ': offline rollback failed');
 	if (scenario == 'success') assert(result.ok, 'forward success failed');
 	if (scenario == 'no-rollback') assert(length(downloads) == 1, 'no rollback changed download policy');
-	print('PASS backend recovery: ', scenario, '\n');
+	if (scenario == 'recovered-before-rollback' || index(scenario, 'unchanged') == 0)
+		assert(result.code == 'UPDATE_VERIFY_FAILED' && index(result.detail, 'INSTANCE_UNCHANGED:') == 0 &&
+			!result.value.rolled_back && !activated, scenario + ': healthy old instance recovery was not suppressed');
+	print('PASS backend recovery: ', pm, ' ', scenario, '\n');
 }
+}
+
+// Load the real observer and activation policy too; transaction mocks above test cache safety.
+start = index(source, 'function backend_instance(');
+end = index(source, '\nfunction verify_installed_version(');
+let wait_start = index(source, 'function wait_for(');
+let wait_end = index(source, '\nfunction service_state(');
+let names = [ 'fs', 'C', 'run', 'service_state', 'system_path', 'config', 'uci',
+	'monotonic_seconds', 'wait_limit', 'poll_seconds', 'log' ];
+let policy_factory = loadstring('(function(' + join(', ', names) + ') { ' +
+	substr(source, wait_start, wait_end - wait_start) + substr(source, start, end - start) +
+	' return { observe: backend_instance, verify: backend_verify }; })')();
+for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
+	'unknown', 'old-unhealthy', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
+	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
+	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'wrong-command', 'zombie', 'pid-race' ]) {
+	let now = 0, actions = [], reads = [], samples = 0;
+	let old = { state: 'running', started_at: 10, last_probe: { ok: true, at: 11 } };
+	let state = old, pid = 100, ticks = '1000', switched = false;
+	let uncertain = index([ 'unknown', 'wrong-command', 'zombie', 'pid-race' ], scenario) >= 0;
+	if (scenario == 'stopped' || scenario == 'stopped-check-fails') state = { state: 'stopped' };
+	if (scenario == 'old-unhealthy') state = { ...old, state: 'error', last_probe: { ok: false, at: 12 } };
+	let constants = { PROG: 'aether-proxy', PROG_EXEC: '/usr/bin/aether-proxy', PROC_DIR: '/proc',
+		UPDATE_SERVICE_NAME: 'aether-proxy', UPDATE_INIT: '/etc/init.d/aether-proxy',
+		UPDATE_RESTART_TIMEOUT_SECS: production_constants.UPDATE_RESTART_TIMEOUT_SECS, UPDATE_SERVICE_WAIT_SECS: 8, STOPPED_BY_USER_FILE: 'stopped-by-user' };
+	let make_new = healthy => {
+		pid = scenario == 'pid-reused' ? 100 : 200;
+		ticks = '2000';
+		state = { state: healthy ? 'running' : 'starting', started_at: 20,
+			last_probe: { ok: healthy, at: 21 } };
+	};
+	let env = {
+		C: constants, log: { event: () => {} },
+		monotonic_seconds: () => now, wait_limit: v => v, poll_seconds: () => 1,
+		system_path: (root, path) => root + path,
+		service_state: () => state,
+		config: { load: () => ({ ok: scenario != 'invalid-config', snapshot: { main: { enabled: scenario != 'disabled' } } }) },
+		uci: { cursor: () => ({}) },
+		fs: {
+			stat: () => scenario == 'manual-stop' ? { type: 'file' } : null,
+			error: () => 'No such file or directory',
+			readfile: path => {
+				push(reads, path);
+				if (pid == null && path == '/fixture/proc/100/stat') return null;
+				assert(index(path, '/fixture/proc/' + pid + '/') == 0, 'non-targeted proc read: ' + path);
+				if (index(path, 'cmdline') >= 0)
+					return join(sprintf('%c', 0), [ '/usr/bin/ucode', scenario == 'wrong-command' && switched ? '/other' : constants.PROG_EXEC, 'daemon', '' ]);
+				samples++;
+				return pid + ' (a tricky ) daemon) ' + join(' ', [ scenario == 'zombie' && switched ? 'Z' : 'S',
+					...map([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18], () => '0'),
+					scenario == 'pid-race' && switched && samples % 2 == 0 ? '9999' : ticks ]) + '\n';
+			}
+		},
+		run: (argv, opts) => {
+			if (argv[0] == 'sleep') {
+				now += +argv[1];
+				if (scenario == 'delayed' || scenario == 'starting') make_new(true);
+				return { code: 0 };
+			}
+			if (argv[2] == 'service') {
+				if (scenario == 'unknown' && switched) return { code: 7 };
+				return { code: 0, stdout: sprintf('%.J', { 'aether-proxy': { instances: {
+					'aether-proxy': pid == null || scenario == 'unregistered' && switched ? { running: false } : {
+						running: true, pid, command: [ constants.PROG_EXEC, 'daemon' ] }
+				} } }) };
+			}
+			push(actions, argv[1]);
+			if (argv[1] == 'check') return { code: scenario == 'stopped-check-fails' ? 1 : 0 };
+			assert(argv[0] == '/fixture/etc/init.d/aether-proxy' && opts.timeout == 90,
+				'controlled recovery lost its init path or safe timeout');
+			if (scenario == 'recovery-failed') return { code: 7 };
+			make_new(true);
+			return { code: 0 };
+		}
+	};
+	let policy = policy_factory(...map(names, name => env[name]));
+	let ctx = { root: '/fixture', run_dir: '/run' };
+	let before = policy.observe(ctx);
+	assert(before.known && before.pid == 100 && before.start == '1000', scenario + ': bad initial stat parsing');
+	switched = true;
+	if (index([ 'hook', 'healthy-degraded', 'pid-reused', 'stale-state', 'starting', 'new-failed', 'recovery-failed', 'new-missing-probe' ], scenario) >= 0) make_new(true);
+	if (scenario == 'healthy-degraded') state.state = 'degraded';
+	if (scenario == 'stale-state') state = old;
+	if (scenario == 'missing-probe' || scenario == 'new-missing-probe') state = { state: 'running', started_at: 20 };
+	if (scenario == 'missing-state') state = null;
+	if (index([ 'starting', 'new-failed', 'recovery-failed' ], scenario) >= 0) state = { ...state, state: 'starting', last_probe: { ok: false, at: 21 } };
+	if (scenario == 'old-unhealthy') {
+		// A genuinely unhealthy old instance, not an originally stopped service.
+		before.state = old;
+		state = { ...old, state: 'degraded', last_probe: { ok: false, at: 12 } };
+	}
+	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop' ], scenario) >= 0) pid = null;
+	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy' ], scenario) < 0;
+	let result = policy.verify(ctx, {}, before, admissible);
+	if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered' ], scenario) >= 0 || uncertain) {
+		assert(result.unchanged && !result.ok && !length(actions), scenario + ': disturbed healthy/uncertain instance');
+	}
+	else if (scenario == 'invalid-config') assert(!result.ok && !length(actions), 'invalid config activated');
+	else if (scenario == 'recovery-failed') assert(!result.ok && length(actions) == 1, 'failed recovery retried');
+	else if (scenario == 'stopped-check-fails') assert(!result.ok && length(actions) == 1 && actions[0] == 'check', 'invalid stopped config activated');
+	else {
+		assert(result.ok, scenario + ': expected verification success');
+		if (index([ 'old-unhealthy', 'new-failed' ], scenario) >= 0)
+			assert(length(actions) == 1 && actions[0] == 'restart', scenario + ': controlled restart count');
+		else if (scenario == 'absent') assert(length(actions) == 1 && actions[0] == 'start', 'absent did not start once');
+		else if (scenario == 'stopped' || scenario == 'disabled' || scenario == 'manual-stop') assert(length(actions) == 1 && actions[0] == 'check', 'stopped/disabled activated');
+		else assert(!length(actions), scenario + ': redundant activation');
+	}
+	assert(now <= 8, scenario + ': exceeded observation budget');
+	print('PASS backend instance: ', scenario, '\n');
+}
+
+// Actual group and prerequisite/bridge callers must not turn protected failure into recovery.
+let protected = { ok: false, exit: 1, code: 'UPDATE_VERIFY_FAILED', detail: 'INSTANCE_UNCHANGED: fixture',
+	value: { ok: false, from: '1', to: '2', rolled_back: false, code: 'UPDATE_VERIFY_FAILED', detail: 'INSTANCE_UNCHANGED: fixture' } };
+start = index(source, 'function update_together(');
+end = index(source, '\n// Only an exact, validated bridge terminal');
+let group = loadstring('(function(C, installed_version, version_newer, install_with_rollback, update_companion, log) {' +
+	substr(source, start, end - start) + ' return update_together; })')()(
+	{ PROG: 'aether-proxy', UPDATE_COMPANIONS: [ 'luci-app-aether-proxy', 'luci-i18n-aether-proxy-zh-cn' ] },
+	() => ({ ok: true, version: '1' }), () => true, () => protected,
+	() => die('protected backend installed a companion'), { event: () => {} });
+let grouped = group({}, {}, {}, { pm: 'opkg', arch: 'all' }, { version: '2' });
+assert(!grouped.ok && grouped.value.companions['luci-app-aether-proxy'] == 'skipped' &&
+	grouped.value.companions['luci-i18n-aether-proxy-zh-cn'] == 'skipped', 'protected group did not skip pages');
+print('PASS backend caller: companions skipped\n');
+
+start = index(source, 'function install_target(');
+end = index(source, '\nfunction continue_chain(');
+let caller_names = [ 'budget_ready', 'incomplete', 'component_version', 'C', 'backend_instance',
+	'prerequisite_prepare', 'backend_verify', 'prerequisite_rollback', 'discard_asset', 'prerequisite_result', 'log' ];
+let caller_factory = loadstring('(function(' + join(', ', caller_names) + ') {' +
+	substr(source, start, end - start) + ' return install_target; })')();
+for (let engine_only in [ false, true ]) {
+	let discarded = false, observations = 0;
+	let env = {
+		budget_ready: () => true, incomplete: () => die('unexpected budget failure'),
+		component_version: { version_cmp: () => 1 }, C: { PROG: 'aether-proxy', PREREQ_ENGINE_FROM_VERSION: '1' },
+		backend_instance: () => ({ known: true, pid: 100, start: '1000', state: { state: 'running' } }),
+		prerequisite_prepare: () => ({ ok: true, changed: true, prerequisite: { action: 'installed' }, recovery: { path: '/cache' } }),
+		backend_verify: () => { observations++; return { ok: false, unchanged: true, after: { pid: 100 } }; },
+		prerequisite_rollback: () => die('protected instance rolled back its engine'),
+		discard_asset: () => { discarded = true; },
+		prerequisite_result: (result, prerequisite) => ({ ...result, prerequisite }), log: { event: () => {} }
+	};
+	let caller = caller_factory(...map(caller_names, key => env[key]));
+	let result = caller({}, { ctx: {} }, {}, '2', () => engine_only
+		? { ok: true, value: { ok: true, from: '2', to: '2' } } : protected);
+	assert(!result.ok && index(result.detail, 'INSTANCE_UNCHANGED:') == 0 &&
+		result.prerequisite.action == 'installed' && discarded && observations == (engine_only ? 1 : 0),
+		'prerequisite caller bypassed no-disruption policy');
+}
+print('PASS backend caller: prerequisite and engine-only protection\n');
+
+start = index(source, 'function package_update_selected(');
+end = index(source, '\nexport function package_update(');
+let bridge_names = [ 'C', 'log', 'system_path', 'platform', 'installed_version', 'bridge_plan',
+	'group_failure', 'terminal_companions', 'getenv', 'install_target', 'update_together',
+	'install_with_rollback', 'write_updates', 'continue_chain', 'package_asset' ];
+let bridge_factory = loadstring('(function(' + join(', ', bridge_names) + ') {' +
+	substr(source, start, end - start) + ' return package_update_selected; })')();
+let bridge_env = {
+	C: { PROG: 'aether-proxy', UPDATE_PACKAGES: [ 'aether-proxy' ], UPDATE_COMPANIONS: [ 'luci-app-aether-proxy' ] },
+	log: { event: () => {} }, system_path: () => '', platform: () => ({ ok: true, arch: 'all', pm: 'apk' }),
+	installed_version: () => ({ ok: true, version: '1' }),
+	bridge_plan: () => ({ ok: true, active: true, remaining: 2, next: { version: '2', asset: {} } }),
+	group_failure: () => die('unexpected group failure'), terminal_companions: () => die('unexpected terminal'),
+	getenv: () => null, install_target: () => protected,
+	update_together: () => die('unexpected group'), install_with_rollback: () => die('unexpected install'),
+	write_updates: () => ({ ok: true }), continue_chain: () => die('protected bridge handed off'),
+	package_asset: () => die('unexpected direct asset')
+};
+let bridge = bridge_factory(...map(bridge_names, key => bridge_env[key]));
+let stopped = bridge({}, 'aether-proxy', false, { ok: true, ctx: {}, manifest: {
+	compatibility: {}, packages: { 'aether-proxy': { current: {}, previous: { version: '1' } } } } });
+assert(!stopped.ok && index(stopped.detail, 'INSTANCE_UNCHANGED:') == 0, 'bridge swallowed protected failure');
+print('PASS backend caller: bridge handoff suppressed\n');

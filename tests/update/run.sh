@@ -332,22 +332,33 @@ out=$(ap check --json --no-precheck --confdir "$T/legacy-conf" --data-dir "$T/le
 expect 'legacy chinadns_auto does not fail check' 0 "$?"
 expect 'legacy chinadns_auto check returns ok' true "$(get "$out" ok)"
 # T7.4 package installation uses only signed local assets and package-manager substitutes.
+export UPDATE_INSTANCE_ROOT="$T" UPDATE_INSTANCE_FIXTURE="$ROOT/tests/update/instance-fixture.py"
+cat >> "$T/conf/aetherproxy" <<'UCI'
+config node 'n_00000000000000000000000000000000'
+ option protocol 'socks'
+ option address '192.0.2.1'
+ option port '1080'
+config main 'main'
+ option enabled '1'
+ option node 'n_00000000000000000000000000000000'
+UCI
 cat > "$T/root/etc/init.d/aether-proxy" <<'INIT'
 #!/bin/sh
 printf '%s\n' "$*" >> "$UPDATE_INIT_CALLS"
-if [ "$1" = restart ]; then
+if [ "$1" = restart ] || [ "$1" = start ]; then
 	case "${UPDATE_INIT_FAIL:-none}" in
 		always) exit 7 ;;
 		first)
 			if [ "$(wc -l < "$UPDATE_INIT_CALLS")" -eq 1 ]; then exit 7; fi
 			;;
 	esac
-	printf '{"state":"running"}\n' > "$UPDATE_INIT_STATE_FILE"
+	python3 "$UPDATE_INSTANCE_FIXTURE" activate || exit 1
 fi
 exit 0
 INIT
 cat > "$T/bin/ubus" <<'UBUS'
 #!/bin/sh
+if [ "$3" = list ]; then exec python3 "$UPDATE_INSTANCE_FIXTURE" list; fi
 # JSON may be formatted across lines; keep one record per invocation, not per line.
 python3 - "$@" >> "$UPDATE_SIGNAL_CALLS" <<'PY'
 import json, sys
@@ -589,13 +600,13 @@ while IFS='|' read -r label package state previous init_failure restarts signals
 	rollback_case "$label" "$package" "$state" "$previous" "$init_failure" "$restarts" "$signals"
 done <<'ROLLBACK_CASES'
 running rollback|aether-proxy|running|no|first|2|0
-stopped rollback|aether-proxy|stopped|no|first|1|0
+stopped rollback|aether-proxy|stopped|no|first|0|0
 rollback restart fails|aether-proxy|running|no|always|2|0
 starting rollback|aether-proxy|starting|no|first|2|0
 degraded rollback|aether-proxy|degraded|no|first|2|0
-error rollback|aether-proxy|error|no|first|1|0
-missing state rollback|aether-proxy|missing|no|first|1|0
-failsafe rollback|aether-proxy|failsafe|no|first|1|0
+error rollback|aether-proxy|error|no|first|0|0
+missing state rollback|aether-proxy|missing|no|first|0|0
+failsafe rollback|aether-proxy|failsafe|no|first|2|0
 xray running rollback|aether-xray|running|no|none|0|2
 xray stopped rollback|aether-xray|stopped|no|none|0|0
 xray previous restores current|aether-xray|running|yes|none|0|2
@@ -621,29 +632,12 @@ unset UPDATE_SIGNAL_EXIT
 # Standalone i18n still rolls back without activating the service.
 export UPDATE_STATUS_VERSION=0.0.0-r0
 # Backend recovery now rejects the still-mismatched installed version before activation.
-rollback_case 'luci app group backend mismatch rejects recovery' luci-app-aether-proxy running no none 1 0
+rollback_case 'luci app group backend mismatch rejects recovery' luci-app-aether-proxy running no none 0 0
 rollback_case 'luci i18n rollback has no activation' luci-i18n-aether-proxy-zh-cn running no none 0 0
 unset UPDATE_STATUS_VERSION
 rm "$T/bin/aether-xray"
-# Inspect the shared helper's actual sys.run options without sleeping for 90 seconds.
-cat > "$T/restart-timeout.uc" <<'UCODE'
-'use strict';
-import * as fs from 'fs';
-import * as C from 'aetherproxy.const';
-let source = fs.readfile(ARGV[0]);
-let start = index(source, 'function restart_service(');
-let end = index(source, '\nfunction activate_rollback(');
-let factory = loadstring('(function(sys, C, system_path) { let run = sys.run; ' + substr(source, start, end - start) +
-	' return restart_service({ root: "/fixture" }); })')();
-let called = null;
-let ok = factory({ run: (argv, opts) => { called = { argv, opts }; return { code: 0 }; } },
-	C, (root, path) => root + path);
-print(sprintf('%.J', { ok, called, constant: C.UPDATE_RESTART_TIMEOUT_SECS }));
-UCODE
-out=$("$UCODE" "$T/restart-timeout.uc" -- "$ROOT/aether-proxy/src/lib/update.uc")
-expect 'T8.23 restart timeout constant is 90' 90 "$(get "$out" constant)"
-expect 'T8.23 shared restart helper passes 90 seconds to sys.run' 90 "$(get "$out" called.opts.timeout)"
-expect 'T8.23 shared restart helper invokes init restart' restart "$(get "$out" called.argv.1)"
+# backend-recovery.uc checks the real controlled start/restart argv and 90s timeout;
+# there is deliberately no unconditional backend restart helper to load anymore.
 
 # 10 real update_check background job
 export UPDATE_INSTALLED_MODE=normal UPDATE_INSTALLED_VERSION=26.9.30-r5
@@ -852,10 +846,11 @@ expect 'redirected channel: data asset downloads' 0 "$rc"; expect 'redirected ch
 # T8.16: isolate PATH so neither the repository stubs nor a host package manager can leak in.
 make_manifest
 mkdir -p "$T/path-tools" "$T/path-first" "$T/path-later" "$T/path-apk" "$T/path-empty"
-for tool in sh mktemp sleep rm cat curl sha256sum sed; do
+for tool in sh mktemp sleep rm cat curl sha256sum sed python3; do
 	ln -s "$(command -v "$tool")" "$T/path-tools/$tool"
 done
 ln -s "$USIGN" "$T/path-tools/usign"
+ln -s "$T/bin/ubus" "$T/path-tools/ubus"
 export UPDATE_PM_PATH_CALLS="$T/pm-path-calls"
 make_path_pm() {
 	local name=$1 dir=$2

@@ -5,6 +5,7 @@
 policy_reset() {
 	local package
 	make_manifest
+	rm -f "$T/instance-fixture.json"
 	rm -rf "$T/package-inventory"
 	mkdir -p "$T/package-inventory"
 	export UPDATE_PACKAGE_STATE_DIR="$T/package-inventory"

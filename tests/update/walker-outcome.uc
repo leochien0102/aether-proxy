@@ -27,7 +27,7 @@ let dependencies = [ 'clock', 'getenv', 'C', 'fs', 'log', 'fetch_manifest', 'pla
 	'installed_version', 'service_state', 'download_asset', 'install_package',
 	'verify_package', 'verify_installed_version', 'package_asset', 'activate_rollback',
 	'write_updates', 'version_newer', 'bridge_plan', 'terminal_companions',
-	'install_target', 'update_together', 'continue_chain' ];
+	'install_target', 'update_together', 'continue_chain', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy' ];
 
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
 	+ 'let chain_deadline = null;\n'
@@ -108,7 +108,7 @@ function run_case(pm, scenario) {
 	let tested = factory(clock, fake_getenv, C, fs, observed_log, fetch_manifest, platform,
 		installed_version, () => ({ state: 'stopped' }), download_asset, install_package,
 		verify_package, verify_installed_version, package_asset, activate_rollback,
-		write_updates, unused, unused, unused, unused, unused, unused);
+		write_updates, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused);
 
 	let result = tested.package_update({ run_dir: folder }, C.XRAY_CORE_PACKAGE, false);
 	let codes = map(events, e => e.code);

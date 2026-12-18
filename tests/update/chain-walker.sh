@@ -48,6 +48,7 @@ WRAPPER
 	cat > "$T/root/etc/init.d/aether-proxy" <<'INIT'
 #!/bin/sh
 printf '%s\n' "$*" >> "$UPDATE_INIT_CALLS"
+python3 "$UPDATE_INSTANCE_FIXTURE" activate || exit 1
 # Simulate the on-disk CLI replacement becoming visible after this hop's restart.
 cp "$WALKER_T/new-cli" "$WALKER_T/bin/aether-proxy"
 INIT
