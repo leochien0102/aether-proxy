@@ -214,7 +214,7 @@ expect '26.9.30-r6 > 26.9.30-r5' true "$(get "$out" packages.aether-xray.newer)"
 # T8.21: use signed, usable assets and fresh run directories so cached results cannot
 # suppress a spurious UPDATE_AVAILABLE event. Keep private comparison helpers private.
 version_case=0
-while IFS='|' read -r package installed available newer label; do
+while IFS='|' read -r package installed available newer label manager; do
 	version_case=$((version_case + 1))
 	version_run="$T/version-$version_case"
 	mkdir -p "$version_run"
@@ -236,7 +236,11 @@ PY
 	for channel in ch1 ch2; do
 		"$USIGN" -S -m "$T/$channel/manifest.json" -s "$T/sec"
 	done
-	export UPDATE_INSTALLED_VERSION="$installed"
+	export UPDATE_INSTALLED_VERSION="$installed" UPDATE_APK_VERSION="$installed"
+	if [ "$manager" = apk ]; then
+		cp "$ROOT/tests/stubs/update-bin/apk" "$T/bin/apk"
+		chmod +x "$T/bin/apk"
+	fi
 	out=$(ap update check --json --confdir "$T/conf" --run-dir "$version_run" \
 		--sys-root "$T/root" --bin-dir "$T/bin" 2>"$T/stderr")
 	expect "T8.21 $label check succeeds" 0 "$?"
@@ -262,7 +266,20 @@ PY
 		expected_events=0
 	fi
 	expect "T8.21 $label UPDATE_AVAILABLE count" "$expected_events" "$events"
+	if [ "$manager" = apk ]; then rm "$T/bin/apk"; fi
 done <<'CASES'
+aether-proxy|1.3.4_beta1-r1|1.3.4-r1|true|beta r1 to final r1|apk
+aether-proxy|1.3.4_beta1-r2|1.3.4-r1|true|beta r2 to final r1|apk
+aether-proxy|1.3.4-r1|1.3.4_beta1-r1|false|final to beta r1|apk
+aether-proxy|1.3.4-r1|1.3.4_beta1-r2|false|final to beta r2|apk
+aether-proxy|1.3.4-r99|1.3.5_beta1-r1|true|higher upstream beta|apk
+aether-proxy|1.3.5_beta1-r1|1.3.4-r99|false|lower upstream final|apk
+luci-app-aether-proxy|1.3.4_beta2-r99|1.3.4_beta10-r1|true|numeric beta before release|apk
+luci-app-aether-proxy|1.3.4_beta10-r1|1.3.4_beta2-r99|false|reverse numeric beta|apk
+luci-i18n-aether-proxy-zh-cn|1.3.4_beta1-r1|1.3.4_beta1-r2|true|same beta release|apk
+luci-i18n-aether-proxy-zh-cn|1.3.4_beta1-r2|1.3.4_beta1-r1|false|reverse same beta release|apk
+aether-proxy|1.3.4_beta1-2|1.3.4-1|true|plain release beta to final
+aether-proxy|1.3.4_beta1-2|1.3.4_beta1-r2|false|equal beta plain and r release
 aether-xray|26.9.30-5|26.9.30-r1|false|plain release 5 beats r1
 aether-xray|26.9.30-5|26.10.10-r1|true|upstream beats plain release 5
 aether-xray|26.9.30-r5|26.9.30-6|true|plain release 6 beats r5
@@ -278,7 +295,7 @@ luci-i18n-aether-proxy-zh-cn|26.290.04520~640694b|26.291.00001~0000000|true|i18n
 luci-i18n-aether-proxy-zh-cn|26.290.04520~640694b|26.289.99999~fffffff|false|i18n lower numeric segment
 CASES
 make_manifest
-export UPDATE_INSTALLED_VERSION=26.9.30-r5
+export UPDATE_INSTALLED_VERSION=26.9.30-r5 UPDATE_APK_VERSION=26.9.30-r5
 # 9 asset helper checksum failure cleanup and test-only low-space hook
 cat > "$T/asset.uc" <<'UCODE'
 'use strict';

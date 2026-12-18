@@ -258,12 +258,13 @@ function version_parts(version) {
 	let m = match(version, /^(.*)-r?([0-9]+)$/);
 	let upstream = m ? m[1] : version;
 	let release = m ? +m[2] : 0;
+	let beta = match(upstream, /_beta([0-9]+)$/);
 	let parts = [];
 	for (let part in split(upstream, '.')) {
 		let n = match(part, /^([0-9]+)/);
 		push(parts, n ? +n[1] : 0);
 	}
-	return { parts, release };
+	return { parts, beta: beta ? +beta[1] : null, release };
 }
 
 function version_newer(available, installed) {
@@ -275,6 +276,9 @@ function version_newer(available, installed) {
 		if (av != bv)
 			return av > bv;
 	}
+	// For the same upstream version, a final outranks every beta, regardless of release.
+	if (a.beta != b.beta)
+		return a.beta == null || (b.beta != null && a.beta > b.beta);
 	return a.release > b.release;
 }
 

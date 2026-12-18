@@ -404,7 +404,7 @@ return view.extend({
 .aether-updates #cbi-aetherproxy-update-data_period > label,
 .aether-updates .aether-update-time .cbi-value > label { width:12rem;flex:0 0 auto!important;box-sizing:border-box }
 .aether-updates #cbi-aetherproxy-update-data_period .cbi-value-field,
-.aether-updates .aether-update-time .cbi-value-field { margin-left:0;min-width:0;padding:0;flex:0 0 auto }
+.aether-updates .aether-update-time .cbi-value-field { margin-left:0;min-width:0;padding-block:0;flex:0 0 auto }
 .aether-updates .aether-update-time .cbi-value:not(#cbi-aetherproxy-update-data_hour) .cbi-value-field { width:15rem;max-width:100% }
 .aether-updates #cbi-aetherproxy-update-data_period select,
 .aether-updates .aether-update-time .cbi-dropdown { width:15rem!important;min-width:0!important;max-width:100%!important;box-sizing:border-box }

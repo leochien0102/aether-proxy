@@ -701,6 +701,24 @@ test('T16.120 default channel is selectable plain text beside the editable list,
 	}
 });
 
+test('update schedule keeps theme field indentation without changing compact and responsive controls', async () => {
+	const h = load_view();
+	const root = await h.page.render();
+	const css = text(root.children[3]);
+	const fields = css.match(/\.aether-updates #cbi-aetherproxy-update-data_period \.cbi-value-field,[^{]+\{([^}]+)\}/)?.[1];
+	assert.ok(fields, 'period and calendar fields share a page-local rule');
+	assert.match(fields, /padding-block:0/);
+	assert.doesNotMatch(fields, /(?:^|;)\s*padding(?:-inline(?:-start|-end)?|-left|-right)?\s*:/,
+		'leave horizontal field padding to the theme, as for Xray policy and channel URLs');
+	assert.match(css, /width:15rem!important;min-width:0!important;max-width:100%!important/);
+	assert.match(css, /max-height:calc\(13\.75rem \+ 2px\).*overflow-y:auto!important/);
+	assert.match(css, /@media\(max-width:800px\)/);
+	assert.match(css, /\.aether-updates \.aether-update-time \{ flex-direction:column \}/);
+	const source = fs.readFileSync(path.join(RES, 'view/aether-proxy/updates.js'), 'utf8');
+	assert.match(source, /period\.formvalue\('update'\) === 'daily' \? '12rem' : 'auto'/);
+	assert.match(source, /display:flex;flex-wrap:wrap;gap:0 2rem;min-width:0/);
+});
+
 test('T8.9b scenario 7: view job wiring, rollback confirmation, validation and translations', () => {
 	const source = fs.readFileSync(path.join(RES, 'view/aether-proxy/updates.js'), 'utf8');
 	assert.match(source, /new form.Map\('aetherproxy'/);
