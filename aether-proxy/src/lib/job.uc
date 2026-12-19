@@ -210,14 +210,55 @@ function process_self(ctx) {
 	return ctx.bin_dir == null ? C.PROG_EXEC : `${ctx.bin_dir}/${C.PROG}`;
 }
 
+// One persistent inode serializes short state transactions; never hold it across launch/run.
+function with_state(ctx, action) {
+	let lock = null;
+	for (let attempt = 0; attempt < 101; attempt++) {
+		lock = sys.lock(`${jobs_dir(ctx)}/state.lock`);
+		if (lock != null)
+			break;
+		if (!sys.lock_retryable() || attempt == 100)
+			return fail('FS_FAILED', sys.error() ?? 'cannot acquire state lock', 1);
+		sleep(10);
+	}
+	let result;
+	try {
+		result = action();
+	}
+	catch (e) {
+		lock.close();
+		die(e);
+	}
+	lock.close();
+	return result;
+}
+
+function update_job(ctx, id, change) {
+	return with_state(ctx, () => {
+		let path = job_path(ctx, id);
+		let loaded = read_job_file(path);
+		if (!loaded.ok) {
+			report_fs('read', path, loaded.detail);
+			return fail('FS_FAILED', loaded.detail, 1);
+		}
+		// Terminal state and its contents are immutable, including a late worker result.
+		if (loaded.job.state != 'running')
+			return { ok: true };
+		if (change(loaded.job) == false)
+			return { ok: true };
+		return write_job(ctx, loaded.job);
+	});
+}
+
 function set_terminal(ctx, job, state, exit, error, result, detail) {
-	job.state = state;
-	job.finished = time();
-	job.exit = exit;
-	job.error = error;
-	job.result = result;
-	job.detail = detail;
-	return write_job(ctx, job);
+	return update_job(ctx, job.id, latest => {
+		latest.state = state;
+		latest.finished = time();
+		latest.exit = exit;
+		latest.error = error;
+		latest.result = result;
+		latest.detail = detail;
+	});
 }
 
 function launch_job(ctx, job) {
@@ -252,18 +293,13 @@ function launch_job(ctx, job) {
 		return saved.ok ? fail('CMD_FAILED', detail, 1) : fail('FS_FAILED', saved.detail, 1);
 	}
 
-	// The worker also records its own pid. Read the latest file to avoid overwriting a fast result.
-	let loaded = read_job_file(job_path(ctx, job.id));
-	if (!loaded.ok) {
-		report_fs('read', job_path(ctx, job.id), loaded.detail);
-		return fail('FS_FAILED', loaded.detail, 1);
-	}
-	if (loaded.job.state == 'running' && loaded.job.pid == null) {
-		loaded.job.pid = +pid_text;
-		let saved = write_job(ctx, loaded.job);
-		if (!saved.ok)
-			return fail('FS_FAILED', saved.detail, 1);
-	}
+	let saved = update_job(ctx, job.id, latest => {
+		if (latest.pid != null)
+			return false;
+		latest.pid = +pid_text;
+	});
+	if (!saved.ok)
+		return fail('FS_FAILED', saved.detail, 1);
 	return { ok: true, job: job.id, exit: 0 };
 }
 
@@ -322,11 +358,9 @@ export function start(argv, opts) {
 	return launch_job(ctx, job);
 };
 
-export function status(id, opts) {
+function status_locked(id, opts) {
 	let ctx = context(opts);
 	log.set_run_dir(ctx.run_dir);
-	if (!valid_job_id(id))
-		return fail('USAGE', 'job ID must match j_<seconds>_<pid>', 2);
 	let path = job_path(ctx, id);
 	let loaded = read_job_file(path);
 	if (!loaded.ok) {
@@ -336,7 +370,7 @@ export function status(id, opts) {
 		return fail('FS_FAILED', loaded.detail, 1);
 	}
 	let job = loaded.job;
-	if (job.state == 'running' && !worker_alive(job)) {
+	if (job.state == 'running' && job.pid != null && !worker_alive(job)) {
 		job.state = 'failed';
 		job.finished = time();
 		job.exit = null;
@@ -349,6 +383,12 @@ export function status(id, opts) {
 			return fail('FS_FAILED', saved.detail, 1);
 	}
 	return { ok: true, job, exit: 0 };
+};
+
+export function status(id, opts) {
+	if (!valid_job_id(id))
+		return fail('USAGE', 'job ID must match j_<seconds>_<pid>', 2);
+	return with_state(context(opts), () => status_locked(id, opts));
 };
 
 function worker_context() {
@@ -404,8 +444,7 @@ export function run_worker(id) {
 	let pid = current_pid();
 	if (pid == null)
 		return 1;
-	job.pid = pid;
-	let saved = write_job(ctx, job);
+	let saved = update_job(ctx, id, latest => { latest.pid = pid; });
 	if (!saved.ok)
 		return 1;
 
@@ -414,17 +453,9 @@ export function run_worker(id) {
 	if (lock == null) {
 		let detail = sys.error() ?? 'cannot acquire kind lock';
 		log.event('warn', 'BUSY', { holder: `job_${job.kind}` });
-		let latest = read_job_file(path);
-		if (latest.ok) {
-			latest.job.pid = pid;
-			let saved = set_terminal(ctx, latest.job, 'failed', 3, 'BUSY', null, detail);
-			if (!saved.ok)
-				return 1;
-		}
-		else {
-			report_fs('read', path, latest.detail);
+		let saved = set_terminal(ctx, job, 'failed', 3, 'BUSY', null, detail);
+		if (!saved.ok)
 			return 1;
-		}
 		return 0;
 	}
 
@@ -460,14 +491,7 @@ export function run_worker(id) {
 				}
 		error ??= 'CMD_FAILED';
 	}
-	let finished = read_job_file(path);
-	if (!finished.ok) {
-		report_fs('read', path, finished.detail);
-		lock.close();
-		return 1;
-	}
-	finished.job.pid = pid;
-	let outcome = set_terminal(ctx, finished.job, state, ran.code, error, result, detail);
+	let outcome = set_terminal(ctx, job, state, ran.code, error, result, detail);
 	lock.close();
 	return outcome.ok ? 0 : 1;
 };
