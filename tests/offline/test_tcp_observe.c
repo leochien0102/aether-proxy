@@ -4,9 +4,207 @@
  * /tmp/test-tcp-observe
  * Repeat optionally with -fsanitize=address,undefined -g.
  */
-#include "../../aether-proxy/src/native/tcp-observe.c"
+#define _GNU_SOURCE
 #include <assert.h>
+#include <limits.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static int fake_socket(int, int, int);
+static int fake_bind(int, const struct sockaddr *, socklen_t);
+static int fake_close(int);
+static int fake_poll(struct pollfd *, nfds_t, int);
+static int fake_clock_gettime(clockid_t, struct timespec *);
+static ssize_t fake_sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+static ssize_t fake_recvmsg(int, struct msghdr *, int);
+#define socket fake_socket
+#define bind fake_bind
+#define close fake_close
+#define poll fake_poll
+#define clock_gettime fake_clock_gettime
+#define sendto fake_sendto
+#define recvmsg fake_recvmsg
+#include "../../aether-proxy/src/native/tcp-observe.c"
+#undef socket
+#undef bind
+#undef close
+#undef poll
+#undef clock_gettime
+#undef sendto
+#undef recvmsg
+
+#define FAKE_NETLINK (INT_MAX - 1)
+static struct {
+	bool active;
+	struct aether_tcp_row *rows;
+	size_t count, sent, received, queued, peak, drains, send_calls, dump_next;
+	uint32_t queue[64];
+	unsigned dump_seq;
+	bool dump_done;
+	int fault, fail_after, ack_delay;
+	int64_t now;
+} sim;
+enum { SIM_OK, SIM_ENOBUFS, SIM_MISSING, SIM_DUPLICATE, SIM_FOREIGN,
+       SIM_SEND_FAIL, SIM_IDENTITY_FAIL, SIM_OWNER_FAIL, SIM_NEGATIVE,
+       SIM_GAPS, SIM_BUDGET_FAIL, SIM_SEND_RECV_FAIL };
+static int fixture_proc;
+
+static int fake_socket(int domain, int type, int protocol)
+{
+	assert(sim.active && domain == AF_NETLINK && protocol == NETLINK_SOCK_DIAG);
+	assert(type & SOCK_NONBLOCK);
+	return FAKE_NETLINK;
+}
+
+static int fake_bind(int fd, const struct sockaddr *address, socklen_t length)
+{
+	assert(sim.active && fd == FAKE_NETLINK && address->sa_family == AF_NETLINK);
+	assert(length == sizeof(struct sockaddr_nl));
+	return 0;
+}
+
+static int fake_close(int fd)
+{
+	return fd == FAKE_NETLINK ? 0 : close(fd);
+}
+
+static int fake_clock_gettime(clockid_t clock, struct timespec *ts)
+{
+	if (!sim.active) return clock_gettime(clock, ts);
+	assert(clock == CLOCK_MONOTONIC);
+	ts->tv_sec = sim.now / 1000;
+	ts->tv_nsec = sim.now % 1000 * 1000000;
+	return 0;
+}
+
+static int fake_poll(struct pollfd *fds, nfds_t count, int timeout)
+{
+	if (!sim.active) return poll(fds, count, timeout);
+	assert(count == 1);
+	if (fds[0].fd != FAKE_NETLINK) {
+		assert(timeout == 0);
+		return sim.fault == SIM_IDENTITY_FAIL && sim.sent == (size_t)sim.fail_after;
+	}
+	assert(timeout > 0 && timeout <= 1500);
+	if (sim.fault == SIM_MISSING && sim.sent && !sim.queued) {
+		sim.now += timeout;
+		return 0;
+	}
+	return 1;
+}
+
+static ssize_t fake_sendto(int fd, const void *data, size_t length, int flags,
+                          const struct sockaddr *address, socklen_t address_length)
+{
+	assert(sim.active && fd == FAKE_NETLINK && address->sa_family == AF_NETLINK);
+	assert(address_length == sizeof(struct sockaddr_nl));
+	const struct nlmsghdr *h = data;
+	assert(length == h->nlmsg_len);
+	if (h->nlmsg_type == SOCK_DIAG_BY_FAMILY) {
+		sim.dump_seq = h->nlmsg_seq;
+		sim.dump_done = false;
+		sim.dump_next = 0;
+		return length;
+	}
+	assert(h->nlmsg_type == SOCK_DESTROY && flags == MSG_DONTWAIT);
+	sim.send_calls++;
+	if ((sim.fault == SIM_SEND_FAIL || sim.fault == SIM_SEND_RECV_FAIL) &&
+	    sim.sent == (size_t)sim.fail_after)
+		return fail(EIO);
+	/* A strict simulated kernel queue exposes the old unbounded sender. */
+	assert(sim.queued < 64);
+	size_t index = h->nlmsg_seq - 1;
+	assert(index < sim.count);
+	if (sim.fault == SIM_GAPS) assert(index % 3 != 0);
+	else assert(h->nlmsg_seq == sim.sent + 1);
+	const struct inet_diag_req_v2 *req = NLMSG_DATA(h);
+	assert(!memcmp(&req->id, &sim.rows[index].id, sizeof(req->id)));
+	sim.queue[sim.queued++] = h->nlmsg_seq;
+	sim.sent++;
+	if (sim.fault == SIM_BUDGET_FAIL && sim.sent == (size_t)sim.fail_after) sim.now += 1500;
+	if (sim.queued > sim.peak) sim.peak = sim.queued;
+	if (sim.fault == SIM_OWNER_FAIL && sim.sent == (size_t)sim.fail_after) {
+		char path[64];
+		snprintf(path, sizeof(path), "fd/%zu", sim.sent + 10);
+		assert(unlinkat(fixture_proc, path, 0) == 0);
+		assert(symlinkat("socket:[999999]", fixture_proc, path) == 0);
+	}
+	return length;
+}
+
+static ssize_t fake_recvmsg(int fd, struct msghdr *hdr, int flags)
+{
+	assert(sim.active && fd == FAKE_NETLINK && flags == MSG_DONTWAIT);
+	struct sockaddr_nl sender = { .nl_family = AF_NETLINK };
+	memcpy(hdr->msg_name, &sender, sizeof(sender));
+	hdr->msg_namelen = sizeof(sender);
+	hdr->msg_flags = 0;
+	unsigned char *data = hdr->msg_iov[0].iov_base;
+	size_t used = 0;
+	if (!sim.sent) {
+		if (!sim.dump_done && sim.dump_seq == AF_INET) {
+			for (size_t i = sim.dump_next; i < sim.count; i++) {
+				if (sim.fault == SIM_GAPS && i % 3 == 0) { sim.dump_next++; continue; }
+				struct {
+					struct nlmsghdr h;
+					struct inet_diag_msg msg;
+					struct rtattr attr;
+					struct inet_diag_sockopt opt;
+					unsigned char pad[RTA_ALIGN(sizeof(struct inet_diag_sockopt)) - sizeof(struct inet_diag_sockopt)];
+				} packet = {
+					.h = { .nlmsg_len = sizeof(packet), .nlmsg_type = SOCK_DIAG_BY_FAMILY,
+					       .nlmsg_seq = sim.dump_seq },
+					.msg = { .idiag_family = AF_INET, .idiag_state = TCP_ESTABLISHED_STATE,
+					         .idiag_inode = sim.rows[i].inode, .id = sim.rows[i].id },
+					.attr = { .rta_type = INET_DIAG_SOCKOPT,
+					          .rta_len = RTA_LENGTH(sizeof(struct inet_diag_sockopt)) },
+					.opt = { .transparent = 1 }
+				};
+				if (used + sizeof(packet) > hdr->msg_iov[0].iov_len) break;
+				memcpy(data + used, &packet, sizeof(packet));
+				used += sizeof(packet);
+				sim.dump_next++;
+			}
+			sim.dump_done = sim.dump_next == sim.count;
+			if (used) return used;
+		}
+		struct { struct nlmsghdr h; int error; } done = {
+			.h = { .nlmsg_len = sizeof(done), .nlmsg_type = NLMSG_DONE, .nlmsg_seq = sim.dump_seq }
+		};
+		memcpy(data, &done, sizeof(done));
+		return sizeof(done);
+	}
+	sim.drains++;
+	sim.now += sim.ack_delay;
+	if ((sim.fault == SIM_ENOBUFS && sim.sent > 64) ||
+	    (sim.fault == SIM_SEND_RECV_FAIL && sim.sent == (size_t)sim.fail_after))
+		return fail(ENOBUFS);
+	assert(sim.queued);
+	/* Reverse each window, split across datagrams, retain global sequences. */
+	size_t take = sim.queued > 17 ? 17 : sim.queued;
+	if (sim.fault == SIM_MISSING && take == sim.queued) take--;
+	for (size_t i = 0; i < take; i++) {
+		uint32_t seq = sim.queue[--sim.queued];
+		struct { struct nlmsghdr h; struct nlmsgerr ack; } packet = {
+			.h = { .nlmsg_len = sizeof(packet), .nlmsg_type = NLMSG_ERROR, .nlmsg_seq = seq },
+			.ack = { .msg = destroy_header(seq - 1) }
+		};
+		if (sim.fault == SIM_NEGATIVE && seq == 65) packet.ack.error = -ENOENT;
+		if (sim.fault == SIM_DUPLICATE && sim.sent > 64) {
+			packet.h.nlmsg_seq = 1;
+			packet.ack.msg = destroy_header(0);
+		}
+		if (sim.fault == SIM_FOREIGN && sim.sent > 64) packet.h.nlmsg_seq = sim.count + 1;
+		memcpy(data + used, &packet, sizeof(packet));
+		used += sizeof(packet);
+		sim.received++;
+	}
+	if (sim.fault == SIM_MISSING && sim.queued == 1) sim.queued = 0;
+	return used;
+}
 
 static void attr_tests(void)
 {
@@ -305,6 +503,120 @@ static void batch_tests(void)
 	assert(budget_left(monotonic_ms() - 1) == -1 && errno == ETIMEDOUT);
 }
 
+static void window_case(size_t count, int fault, int delay)
+{
+	struct aether_tcp_row *rows = calloc(count + 1, sizeof(*rows));
+	size_t *indices = calloc(count + 1, sizeof(*indices));
+	struct aether_tcp_item_result *items = calloc(count + 1, sizeof(*items));
+	assert(rows && indices && items);
+	char directory[] = "/tmp/aether-window-test-XXXXXX";
+	assert(mkdtemp(directory));
+	fixture_proc = open(directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+	assert(fixture_proc >= 0);
+	assert(mkdirat(fixture_proc, "fd", 0700) == 0);
+	assert(mkdirat(fixture_proc, "ns", 0700) == 0);
+	assert(symlinkat("/proc/self/exe", fixture_proc, "exe") == 0);
+	assert(symlinkat("/proc/self/ns/net", fixture_proc, "ns/net") == 0);
+	int file = openat(fixture_proc, "stat", O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+	assert(file >= 0 && dprintf(file, "123 (offline) S") > 0);
+	for (int field = 4; field < 22; field++) assert(dprintf(file, " %d", field) > 0);
+	assert(dprintf(file, " 100 23\n") > 0);
+	close(file);
+	struct stat exe, net;
+	assert(stat("/proc/self/exe", &exe) == 0 && stat("/proc/self/ns/net", &net) == 0);
+	struct aether_tcp_session session = {
+		.proc = fixture_proc, .pidfd = -1,
+		.identity = { .pid = 123, .start_ticks = 100, .exe_dev = exe.st_dev,
+		              .exe_ino = exe.st_ino, .net_dev = net.st_dev, .net_ino = net.st_ino },
+		.captured = { .rows = rows, .count = count }
+	};
+	for (size_t i = 0; i < count; i++) {
+		rows[i] = (struct aether_tcp_row){ .family = AF_INET, .inode = i + 1000, .fd = i + 10 };
+		rows[i].id.idiag_cookie[0] = i + 1;
+		indices[i] = i;
+		char path[64], link[64];
+		snprintf(path, sizeof(path), "fd/%zu", i + 10);
+		snprintf(link, sizeof(link), "socket:[%zu]", i + 1000);
+		assert(symlinkat(link, fixture_proc, path) == 0);
+	}
+	memset(&sim, 0, sizeof(sim));
+	sim.active = true;
+	sim.rows = rows;
+	sim.count = count;
+	sim.fault = fault;
+	sim.fail_after = 67;
+	sim.ack_delay = delay;
+	sim.now = 10000;
+	struct aether_tcp_commit_result result;
+	int rc = aether_tcp_commit(true, &session, indices, count, items, &result);
+	int error = errno;
+	sim.active = false;
+	assert(session.consumed && sim.peak <= 64);
+	if (fault == SIM_OK && !delay) {
+		assert(rc == 0 && result.state == AETHER_TCP_COMPLETE);
+		assert(result.destroyed == count && !result.uncertain && sim.sent == count);
+	} else if (fault == SIM_NEGATIVE) {
+		assert(rc == 0 && result.gone == 1 && result.destroyed == count - 1);
+	} else if (fault == SIM_GAPS) {
+		assert(rc == 0 && result.gone == (count + 2) / 3);
+		assert(result.destroyed == count - result.gone && sim.sent == result.destroyed);
+		assert(sim.peak == 64 && !result.uncertain);
+	} else {
+		int expected = delay || fault == SIM_MISSING || fault == SIM_BUDGET_FAIL ? ETIMEDOUT :
+		               fault == SIM_ENOBUFS ? ENOBUFS :
+		               fault == SIM_SEND_FAIL || fault == SIM_SEND_RECV_FAIL ? EIO :
+		               fault == SIM_IDENTITY_FAIL || fault == SIM_OWNER_FAIL ? ESTALE : EPROTO;
+		assert(rc == -1 && error == expected && result.error == expected);
+		assert(sim.sent <= (fault == SIM_MISSING ? 64U : 128U));
+		if (fault == SIM_SEND_FAIL || fault == SIM_IDENTITY_FAIL || fault == SIM_OWNER_FAIL) {
+			assert(sim.sent == 67 && result.destroyed == 67 && !result.uncertain);
+			assert(sim.drains == 5); /* Four first-window fragments, one tail drain. */
+		} else {
+			assert(result.uncertain && sim.drains ==
+			       (fault == SIM_MISSING || fault == SIM_BUDGET_FAIL ? 4U : 5U));
+			if (fault == SIM_BUDGET_FAIL || fault == SIM_SEND_RECV_FAIL)
+				assert(sim.sent == 67 && result.destroyed == 64 && result.uncertain == 3);
+		}
+	}
+	size_t uncertain = 0;
+	for (size_t i = 0; i < count; i++) {
+		if (!items[i].sent)
+			assert(items[i].state == (fault == SIM_GAPS && i % 3 == 0 ?
+			                         AETHER_TCP_GONE : AETHER_TCP_NOT_ATTEMPTED));
+		if (items[i].sent && !items[i].acked) uncertain++;
+	}
+	assert(uncertain == result.uncertain);
+	assert(sim.send_calls == sim.sent +
+	       (fault == SIM_SEND_FAIL || fault == SIM_SEND_RECV_FAIL ? 1U : 0U));
+	for (size_t i = 0; i < count; i++) {
+		char path[64];
+		snprintf(path, sizeof(path), "fd/%zu", i + 10);
+		assert(unlinkat(fixture_proc, path, 0) == 0);
+	}
+	assert(unlinkat(fixture_proc, "fd", AT_REMOVEDIR) == 0);
+	assert(unlinkat(fixture_proc, "ns/net", 0) == 0);
+	assert(unlinkat(fixture_proc, "ns", AT_REMOVEDIR) == 0);
+	assert(unlinkat(fixture_proc, "exe", 0) == 0);
+	assert(unlinkat(fixture_proc, "stat", 0) == 0);
+	close(fixture_proc);
+	assert(rmdir(directory) == 0);
+	free(rows);
+	free(indices);
+	free(items);
+}
+
+static void window_tests(void)
+{
+	const size_t counts[] = {0, 1, 63, 64, 65, 128, 129, 1024};
+	for (size_t i = 0; i < sizeof(counts) / sizeof(*counts); i++) window_case(counts[i], SIM_OK, 0);
+	for (int fault = SIM_ENOBUFS; fault <= SIM_NEGATIVE; fault++) window_case(129, fault, 0);
+	window_case(129, SIM_OK, 300);
+	window_case(129, SIM_GAPS, 0);
+	window_case(129, SIM_BUDGET_FAIL, 0);
+	window_case(129, SIM_SEND_RECV_FAIL, 0);
+	puts("tcp ACK window: PASS (0/1/63/64/65/128/129/1024, reordered fragments, gaps, failures, shared deadline)");
+}
+
 int main(void)
 {
 	struct aether_tcp_snapshot out = {0};
@@ -321,6 +633,7 @@ int main(void)
 	revoke_tests();
 	batch_tests();
 	owner_tests();
+	window_tests();
 	puts("tcp-observe unit predicates: PASS (not a kernel integration test)");
 	return 0;
 }

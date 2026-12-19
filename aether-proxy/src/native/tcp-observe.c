@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #define COMMIT_BUDGET_MS 1500
+#define COMMIT_ACK_WINDOW 64
 
 static int64_t monotonic_ms(void)
 {
@@ -717,7 +718,6 @@ int aether_tcp_commit(bool enabled, struct aether_tcp_session *s,
 			int rc = row->fd != snapshot.rows[j].fd ? fail(ESTALE) :
 			         owner_row_ok(s->proc, row, proofs, owners);
 			if (rc) {
-				items[i].state = AETHER_TCP_FAILED;
 				items[i].error = error = errno;
 				goto done;
 			}
@@ -729,7 +729,6 @@ int aether_tcp_commit(bool enabled, struct aether_tcp_session *s,
 		if (budget_left(deadline) < 0 || owner_row_ok(s->proc, row, proofs, owners) ||
 		    identity_ok(s->proc, s->pidfd, &s->identity)) {
 			error = items[i].error = errno;
-			items[i].state = AETHER_TCP_FAILED;
 			break;
 		}
 		struct { struct nlmsghdr h; struct inet_diag_req_v2 req; } request = {
@@ -743,8 +742,16 @@ int aether_tcp_commit(bool enabled, struct aether_tcp_session *s,
 		if (items[i].sent) pending++;
 		if (n != (ssize_t)request.h.nlmsg_len) {
 			error = items[i].error = n < 0 ? errno : EIO;
-			items[i].state = AETHER_TCP_FAILED;
+			if (items[i].sent) items[i].state = AETHER_TCP_FAILED;
 			break;
+		}
+		if (pending == COMMIT_ACK_WINDOW) {
+			/* Keep global sequence numbers and the original deadline across windows. */
+			if (collect_acks(fd, items, count, pending, deadline)) {
+				error = errno;
+				goto done; /* A failed drain is terminal: no second receive or resend. */
+			}
+			pending = 0;
 		}
 	}
 	/* Even after a send/identity failure, account for every earlier send. */
