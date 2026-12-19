@@ -74,10 +74,10 @@ const HEATMAP_CSS = [
 	'.ap-heat-monthly small { color:var(--text-color-secondary, inherit); font-size:inherit; opacity:0.75 }',
 	'.ap-port-scope-info, .ap-monthly-info { position:relative; display:inline-block; flex:0 0 28px; width:28px; height:28px; '
 		+ 'vertical-align:middle; cursor:help; font-size:0; line-height:normal }',
-	'.ap-port-scope-info::before, .ap-monthly-info::before { content:"i"; position:absolute; left:6px; top:6px; '
+	'.ap-port-scope-info::before, .ap-monthly-info::before { content:"i"; position:absolute; left:8px; top:8px; '
 		+ 'display:flex; align-items:center; justify-content:center; box-sizing:border-box; '
-		+ 'width:16px; height:16px; border:1px solid currentColor; border-radius:50%; '
-		+ 'font: bold 12px/1 sans-serif }',
+		+ 'width:12px; height:12px; border:1px solid currentColor; border-radius:50%; '
+		+ 'font: bold 9px/1 sans-serif }',
 	'.ap-monthly-popup { position:fixed; inset:auto; margin:0; box-sizing:border-box; '
 		+ 'width:300px; max-width:calc(100vw - 16px); padding:12px; white-space:normal; '
 		+ 'background:var(--background-color, Canvas); color:var(--text-color, CanvasText); '

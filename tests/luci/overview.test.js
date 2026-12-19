@@ -4385,7 +4385,7 @@ test('overview port scope info shares monthly icon geometry and retains accessib
 	assert.equal(page.portScopeSelect.value, 'common', 'hint never changes the selected scope');
 	const source = fs.readFileSync(VIEW, 'utf8');
 	assert.match(source, /\.ap-port-scope-info, \.ap-monthly-info \{[^}]*width:28px; height:28px;[^}]*vertical-align:middle/);
-	assert.match(source, /\.ap-port-scope-info::before, \.ap-monthly-info::before \{[^}]*left:6px; top:6px;[^}]*width:16px; height:16px;[^}]*border:1px solid currentColor; border-radius:50%/);
+	assert.match(source, /\.ap-port-scope-info::before, \.ap-monthly-info::before \{[^}]*left:8px; top:8px;[^}]*display:flex; align-items:center; justify-content:center;[^}]*width:12px; height:12px;[^}]*border:1px solid currentColor; border-radius:50%;[^}]*font: bold 9px\/1 sans-serif/);
 });
 
 test('M4-09 P6 / T16.70 port scope three-way selection applies via restricted switch transaction without uci.save/apply', async () => {
