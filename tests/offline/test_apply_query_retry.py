@@ -36,7 +36,10 @@ export let events = [];
 export function set_run_dir(dir) {};
 export function event(level, code, args) { push(events, { level, code, args }); };
 ''')
-            (modules / 'sys.uc').write_text('''
+            (modules / 'sys_real.uc').write_text(imports((LIB / 'sys.uc').read_text()))
+            (modules / 'sys.uc').write_text(
+                f"import {{ system_path as real_system_path }} from '{modules / 'sys_real.uc'}';\n" + '''
+export let system_path = real_system_path;
 export let calls = [];
 let codes = [];
 export function reset(sequence) { codes = sequence; calls = []; };
