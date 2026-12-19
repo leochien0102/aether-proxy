@@ -1,12 +1,13 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
+const fs = require('node:fs');
 const { loadModule, element } = require('./loader');
 const resources = path.resolve(__dirname, '../../luci-app-aether-proxy/htdocs/luci-static/resources');
+const COMMON = path.join(resources, 'aether-proxy/common.js');
 globalThis.E = element;
-const ap = loadModule(path.join(resources, 'aether-proxy/common.js'), {
+const ap = loadModule(COMMON, {
 	baseclass: { extend: value => value }, rpc: { declare: () => () => {} }, ui: {}, uci: {}
 }, {});
 
@@ -73,4 +74,42 @@ test('switch hitbox: automatic failover cell padding and mixed count are not tog
 	assert.doesNotMatch(column, /cell\.addEventListener\('click'/);
 	assert.match(column, /ev\?\.target.*aether-tri-count/s);
 	assert.match(source, /\.aether-tri\s*\{[^}]*width:\s*17px;[^}]*height:\s*17px;/s);
+});
+
+function load(document) {
+	globalThis.E = element;
+	return loadModule(COMMON, {
+		baseclass: {extend: o => o}, rpc: {declare: () => () => {}}, ui: {}
+	}, {window: {}, document});
+}
+test('T16.164 switch hitbox style belongs to the document across views, modals and remounts', () => {
+	const head = element('head');
+	const document = {head, getElementById: id => head.children.find(node => node.id === id)};
+	const ap = load(document);
+	const first = element('div');
+	ap.switch_hitbox(first);
+	assert.equal(head.children.length, 1);
+	const style = head.children[0];
+	assert.equal(style.tag, 'style');
+	assert.match(style.children.map(node => node.text).join(''), /pointer-events:none !important/);
+	assert.equal(first.children.length, 0, 'view removal cannot remove shared CSS');
+	for (const helper of [ap, load(document)]) {
+		const modal = element('label');
+		helper.switch_hitbox(modal);
+		helper.switch_hitbox(modal);
+		assert.equal(head.children.length, 1, 'one style even across module instances');
+		assert.equal(head.children[0], style);
+		assert.equal(modal.attrs['data-ap-switch-hitbox'], '');
+	}
+	head.replaceChildren();
+	ap.switch_hitbox(element('div'));
+	assert.equal(head.children.length, 1, 'removed style is installed again');
+	const otherHead = element('head');
+	load({head: otherHead, getElementById: () => null}).switch_hitbox(element('label'));
+	assert.equal(otherHead.children.length, 1, 'another document has its own style');
+});
+test('T16.164 switch hitbox keeps the no-DOM node fallback', () => {
+	const root = element('label');
+	assert.equal(load({}).switch_hitbox(root), root);
+	assert.equal(root.children[0].tag, 'style');
 });

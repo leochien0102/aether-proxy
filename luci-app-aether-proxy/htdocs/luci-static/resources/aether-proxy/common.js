@@ -555,7 +555,13 @@ var ap = baseclass.extend({
 	 * The scope is one Flag frame (or one explicitly supplied standalone label). */
 	switch_hitbox: function(root) {
 		root.setAttribute('data-ap-switch-hitbox', '');
-		root.appendChild(E('style', {}, [`
+		const doc = root.ownerDocument || (typeof document !== 'undefined' ? document : null);
+		const host = doc?.head;
+		const id = 'aether-proxy-switch-hitbox-style';
+		if (host && doc.getElementById(id))
+			return root;
+		// Document ownership outlives view/modal removal; recheck in case the style was removed.
+		(host || root).appendChild(E('style', { id }, [`
 label[data-ap-switch-hitbox], label[data-ap-switch-hitbox] *,
 [data-ap-switch-hitbox] label, [data-ap-switch-hitbox] label * {
 	pointer-events:none !important;

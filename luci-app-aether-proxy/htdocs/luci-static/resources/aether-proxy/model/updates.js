@@ -147,7 +147,7 @@ return baseclass.extend({
 				(task.name != null && !PACKAGES.includes(task.name)) ||
 				typeof task.started != 'number' || !Number.isFinite(task.started) ||
 				task.started > now || now - task.started > 620000) return null;
-			return { id: task.id, kind: task.kind, name: task.name,
+			return { id: task.id, kind: task.kind, name: task.name, previous: task.previous === true,
 				started: task.started, versions: this.version_summary(task.versions) };
 		} catch (_) { return null; }
 	},

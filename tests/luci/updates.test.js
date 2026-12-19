@@ -751,7 +751,7 @@ function taskLifetime() {
 test('update recovery: bounded version-only record rejects expiry, malformed fields and secrets', () => {
 	const versions = model.version_summary(all_packages_status());
 	const task = { id: 'j_100_20', kind: 'update_package', name: 'aether-proxy', started: 100000, versions };
-	assert.deepEqual(model.saved_task(JSON.stringify(task), 120000), task);
+	assert.deepEqual(model.saved_task(JSON.stringify(task), 120000), {...task, previous: false});
 	for (const patch of [{id: '../job'}, {kind: 'sub_update'}, {name: 'bad'}, {started: -600000},
 		{started: 120001}, {started: '100000'}])
 		assert.equal(model.saved_task(JSON.stringify({...task, ...patch}), 120000), null);
@@ -763,6 +763,41 @@ test('update recovery: bounded version-only record rejects expiry, malformed fie
 	secret.updates_available.packages['aether-xray'].detail = 'private';
 	assert.doesNotMatch(JSON.stringify(model.version_summary(secret)), /private|password|secret|asset|detail|url/);
 });
+test('T16.164 rollback hint survives recovery, real argv corrects it without replay', async () => {
+	for (const previous of [true, false, undefined, 'true']) {
+		const task = { id: 'j_100_20', kind: 'update_package', name: 'aether-xray',
+			started: Date.now() - 30000, versions: {}, ...(previous === undefined ? {} : {previous}) };
+		const storage = taskSession(JSON.stringify(task));
+		assert.equal(model.saved_task(storage.getItem()).previous, previous === true);
+		const h = load_view({}, storage);
+		const labels = [];
+		h.ap.job_progress = (target, label) => {
+			labels.push(label); target.textContent = label;
+			return {stop() { target.textContent = ''; }};
+		};
+		await h.page.render();
+		assert.equal(h.page.progress.hidden, false, 'recovery wording is visible on the first frame');
+		assert.equal(text(h.page.progress), model.job_progress(task.kind, task.name, previous === true));
+		let update;
+		h.ap.run_job = (kind, args, callback, options) => {
+			assert.equal(options.id, task.id, 'recovery only tracks the existing ID');
+			update = callback;
+			return new Promise(() => {});
+		};
+		h.start();
+		assert.equal(labels[0], model.job_progress(task.kind, task.name, previous === true));
+		update({kind: 'update_package', argv: ['update', 'package', 'aether-xray']});
+		assert.equal(labels.at(-1), model.job_progress(task.kind, task.name, false));
+		assert.equal(JSON.parse(storage.getItem()).previous, false);
+		update({kind: 'update_package', argv: ['update', 'package', 'aether-xray', '--previous']});
+		assert.equal(JSON.parse(storage.getItem()).previous, true);
+		update({kind: 'update_data', argv: ['update', 'data']});
+		assert.equal(JSON.parse(storage.getItem()).previous, false);
+		assert.equal(labels.at(-1), model.job_progress('update_data'));
+		assert.deepEqual(h.calls, []);
+	}
+});
+
 test('update recovery: snapshot is visible but inert, resume passes ID and cumulative start, completion clears and refreshes', async () => {
 	const started = Date.now() - 30000;
 	const task = { id: 'j_100_20', kind: 'update_package', name: 'aether-proxy', started,
@@ -812,6 +847,7 @@ test('update recovery: BUSY uses actual task type and departing/older task canno
 	update({kind: 'update_package', argv: ['update', 'package', 'aether-xray', '--previous'], started: Date.now() / 1000});
 	assert.equal(JSON.parse(storage.getItem()).kind, 'update_package');
 	assert.equal(JSON.parse(storage.getItem()).name, 'aether-xray');
+	assert.equal(JSON.parse(storage.getItem()).previous, true);
 	h.page.lifetime.stop();
 	const newer = JSON.stringify({ id: 'j_300_40', kind: 'update_check', started: Date.now(), versions: {} });
 	storage.setItem('', newer);

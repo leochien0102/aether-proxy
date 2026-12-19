@@ -148,12 +148,14 @@ return view.extend({
 		const active = () => this.operation === operation && (!lifetime || lifetime.active());
 		const bridge = kind == 'update_package' && !previous &&
 			this.status?.updates_available?.packages?.[name]?.bridge_required === true;
-		let task = saved ?? { kind, name, started: Date.now(), versions: model.version_summary(this.status) };
+		// Cached previous is a wording hint only; command arguments still come from the caller.
+		let task = saved ?? { kind, name, previous: previous === true,
+			started: Date.now(), versions: model.version_summary(this.status) };
 		this.busy = true;
 		let timer;
 		const progress = () => {
 			timer?.stop();
-			timer = ap.job_progress(this.progress, model.job_progress(task.kind, task.name, previous, this.status), task.started);
+			timer = ap.job_progress(this.progress, model.job_progress(task.kind, task.name, task.previous, this.status), task.started);
 		};
 		const persist = () => {
 			const current = model.saved_task(task_storage());
@@ -168,6 +170,7 @@ return view.extend({
 				task.kind = job.kind;
 				task.name = job.kind == 'update_package' ? job.argv?.[2] : undefined;
 				previous = job.argv?.includes('--previous') === true;
+				task.previous = previous;
 				if (Number.isFinite(job.started) && job.started > 0 && job.started * 1000 <= Date.now())
 					task.started = job.started * 1000;
 				persist();
@@ -176,7 +179,7 @@ return view.extend({
 		}, { id: resume ? task.id : undefined, started: task.started, lifetime,
 			on_start: (id, attached) => {
 				task.id = id;
-				if (attached) { task.kind = 'update_unknown'; task.name = undefined; }
+				if (attached) { task.kind = 'update_unknown'; task.name = undefined; task.previous = false; }
 				persist();
 			} });
 		const release = lifetime?.add(() => timer?.stop());
@@ -286,7 +289,7 @@ return view.extend({
 			})
 		]);
 		this.summary.hidden = !this.summary.textContent;
-		this.progress.hidden = !this.busy;
+		this.progress.hidden = !this.busy && !this.restoring;
 		const statusRow = E('div', { class: 'aether-update-status',
 			style: 'display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.5em 1em; min-width:0; margin:0 0 0.75em' }, [
 			E('span', { style: 'min-width:0' }, [
@@ -337,6 +340,8 @@ return view.extend({
 		]);
 		this.summary = E('span', { role: 'status', style: 'min-width:0; overflow-wrap:anywhere' });
 		this.progress = E('span');
+		if (saved)
+			this.progress.textContent = model.job_progress(saved.kind, saved.name, saved.previous, this.status);
 		this.show_inventory();
 		const map = new form.Map('aetherproxy', _('Updates', 'aether-proxy'));
 		const section = map.section(form.NamedSection, 'update', 'update', _('Update policy', 'aether-proxy'));
