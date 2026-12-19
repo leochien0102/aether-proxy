@@ -135,7 +135,7 @@ let names = [ 'fs', 'C', 'run', 'service_state', 'system_path', 'config', 'uci',
 let policy_factory = loadstring('(function(' + join(', ', names) + ') { ' +
 	substr(source, wait_start, wait_end - wait_start) + substr(source, start, end - start) +
 	' return { observe: backend_instance, verify: backend_verify }; })')();
-for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
+for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
 	'unknown', 'old-unhealthy', 'old-recovery-failed', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
 	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
@@ -183,6 +183,12 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 		run: (argv, opts) => {
 			if (argv[0] == 'sleep') {
 				now += +argv[1];
+				if (scenario == 'handoff') {
+					if (now == 2) state = { state: 'stopped' };
+					if (now == 3) pid = null;
+					if (now >= 5) make_new(now >= 7);
+				}
+				if (scenario == 'stop-cancelled' && now >= 2) state = old;
 				if (index([ 'delayed', 'starting', 'hook-stopmark' ], scenario) >= 0) make_new(true);
 				return { code: 0 };
 			}
@@ -217,6 +223,8 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 	let before = policy.observe(ctx);
 	assert(before.known && before.pid == 100 && before.start == '1000', scenario + ': bad initial stat parsing');
 	switched = true;
+	if (index([ 'handoff', 'stop-timeout', 'stop-cancelled' ], scenario) >= 0)
+		state = { ...old, state: 'stopping' };
 	if (index([ 'hook', 'healthy-degraded', 'pid-reused', 'stale-state', 'starting', 'new-failed', 'recovery-failed', 'new-missing-probe', 'hook-stopmark', 'probe-before-start', 'recovery-survivor', 'new-wrong-version' ], scenario) >= 0) make_new(true);
 	if (scenario == 'healthy-degraded') state.state = 'degraded';
 	if (scenario == 'stale-state') state = old;
@@ -233,7 +241,11 @@ for (let scenario in [ 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-h
 	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop', 'absent-stopmark' ], scenario) >= 0) pid = null;
 	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version' ], scenario) < 0;
 	let result = policy.verify(ctx, {}, before, admissible);
-	if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'probe-before-start', 'new-wrong-version' ], scenario) >= 0 || uncertain) {
+	if (scenario == 'stop-timeout' || scenario == 'stop-cancelled') {
+		assert(result.preserve && !result.ok && !length(actions), scenario + ': intervened during stop');
+		assert(now == (scenario == 'stop-timeout' ? 8 : 2) && result.unchanged == (scenario == 'stop-cancelled'), scenario + ': incorrect final sample');
+	}
+	else if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'probe-before-start', 'new-wrong-version' ], scenario) >= 0 || uncertain) {
 		assert(result.preserve && !result.ok && !length(actions), scenario + ': disturbed healthy/uncertain instance');
 		let confirmed = index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'unregistered' ], scenario) >= 0;
 		assert(result.unchanged == confirmed, scenario + ': uncertain identity mislabeled unchanged');

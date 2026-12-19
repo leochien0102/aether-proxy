@@ -1066,6 +1066,20 @@ function backend_verify(ctx, opts, before, admissible) {
 	let after = backend_instance(ctx, before);
 	let protected_result = () => ({ ok: false, preserve: true,
 		unchanged: backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
+	// One bounded observation window for both package-hook startup and controlled recovery.
+	let started = monotonic_seconds();
+	let limit = wait_limit(C.UPDATE_SERVICE_WAIT_SECS);
+	if (started == null) return { ...protected_result(), unchanged: false };
+	let remaining = () => max(0, started + limit - (monotonic_seconds() ?? (started + limit)));
+	// Package hooks may return while procd is still draining the old daemon.
+	// A cached successful probe is not evidence that shutdown has finished.
+	let draining = admissible && before.known && before.pid != null && after.state?.state == 'stopping';
+	if (draining && !wait_for(ctx, remaining(), () => {
+		after = backend_instance(ctx, before);
+		return after.known && !after.unregistered && after.state?.state != 'stopping' &&
+			(!backend_same(before, after) || index([ 'running', 'degraded', 'error' ], after.state?.state) >= 0);
+	}))
+		return { ...protected_result(), unchanged: false };
 	if (backend_preserve(before, after))
 		return protected_result();
 	if (!admissible)
@@ -1085,13 +1099,8 @@ function backend_verify(ctx, opts, before, admissible) {
 		sample.state.started_at > (before.state?.started_at ?? 0) &&
 		sample.state.last_probe.at >= sample.state.started_at &&
 		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0);
-	// One bounded observation window for both package-hook startup and controlled recovery.
-	let started = monotonic_seconds();
-	let limit = wait_limit(C.UPDATE_SERVICE_WAIT_SECS);
-	if (started == null) return { ...protected_result(), unchanged: false };
-	let remaining = () => max(0, started + limit - (monotonic_seconds() ?? (started + limit)));
 	if (after.pid == null) {
-		wait_for(ctx, min(poll_seconds(), remaining()), () => {
+		wait_for(ctx, min((draining ? 2 : 1) * poll_seconds(), remaining()), () => {
 			after = backend_instance(ctx, before);
 			return !after.known || after.pid != null;
 		});
@@ -1109,6 +1118,7 @@ function backend_verify(ctx, opts, before, admissible) {
 	if (after.pid != null && (after.state == null ||
 		index([ 'running', 'degraded' ], after.state.state) >= 0 && after.state.last_probe?.ok != false))
 		return protected_result();
+	if (draining && !remaining()) return { ...protected_result(), unchanged: false };
 	let init = system_path(ctx.root, C.UPDATE_INIT);
 	let action = after.pid == null ? 'start' : 'restart';
 	let recovered = run([ init, action ], { timeout: C.UPDATE_RESTART_TIMEOUT_SECS });
