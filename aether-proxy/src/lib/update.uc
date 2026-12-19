@@ -987,11 +987,12 @@ function backend_instance(ctx, prior) {
 				return sample;
 			}
 			let fields = split(trim(substr(stat, rindex(stat, ')') + 1)), /[[:space:]]+/);
-			if (index([ 'Z', 'X' ], fields[0]) >= 0) return sample;
-			if (rindex(stat, ')') < 0 || fields[19] != prior.start) {
+			if (rindex(stat, ')') < 0 || length(fields) < 20 || !match(fields[19], /^[0-9]+$/)) {
 				sample.known = false;
 				return sample;
 			}
+			// A reused PID proves the old identity exited, not that its replacement is ours.
+			if (index([ 'Z', 'X' ], fields[0]) >= 0 || fields[19] != prior.start) return sample;
 			sample.pid = prior.pid;
 			sample.start = prior.start;
 			sample.unregistered = true;
@@ -1065,7 +1066,7 @@ function backend_check(ctx, opts) {
 function backend_verify(ctx, opts, before, admissible) {
 	let after = backend_instance(ctx, before);
 	let protected_result = () => ({ ok: false, preserve: true,
-		unchanged: backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
+		unchanged: !after.unregistered && backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
 	// One bounded observation window for both package-hook startup and controlled recovery.
 	let started = monotonic_seconds();
 	let limit = wait_limit(C.UPDATE_SERVICE_WAIT_SECS);
@@ -1073,7 +1074,9 @@ function backend_verify(ctx, opts, before, admissible) {
 	let remaining = () => max(0, started + limit - (monotonic_seconds() ?? (started + limit)));
 	// Package hooks may return while procd is still draining the old daemon.
 	// A cached successful probe is not evidence that shutdown has finished.
-	let draining = admissible && before.known && before.pid != null && after.state?.state == 'stopping';
+	let draining = admissible && before.known && before.pid != null &&
+		(after.state?.state == 'stopping' ||
+			backend_same(before, after) && after.unregistered && after.state?.state == 'running');
 	if (draining && !wait_for(ctx, remaining(), () => {
 		after = backend_instance(ctx, before);
 		return after.known && !after.unregistered && after.state?.state != 'stopping' &&
@@ -1322,7 +1325,8 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 			index([ 'running', 'degraded' ], rollback_before.state.state) >= 0 && rollback_before.state.last_probe?.ok != false))) {
 		discard_asset(rollback_file.path);
 		return protected_result({ after: rollback_before, unchanged:
-			backend_same(before_instance, rollback_before) && backend_healthy(before_instance) && backend_healthy(rollback_before) });
+			!rollback_before.unregistered && backend_same(before_instance, rollback_before) &&
+				backend_healthy(before_instance) && backend_healthy(rollback_before) });
 	}
 	let rolled = install_package(ctx, pm, rollback_file.path, true);
 	if (fs.stat(rollback_file.path) != null && !fs.unlink(rollback_file.path))

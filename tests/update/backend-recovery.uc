@@ -138,7 +138,8 @@ let policy_factory = loadstring('(function(' + join(', ', names) + ') { ' +
 for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
 	'unknown', 'old-unhealthy', 'old-recovery-failed', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
-	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
+	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered',
+	'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister', 'unregistered-inadmissible', 'unregistered-unhealthy', 'unregistered-disabled', 'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
 	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version' ]) {
 	let now = 0, actions = [], reads = [], samples = 0;
 	let old = { state: 'running', started_at: 10, last_probe: { ok: true, at: 11 } };
@@ -160,7 +161,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		monotonic_seconds: () => now, wait_limit: v => v, poll_seconds: () => 1,
 		system_path: (root, path) => root + path,
 		service_state: () => state,
-		config: { load: () => ({ ok: scenario != 'invalid-config', snapshot: { main: { enabled: scenario != 'disabled' } } }) },
+		config: { load: () => ({ ok: scenario != 'invalid-config', snapshot: { main: { enabled: scenario != 'disabled' && scenario != 'unregistered-disabled' } } }) },
 		uci: { cursor: () => ({}) },
 		fs: {
 			stat: () => scenario == 'manual-stop' || switched && index([ 'hook-stopmark', 'absent-stopmark' ], scenario) >= 0 ? { type: 'file' } : null,
@@ -189,6 +190,8 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 					if (now >= 5) make_new(now >= 7);
 				}
 				if (scenario == 'stop-cancelled' && now >= 2) state = old;
+				if (scenario == 'unregistered-stopping' && now == 1) state = { ...old, state: 'stopping' };
+				if (index([ 'unregistered-handoff', 'unregistered-stopping' ], scenario) >= 0 && now >= 2) make_new(true);
 				if (index([ 'delayed', 'starting', 'hook-stopmark' ], scenario) >= 0) make_new(true);
 				return { code: 0 };
 			}
@@ -200,7 +203,8 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 				if (switched && scenario == 'malformed-instance') return { code: 0, stdout: '{"aether-proxy":{"instances":{"aether-proxy":[]}}}' };
 				if (scenario == 'unknown' && switched) return { code: 7 };
 				return { code: 0, stdout: sprintf('%.J', { 'aether-proxy': { instances: {
-					'aether-proxy': pid == null || scenario == 'unregistered' && switched ? { running: false } : {
+					'aether-proxy': pid == null || index(scenario, 'unregistered') == 0 && switched &&
+						(index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister' ], scenario) < 0 || now < 2) ? { running: false } : {
 						running: true, pid, command: [ constants.PROG_EXEC, 'daemon' ] }
 				} } }) };
 			}
@@ -239,15 +243,23 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		state = { ...old, state: 'degraded', last_probe: { ok: false, at: 12 } };
 	}
 	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop', 'absent-stopmark' ], scenario) >= 0) pid = null;
-	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version' ], scenario) < 0;
+	if (scenario == 'unregistered-unhealthy') state = { ...old, last_probe: { ok: false, at: 12 } };
+	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version', 'unregistered-inadmissible' ], scenario) < 0;
 	let result = policy.verify(ctx, {}, before, admissible);
-	if (scenario == 'stop-timeout' || scenario == 'stop-cancelled') {
+	if (index(scenario, 'unregistered') == 0) {
+		let fresh = index([ 'unregistered-handoff', 'unregistered-stopping' ], scenario) >= 0;
+		assert(!length(actions), scenario + ': intervened during unregistered handoff');
+		assert(result.ok == fresh && result.preserve == (fresh ? null : true), scenario + ': incorrect handoff result');
+		assert(result.unchanged == (fresh ? null : scenario == 'unregistered-reregister'), scenario + ': unregistered identity mislabeled unchanged');
+		assert(now == (scenario == 'unregistered-inadmissible' ? 0 : fresh || scenario == 'unregistered-reregister' ? 2 : 8), scenario + ': incorrect observation window');
+	}
+	else if (scenario == 'stop-timeout' || scenario == 'stop-cancelled') {
 		assert(result.preserve && !result.ok && !length(actions), scenario + ': intervened during stop');
 		assert(now == (scenario == 'stop-timeout' ? 8 : 2) && result.unchanged == (scenario == 'stop-cancelled'), scenario + ': incorrect final sample');
 	}
-	else if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered', 'probe-before-start', 'new-wrong-version' ], scenario) >= 0 || uncertain) {
+	else if (index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'stale-state', 'missing-probe', 'new-missing-probe', 'missing-state', 'probe-before-start', 'new-wrong-version' ], scenario) >= 0 || uncertain) {
 		assert(result.preserve && !result.ok && !length(actions), scenario + ': disturbed healthy/uncertain instance');
-		let confirmed = index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy', 'unregistered' ], scenario) >= 0;
+		let confirmed = index([ 'unchanged', 'wrong-version-healthy', 'install-failed-healthy' ], scenario) >= 0;
 		assert(result.unchanged == confirmed, scenario + ': uncertain identity mislabeled unchanged');
 	}
 	else if (scenario == 'invalid-config') assert(!result.ok && !length(actions), 'invalid config activated');
@@ -268,6 +280,34 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	}
 	assert(now <= 8, scenario + ': exceeded observation budget');
 	print('PASS backend instance: ', scenario, '\n');
+}
+
+// An unregistered PID is only evidence about the old identity, never a trusted replacement.
+for (let scenario in [ 'same', 'zombie', 'dead', 'missing', 'reused', 'malformed', 'bad-start', 'short-stat', 'permission' ]) {
+	let fields = [ scenario == 'zombie' ? 'Z' : scenario == 'dead' ? 'X' : 'S',
+		...map([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18], () => '0'),
+		scenario == 'reused' ? '2000' : scenario == 'bad-start' ? 'invalid' : '1000' ];
+	let reads = [];
+	let env = {
+		C: { UPDATE_SERVICE_NAME: 'aether-proxy', PROG: 'aether-proxy', PROC_DIR: '/proc', STOPPED_BY_USER_FILE: 'stopped-by-user' },
+		run: () => ({ code: 0, stdout: '{}' }), service_state: () => ({ state: 'running' }),
+		system_path: (root, path) => root + path,
+		fs: { stat: () => null, error: () => scenario == 'permission' ? 'Permission denied' : 'No such file or directory',
+			readfile: path => {
+				push(reads, path);
+				assert(path == '/fixture/proc/100/stat', scenario + ': inspected unrelated process');
+				if (scenario == 'missing' || scenario == 'permission') return null;
+				if (scenario == 'malformed') return '100 broken S 1000';
+				if (scenario == 'short-stat') return '100 (daemon) S 1000';
+				return '100 (a tricky ) daemon) ' + join(' ', fields);
+			} }
+	};
+	let policy = policy_factory(...map(names, name => env[name]));
+	let sample = policy.observe({ root: '/fixture', run_dir: '/run' }, { known: true, pid: 100, start: '1000' });
+	let known = index([ 'same', 'zombie', 'dead', 'missing', 'reused' ], scenario) >= 0;
+	assert(sample.known == known && sample.pid == (scenario == 'same' ? 100 : null), scenario + ': incorrect old identity evidence');
+	assert(sample.unregistered == (scenario == 'same' ? true : null) && length(reads) == 1, scenario + ': trusted an unregistered replacement');
+	print('PASS backend unregistered observer: ', scenario, '\n');
 }
 
 // Actual group and prerequisite/bridge callers must not turn protected failure into recovery.
