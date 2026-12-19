@@ -14,8 +14,7 @@ import * as bootstrap_dns from 'aetherproxy.bootstrap_dns';
 const DNSMASQ_RESTART_TIMEOUT_SECS = 25;
 
 function system_path(ctx, path) {
-	let root = ctx.root ?? '';
-	return root == '' ? path : replace(root, /\/$/, '') + path;
+	return sys.system_path(ctx.root ?? '', path);
 };
 
 function run_dir(ctx) {

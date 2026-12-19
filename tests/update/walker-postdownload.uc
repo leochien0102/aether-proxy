@@ -19,14 +19,14 @@ function helper(start_name, end_name) {
 	return substr(source, start, end - start) + '\n';
 }
 
-let dependencies = [ 'clock', 'chain_deadline', 'C', 'fs', 'log', 'installed_version',
+let dependencies = [ 'sys', 'clock', 'chain_deadline', 'C', 'fs', 'log', 'installed_version',
 	'service_state', 'download_asset', 'install_package', 'verify_package',
 	'verify_installed_version', 'package_asset', 'version_newer', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy', 'backend_same', 'backend_diagnostic' ];
 let function_name = mode == 'proxy' ? 'install_with_rollback' : 'update_companion';
 let function_end = mode == 'proxy' ? 'update_companion' : 'update_together';
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
-	+ helper('budget_left', 'run') + helper('group_failure', 'fs_error')
-	+ helper('fs_error', 'system_path') + helper('unlink_file', 'asset_filename')
+	+ helper('budget_left', 'run') + helper('group_failure', 'read_object')
+	+ 'let fs_error = sys.fs_err;\n' + helper('unlink_file', 'asset_filename')
 	+ (mode == 'companion' ? helper('companion_candidate', 'update_companion') : '')
 	+ helper(mode == 'proxy' ? 'discard_asset' : function_name, function_end)
 	+ ` return { call: ${function_name}, ready: budget_ready, left: budget_left }; })`)();
@@ -60,7 +60,7 @@ for (let pm in [ 'opkg', 'apk' ]) {
 		return { ok: true };
 	};
 	let verify_package = () => { push(verifies, 'restart/check'); return true; };
-	let tested = factory(clock, 400, C, fs, observed_log, installed_version,
+	let tested = factory(sys, clock, 400, C, fs, observed_log, installed_version,
 		() => ({ state: 'stopped' }), download_asset, install_package, verify_package,
 		() => trim(fs.readfile(inventory)) == asset.version, () => asset, () => true,
 		() => die('expired admission sampled an instance'), () => die('expired admission activated backend'),

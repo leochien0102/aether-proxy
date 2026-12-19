@@ -15,6 +15,7 @@ import * as identity from 'aetherproxy.identity';
 import * as log from 'aetherproxy.log';
 import * as sub from 'aetherproxy.sub';
 import * as sys from 'aetherproxy.sys';
+import { fs_err as fs_error } from 'aetherproxy.sys';
 import * as uri from 'aetherproxy.uri';
 
 // Section options written for a manual node (docs/05 "config node"), in output order.
@@ -29,10 +30,6 @@ const NODE_OPTION_FIELDS = [
 	'username', 'secret_key', 'peer_public_key', 'local_address', 'preshared_key', 'keepalive',
 	'hysteria_auth', 'hysteria_udp_idle_timeout'
 ];
-
-function fs_error() {
-	return fs.error() ?? 'unknown error';
-}
 
 // Pure: share exactly the UCI value conversion between parse and import (docs/10).
 // Metadata belongs to the writer, never to the form populated by `node parse`.

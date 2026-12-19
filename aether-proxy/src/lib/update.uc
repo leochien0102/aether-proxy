@@ -17,6 +17,7 @@ import * as data from 'aetherproxy.data';
 import * as log from 'aetherproxy.log';
 import * as net from 'aetherproxy.net';
 import * as sys from 'aetherproxy.sys';
+import { fs_err as fs_error, system_path } from 'aetherproxy.sys';
 import { service_state, wait_limit, wait_for, backend_instance, backend_diagnostic,
 	backend_healthy, backend_same, backend_preserve, backend_verify } from 'aetherproxy.update_recovery';
 
@@ -51,14 +52,6 @@ function incomplete() {
 	let detail = 'Update chain incomplete: time budget exhausted; retry to continue from the installed version';
 	log.event('error', 'BRIDGE_INCOMPLETE', { detail });
 	return group_failure('BRIDGE_INCOMPLETE', detail);
-}
-
-function fs_error() {
-	return fs.error() ?? 'unknown error';
-}
-
-function system_path(root, path) {
-	return root == '' ? path : replace(root, /\/$/, '') + path;
 }
 
 function read_object(path) {

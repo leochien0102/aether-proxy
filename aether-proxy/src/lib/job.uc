@@ -7,20 +7,13 @@ import * as fs from 'fs';
 import * as C from 'aetherproxy.const';
 import * as log from 'aetherproxy.log';
 import * as sys from 'aetherproxy.sys';
+import { fs_err as fs_error, system_path } from 'aetherproxy.sys';
 
 const ENV_RUN_DIR = 'AETHER_PROXY_JOB_RUN_DIR';
 const ENV_SYS_ROOT = 'AETHER_PROXY_JOB_SYS_ROOT';
 const ENV_BIN_DIR = 'AETHER_PROXY_JOB_BIN_DIR';
 // Allow the detached worker to publish its PID, but do not retain abandoned launches forever.
 const STARTUP_GRACE_SECS = 10;
-
-function fs_error() {
-	return fs.error() ?? 'unknown error';
-}
-
-function system_path(root, path) {
-	return root == '' ? path : replace(root, /\/$/, '') + path;
-}
 
 function context(opts) {
 	opts ??= {};

@@ -10,9 +10,7 @@ import * as config from 'aetherproxy.config';
 import * as log from 'aetherproxy.log';
 import * as sys from 'aetherproxy.sys';
 
-function system_path(root, path) {
-	return root == '' ? path : replace(root, /\/$/, '') + path;
-}
+import { system_path } from 'aetherproxy.sys';
 
 export function service_state(ctx) {
 	let text = fs.readfile(`${ctx.run_dir}/${C.STATE_FILE}`);

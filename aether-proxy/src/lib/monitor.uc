@@ -23,8 +23,7 @@ import * as xray_ready from 'aetherproxy.xray_ready';
 let initial_state, interval_ms, next, tick, node_reachable;
 
 function system_path(ctx, path) {
-	let root = ctx.root ?? '';
-	return root == '' ? path : replace(root, /\/$/, '') + path;
+	return sys.system_path(ctx.root ?? '', path);
 };
 
 function run_dir(daemon) {

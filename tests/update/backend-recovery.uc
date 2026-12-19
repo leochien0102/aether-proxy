@@ -127,6 +127,7 @@ for (let scenario in cases) {
 let recovery_path = replace(fs.realpath(ARGV[0]), /update\.uc$/, 'update_recovery.uc');
 let deps_path = replace(fixture_test, /instance-fixture-test\.py$/, 'recovery-mocks/*.uc');
 global.recovery_constants = production_constants;
+global.recovery_system_path = sys.system_path;
 let policy_module = loadstring('import * as policy from ' + sprintf('%J', recovery_path) + '; return policy;',
 	{ module_search_path: [ deps_path ] })();
 function policy_factory(env) {

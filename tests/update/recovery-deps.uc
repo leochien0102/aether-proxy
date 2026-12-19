@@ -1,6 +1,7 @@
 'use strict';
 
-// Compile-time I/O substitutes only. The policy itself is imported unchanged.
+// Compile-time I/O substitutes only. The policy and shared path helper stay unchanged.
+export function system_path(root, path) { return global.recovery_system_path(root, path); };
 export function run(argv, opts) { return global.recovery_env.run(argv, opts); };
 export function readfile(path) {
 	if (path == '/run/state.json') {

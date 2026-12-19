@@ -11,6 +11,7 @@ import * as log from 'aetherproxy.log';
 import * as pipeline from 'aetherproxy.pipeline';
 import * as sub from 'aetherproxy.sub';
 import * as sys from 'aetherproxy.sys';
+import { fs_err as fs_error } from 'aetherproxy.sys';
 
 // List name -> file name, reusing the renderer-side constants (docs/12 rule 5).
 const NAME_TO_FILE = {
@@ -58,10 +59,6 @@ function parse_args(args) {
 
 function usage(opts, detail) {
 	return pipeline.finish(opts, { ok: false, code: 'USAGE', detail }, 2, `${detail}\n${USAGE}`);
-}
-
-function fs_error() {
-	return fs.error() ?? 'unknown error';
 }
 
 // A missing file is an empty list (docs/05); any other read failure is an I/O error.

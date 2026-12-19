@@ -406,4 +406,9 @@ function lock_retryable() {
 	return last_lock_retryable;
 }
 
-export { run, write_atomic, mkdir_p, lock, lock_retryable, clean_tmp_files, error };
+// Prefix fixture roots exactly as callers historically did: remove one trailing slash.
+function system_path(root, path) {
+	return root == '' ? path : replace(root, /\/$/, '') + path;
+}
+
+export { run, write_atomic, mkdir_p, lock, lock_retryable, clean_tmp_files, error, fs_err, system_path };

@@ -23,7 +23,7 @@ if (selected_start < 0 || update_start < selected_start)
 let package_update_selected_src = substr(source, selected_start, update_start - selected_start) + '\n';
 let package_update_src = replace(substr(source, update_start), /^export /, '');
 
-let dependencies = [ 'clock', 'getenv', 'C', 'fs', 'log', 'fetch_manifest', 'platform',
+let dependencies = [ 'sys', 'clock', 'getenv', 'C', 'fs', 'log', 'fetch_manifest', 'platform',
 	'installed_version', 'service_state', 'download_asset', 'install_package',
 	'verify_package', 'verify_installed_version', 'package_asset', 'activate_rollback',
 	'write_updates', 'version_newer', 'bridge_plan', 'terminal_companions',
@@ -32,9 +32,8 @@ let dependencies = [ 'clock', 'getenv', 'C', 'fs', 'log', 'fetch_manifest', 'pla
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
 	+ 'let chain_deadline = null;\n'
 	+ helper('budget_left', 'run')
-	+ helper('group_failure', 'fs_error')
-	+ helper('fs_error', 'system_path')
-	+ helper('system_path', 'read_object')
+	+ helper('group_failure', 'read_object')
+	+ 'let fs_error = sys.fs_err, system_path = sys.system_path;\n'
 	+ helper('unlink_file', 'asset_filename')
 	+ helper('discard_asset', 'companion_candidate')
 	+ package_update_selected_src
@@ -105,7 +104,7 @@ function run_case(pm, scenario) {
 	let write_updates = () => { refreshes++; return { ok: true, exit: 0 }; };
 	let unused = () => die('unexpected call in outcome test');
 
-	let tested = factory(clock, fake_getenv, C, fs, observed_log, fetch_manifest, platform,
+	let tested = factory(sys, clock, fake_getenv, C, fs, observed_log, fetch_manifest, platform,
 		installed_version, () => ({ state: 'stopped' }), download_asset, install_package,
 		verify_package, verify_installed_version, package_asset, activate_rollback,
 		write_updates, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused,

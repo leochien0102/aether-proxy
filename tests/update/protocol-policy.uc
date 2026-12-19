@@ -28,8 +28,7 @@ function exported_helper(start_name, end_name) {
 let dependencies = [ 'C', 'fs', 'sys', 'log', 'run', 'read_object', 'proxy_running', 'free_bytes', 'file_sha256' ];
 
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
-	+ helper('fs_error', 'system_path')
-	+ helper('system_path', 'read_object')
+	+ 'let fs_error = sys.fs_err, system_path = sys.system_path;\n'
 	+ helper('curl', 'load_channel_urls')
 	+ exported_helper('download_asset', 'fetch_manifest')
 	+ '\nreturn { curl, fetch_file, download_manifest, download_asset }; })')();

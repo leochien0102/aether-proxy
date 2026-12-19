@@ -16,6 +16,7 @@ import * as node_failover from 'aetherproxy.node_failover';
 import { SUBSCRIPTION_NAME_RE } from 'aetherproxy.schema';
 import * as pipeline from 'aetherproxy.pipeline';
 import * as sys from 'aetherproxy.sys';
+import { fs_err as fs_error } from 'aetherproxy.sys';
 import * as uri from 'aetherproxy.uri';
 
 const NODE_PROTOCOL_FIELDS = [
@@ -188,12 +189,8 @@ export function plan(old_nodes, parsed, opts) {
 	return { changes: result.changes, counts: result.counts, current_changed: result.current_changed };
 };
 
-function fs_error() {
-	return fs.error() ?? 'unknown error';
-}
-
 export function system_path(root, path) {  // T8.2: reused by node import and custom
-	return root == '' ? path : replace(root, /\/$/, '') + path;
+	return sys.system_path(root, path);
 };
 
 export function absolute_options(opts) {  // T8.2: reused by node import
