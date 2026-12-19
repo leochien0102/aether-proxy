@@ -2124,7 +2124,7 @@ test('T16.22: subscription off, partial 8/10 and on; batches and confirmation ar
 	assert.deepEqual(h.main.failover_nodes, ['n_a', ...ids]);
 });
 
-test('T16.26: click, Space, Enter, and cell background use the same toggle once', async () => {
+test('switch hitbox: failover body, Space and Enter toggle once; cell padding and mixed count do not', async () => {
 	const h = await harness('nodes');
 	await render(h);
 	const cell = failoverCell(h, 'n_b');
@@ -2136,13 +2136,13 @@ test('T16.26: click, Space, Enter, and cell background use the same toggle once'
 	await box.click();
 	await press(' ');
 	await press('Enter');
-	await cell.click({ target: cell });
-	// Simulate a mark click followed by bubbling in the DOM double.
+	assert.equal(cell.click, undefined, 'cell padding has no toggle listener');
+	await box.click({ target: { classList: { contains: name => name === 'aether-tri-count' } } });
+	// The painted mark still activates the same control once.
 	await box.click({ target: box.firstChild });
-	await cell.click({ target: box.firstChild });
 	await press(' ', true);
 	await press('Tab');
-	assert.deepEqual(toggles, Array.from({ length: 5 }, () => ['node', 'n_b']));
+	assert.deepEqual(toggles, Array.from({ length: 4 }, () => ['node', 'n_b']));
 	assert.equal(prevented, 3, 'suppress scrolling and repeat activation, but allow Tab');
 });
 
@@ -2153,18 +2153,19 @@ test('T16.26: failover no longer uses native mixed-state styling or assignment',
 	assert.doesNotMatch(view, /appearance\s*:\s*auto\s*!important|\[data-name="_failover"\]\s*>\s*input/);
 });
 
-test('T16.22: entire node cell toggles while grey; it repaints subscription and footer reset drops changes', async () => {
+test('switch hitbox: node body toggles while grey; it repaints subscription and footer reset drops changes', async () => {
 	const h = await harness('nodes');
 	await render(h);
 	const cell = failoverCell(h, 'n_b');
-	await cell.click({ target: cell });
+	assert.equal(cell.click, undefined);
+	await cell.firstChild.click();
 	assertFailover(h, 'n_b', 'true', '开');
 	assertFailover(h, 's_a', 'true', '开');
 	await h.view.handleReset();
 	assertFailover(h, 'n_b', 'false', '关');
 	assertFailover(h, 's_a', 'false', '关');
 	assert.deepEqual(failoverWrites(h), []);
-	await failoverCell(h, 'n_b').click({ target: failoverCell(h, 'n_b') });
+	await failoverBox(h, 'n_b').click();
 	await h.view.handleSave();
 	assert.deepEqual(h.main.failover_nodes, ['n_b']);
 	await failoverBox(h, 'n_b').click();

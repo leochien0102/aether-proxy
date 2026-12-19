@@ -247,9 +247,9 @@ return view.extend({
 			})
 		});
 		/* The explanation is a tooltip now, not a visible line (docs/10 T10.9). */
-		return E('label', { 'title': note, 'style': 'display:flex; align-items:center; gap:0.5em' }, [
+		return ap.switch_hitbox(E('label', { 'title': note, 'style': 'display:flex; align-items:center; gap:0.5em' }, [
 			_('Enable', 'aether-proxy'), this.enableInput
-		]);
+		]));
 	},
 
 	watchEnableApply: function() {

@@ -76,7 +76,8 @@ test('T10.56 scenario 1: labeled filters share a spaced wrapping left group; aut
 		assert.equal(style(select)['max-width'], '100%', 'long event codes cannot exceed the narrow row');
 	}
 	assert.equal(auto.tag, 'label');
-	assert.equal(auto.children.length, 2);
+	assert.equal(auto.children.filter(child => child.tag !== 'style').length, 2);
+	assert.equal(auto.getAttribute('data-ap-switch-hitbox'), '');
 	assert.equal(auto.children[0].textContent, '自动刷新');
 	assert.equal(style(auto.children[0])['white-space'], 'nowrap');
 	assert.equal(auto.children[1], page.auto);

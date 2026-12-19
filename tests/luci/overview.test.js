@@ -1663,7 +1663,8 @@ test('T10.9 scenario 2: title left group has heading then tooltip-only enable; r
 	const [left, right] = title.children;
 	assert.deepEqual(left.children.map((n) => n.tag), [ 'h2', 'label' ]);
 	assert.equal(visibleText(left.children[0]), '以太跃迁');
-	assert.equal(visibleText(left.children[1]), '启用');
+	assert.equal(left.children[1].children.filter(child => child.tag !== 'style').map(visibleText).join(''), '启用');
+	assert.equal(left.children[1].getAttribute('data-ap-switch-hitbox'), '');
 	assert.match(left.attrs.style, /align-items:\s*center/);
 	assert.match(left.children[1].attrs.style, /align-items:\s*center/);
 	assert.equal(left.children[1].attrs.title, page.vm.enabled_note);

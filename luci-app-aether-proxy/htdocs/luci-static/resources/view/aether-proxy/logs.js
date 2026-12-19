@@ -183,9 +183,9 @@ return view.extend({
 						style: 'display:flex; align-items:center; gap:0.5em; flex-wrap:wrap; max-width:100%'
 					}, [ E('span', { style: 'white-space:nowrap' }, _('Event code', 'aether-proxy')), this.code ])
 				]),
-				E('label', { style: 'display:flex; align-items:center; gap:0.5em' }, [
+				ap.switch_hitbox(E('label', { style: 'display:flex; align-items:center; gap:0.5em' }, [
 					E('span', { style: 'white-space:nowrap' }, _('Automatic refresh', 'aether-proxy')), this.auto
-				])
+				]))
 			]), this.eventContent
 		]);
 		const rowStyle = 'display:flex; align-items:center; gap:0.5em; '

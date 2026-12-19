@@ -92,10 +92,16 @@ const failoverStyle = `
 .aether-tri {
 	--aether-tri-color: var(--primary-color-high, var(--primary, Highlight));
 	display: inline-grid;
+	position: relative;
+	width: 17px;
+	height: 17px;
+	cursor: pointer;
 	grid-auto-flow: column;
 	align-items: center;
 	vertical-align: middle;
 }
+/* Reserve the annotation's space in layout, never in the clickable border box. */
+.aether-tri--mixed { margin-inline-end: calc(0.45em + 5ch); }
 .aether-tri-box, .aether-tri-check { grid-area: 1 / 1; }
 .aether-tri-box {
 	box-sizing: border-box;
@@ -108,7 +114,6 @@ const failoverStyle = `
 .aether-tri--off > .aether-tri-box { opacity: .55; }
 .aether-tri--mixed > .aether-tri-box,
 .aether-tri--on > .aether-tri-box,
-.cbi-value-field[data-name="_failover"]:hover .aether-tri-box,
 .aether-tri:hover > .aether-tri-box { border-color: var(--aether-tri-color); opacity: 1; }
 .aether-tri--on > .aether-tri-box { background: var(--aether-tri-color); }
 .aether-tri-check { display: grid; place-items: center; pointer-events: none; }
@@ -129,7 +134,11 @@ const failoverStyle = `
 	transform: translateY(-1px) rotate(-45deg);
 }
 .aether-tri-count {
+	/* Keep the mixed-state annotation outside the control's pointer box. */
+	position: absolute;
+	inset-inline-start: 100%;
 	margin-inline-start: 0.45em;
+	cursor: default;
 	opacity: .75;
 	font-variant-numeric: tabular-nums;
 }
@@ -483,8 +492,8 @@ return baseclass.extend({
 				tabindex: readonly ? '-1' : '0',
 				'aria-label': FAILOVER_TITLE,
 				'aria-disabled': readonly ? 'true' : null,
-				click: () => {
-					if (!readonly)
+				click: ev => {
+					if (!readonly && !ev?.target?.classList?.contains('aether-tri-count'))
 						return this.toggle_failover(kind, id);
 				},
 				keydown: ev => {
@@ -503,21 +512,6 @@ return baseclass.extend({
 			this.failoverCells[kind].set(id, { box, paint });
 			paint(status(), this.failover_enabled());
 			return box;
-		};
-		const block = this;
-		const renderTextValue = grid.renderTextValue;
-		grid.renderTextValue = function(id, option) {
-			const cell = renderTextValue.call(this, id, option);
-			const box = cell.firstChild;
-			if (option === o && box === block.failoverCells[kind].get(id)?.box && !this.map?.readonly) {
-				cell.setAttribute('style', 'cursor:pointer');
-				cell.addEventListener('click', ev => {
-					// The control and its mark already go through the control's click handler.
-					if (ev.target === cell)
-						return box.click();
-				});
-			}
-			return cell;
 		};
 	},
 	failover_modal: function(grid) {

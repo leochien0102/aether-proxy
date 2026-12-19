@@ -550,12 +550,41 @@ var ap = baseclass.extend({
 		};
 		return option;
 	},
+	/* Keep native labels for accessible names and theme-painted switch pseudo-elements.
+	 * Only their painted track/thumb and the native input participate in hit testing.
+	 * The scope is one Flag frame (or one explicitly supplied standalone label). */
+	switch_hitbox: function(root) {
+		root.setAttribute('data-ap-switch-hitbox', '');
+		root.appendChild(E('style', {}, [`
+label[data-ap-switch-hitbox], label[data-ap-switch-hitbox] *,
+[data-ap-switch-hitbox] label, [data-ap-switch-hitbox] label * {
+	pointer-events:none !important;
+}
+label[data-ap-switch-hitbox]::before, label[data-ap-switch-hitbox]::after,
+[data-ap-switch-hitbox] .cbi-checkbox label::before,
+[data-ap-switch-hitbox] .cbi-checkbox label::after,
+[data-ap-switch-hitbox] input[type="checkbox"],
+[data-ap-switch-hitbox] [role="button"], [data-ap-switch-hitbox] [role="button"] * {
+	pointer-events:auto !important;
+}
+`]));
+		return root;
+	},
 	/* Explicitly called by plugin sections, never by LuCI prototypes or a document observer.
 	 * Exact widget types exclude ListValue, DeviceSelect, TextValue and DummyValue.
 	 * Custom Value renderers (UA and the two trust DNS rows) retain their SDK instances. */
 	text_actions: function(section, form) {
+		const actions = this;
 		for (const option of section.children) {
 			const proto = Object.getPrototypeOf(option);
+			if (form.Flag && proto === form.Flag.prototype && !option.apSwitchHitbox) {
+				option.apSwitchHitbox = true;
+				const render = option.renderFrame;
+				// GridSection copies this instance method to modal clones; resets call it anew.
+				option.renderFrame = function(...args) {
+					return actions.switch_hitbox(render.apply(this, args));
+				};
+			}
 			if (proto === form.Value.prototype || proto === form.DynamicList.prototype)
 				this.field_actions(option, null, proto === form.DynamicList.prototype
 					? '.add-item > input[type="text"], .add-item .create-item-input'
