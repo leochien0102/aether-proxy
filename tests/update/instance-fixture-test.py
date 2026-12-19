@@ -2,9 +2,28 @@
 """Activation timestamps must stay newer than probes written by the Xray fixture."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
+
+# Removed policy anchors must not survive in any source-slicing fixture.
+repository = Path(__file__).resolve().parents[2]
+moved = ('wait_seconds', 'poll_seconds', 'wait_limit', 'monotonic_seconds',
+         'wait_for', 'service_state', 'backend_instance', 'backend_diagnostic',
+         'backend_healthy', 'backend_same', 'backend_preserve', 'backend_check',
+         'backend_verify')
+for fixture in (repository / 'tests').rglob('*'):
+    if fixture.suffix not in ('.uc', '.py', '.sh') or not fixture.is_file():
+        continue
+    text = fixture.read_text()
+    for name in moved:
+        anchor = re.compile(r'''['"](?:\\n)?function ''' + name + r'\(')
+        assert not anchor.search(text), (fixture, 'stale recovery policy anchor', name)
+makefile = (repository / 'aether-proxy/Makefile').read_text()
+assert '$(CP) $(PKG_BUILD_DIR)/lib/. $(1)/usr/share/ucode/aetherproxy/' in makefile
+assert (repository / 'aether-proxy/src/lib/update_recovery.uc').is_file()
+print('PASS backend module: no stale policy anchors; package installs the complete lib directory')
 
 with tempfile.TemporaryDirectory(prefix='aether-update-instance-') as directory:
     root = Path(directory)

@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as sys from 'aetherproxy.sys';
 import * as production_constants from 'aetherproxy.const';
 import * as production_update from 'aetherproxy.update';
+import * as recovery from 'aetherproxy.update_recovery';
 
 assert(production_constants.UPDATE_RESTART_TIMEOUT_SECS == 90, 'unsafe init command timeout');
 
@@ -16,10 +17,7 @@ assert(fixture_result.code == 0, 'instance fixture monotonic regression: ' + fix
 print(fixture_result.stdout);
 let start = index(source, 'function install_with_rollback(');
 let end = index(source, '\n// UI packages follow');
-let diagnostic_start = index(source, 'function backend_diagnostic(');
-let diagnostic_end = index(source, '\nfunction backend_healthy(');
-let diagnostic = loadstring('(function() {' + substr(source, diagnostic_start, diagnostic_end - diagnostic_start) +
-	' return backend_diagnostic; })')()();
+let diagnostic = recovery.backend_diagnostic;
 let hostile_diagnostic = diagnostic({ pid: {}, start: [], state: { state: { secret: 'SENSITIVE' }, last_probe: { ok: {} } }, rc: {} });
 assert(hostile_diagnostic.state == null, 'nested state entered scalar diagnostics');
 let dependencies = [ 'budget_ready', 'incomplete', 'installed_version', 'service_state',
@@ -125,16 +123,24 @@ for (let scenario in cases) {
 }
 }
 
-// Load the real observer and activation policy too; transaction mocks above test cache safety.
-start = index(source, 'function backend_instance(');
-end = index(source, '\nfunction verify_installed_version(');
-let wait_start = index(source, 'function wait_for(');
-let wait_end = index(source, '\nfunction service_state(');
-let names = [ 'fs', 'C', 'run', 'service_state', 'system_path', 'config', 'uci',
-	'monotonic_seconds', 'wait_limit', 'poll_seconds', 'log' ];
-let policy_factory = loadstring('(function(' + join(', ', names) + ') { ' +
-	substr(source, wait_start, wait_end - wait_start) + substr(source, start, end - start) +
-	' return { observe: backend_instance, verify: backend_verify }; })')();
+// Import the complete real module with fixture I/O; no policy source slicing.
+let recovery_path = replace(fs.realpath(ARGV[0]), /update\.uc$/, 'update_recovery.uc');
+let deps_path = replace(fixture_test, /instance-fixture-test\.py$/, 'recovery-mocks/*.uc');
+global.recovery_constants = production_constants;
+let policy_module = loadstring('import * as policy from ' + sprintf('%J', recovery_path) + '; return policy;',
+	{ module_search_path: [ deps_path ] })();
+function policy_factory(env) {
+	global.recovery_env = env;
+	let scope = {
+		clock: () => [ env.monotonic_seconds(), 0 ],
+		getenv: name => name == production_constants.UPDATE_TEST_WAIT_ENV ? '8' :
+			name == production_constants.UPDATE_TEST_POLL_ENV ? '1' : null
+	};
+	return {
+		observe: (ctx, prior) => call(policy_module.backend_instance, null, scope, ctx, prior),
+		verify: (ctx, opts, before, admissible) => call(policy_module.backend_verify, null, scope, ctx, opts, before, admissible)
+	};
+}
 for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
 	'unknown', 'old-unhealthy', 'old-recovery-failed', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
@@ -222,7 +228,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 			return { code: 0 };
 		}
 	};
-	let policy = policy_factory(...map(names, name => env[name]));
+	let policy = policy_factory(env);
 	let ctx = { root: '/fixture', run_dir: '/run' };
 	let before = policy.observe(ctx);
 	assert(before.known && before.pid == 100 && before.start == '1000', scenario + ': bad initial stat parsing');
@@ -302,7 +308,7 @@ for (let scenario in [ 'same', 'zombie', 'dead', 'missing', 'reused', 'malformed
 				return '100 (a tricky ) daemon) ' + join(' ', fields);
 			} }
 	};
-	let policy = policy_factory(...map(names, name => env[name]));
+	let policy = policy_factory(env);
 	let sample = policy.observe({ root: '/fixture', run_dir: '/run' }, { known: true, pid: 100, start: '1000' });
 	let known = index([ 'same', 'zombie', 'dead', 'missing', 'reused' ], scenario) >= 0;
 	assert(sample.known == known && sample.pid == (scenario == 'same' ? 100 : null), scenario + ': incorrect old identity evidence');

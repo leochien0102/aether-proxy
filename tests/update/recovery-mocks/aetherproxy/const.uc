@@ -1,0 +1,13 @@
+'use strict';
+export const PROG = global.recovery_constants.PROG;
+export const PROG_EXEC = global.recovery_constants.PROG_EXEC;
+export const PROC_DIR = global.recovery_constants.PROC_DIR;
+export const STATE_FILE = global.recovery_constants.STATE_FILE;
+export const STOPPED_BY_USER_FILE = global.recovery_constants.STOPPED_BY_USER_FILE;
+export const UPDATE_SERVICE_NAME = global.recovery_constants.UPDATE_SERVICE_NAME;
+export const UPDATE_INIT = global.recovery_constants.UPDATE_INIT;
+export const UPDATE_RESTART_TIMEOUT_SECS = global.recovery_constants.UPDATE_RESTART_TIMEOUT_SECS;
+export const UPDATE_SERVICE_WAIT_SECS = global.recovery_constants.UPDATE_SERVICE_WAIT_SECS;
+export const UPDATE_PACKAGE_POLL_SECS = global.recovery_constants.UPDATE_PACKAGE_POLL_SECS;
+export const UPDATE_TEST_WAIT_ENV = global.recovery_constants.UPDATE_TEST_WAIT_ENV;
+export const UPDATE_TEST_POLL_ENV = global.recovery_constants.UPDATE_TEST_POLL_ENV;
