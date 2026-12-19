@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 UC = ROOT / 'tests/host/ucode'
@@ -137,13 +138,72 @@ exit {0 if outcome == 'ok' else 7}
                 failures.append('immutable ' + mode + '/' + outcome)
     # An unpublished worker PID is an intentional launch window, not evidence of loss.
     pending = jobs / 'j_1_2.json'
-    pending.write_text(json.dumps(dict(id='j_1_2', state='running', pid=None)))
+    pending.write_text(json.dumps(dict(id='j_1_2', state='running', pid=None, started=int(time.time()))))
     result = subprocess.run([str(UC), '-L', str(t / 'modules/*.uc'), str(driver), '--',
                              'status', str(run), str(case), str(binary), 'j_1_2'], capture_output=True, text=True)
     passed = json.loads(result.stdout)['job']['state'] == 'running'
     print(('PASS' if passed else 'FAIL') + ' terminal pid-null startup window')
     if not passed:
         failures.append('pid-null')
+    # An abandoned launch must eventually be lost even if no worker ever published a PID.
+    for started in (int(time.time()) - 60, None):
+        pending.write_text(json.dumps(dict(id='j_1_2', state='running', pid=None, started=started)))
+        expired = subprocess.run([str(UC), '-L', str(t / 'modules/*.uc'), str(driver), '--',
+                                  'status', str(run), str(case), str(binary), 'j_1_2'],
+                                 capture_output=True, text=True, timeout=4)
+        passed = expired.returncode == 0 and json.loads(expired.stdout)['job'].get('error') == 'JOB_LOST'
+        print(('PASS' if passed else 'FAIL') + f' terminal abandoned pid-null launch started={started}')
+        if not passed:
+            failures.append('abandoned pid-null')
+    pending.write_text(json.dumps(dict(id='j_1_2', state='running', pid=None, started=int(time.time()))))
+    absent_run = case / 'never-created/run'
+    missing = subprocess.run([str(UC), '-L', str(t / 'modules/*.uc'), str(driver), '--',
+                              'status', str(absent_run), str(case), str(binary), 'j_1_2'],
+                             capture_output=True, text=True, timeout=4)
+    passed = missing.returncode == 1 and json.loads(missing.stdout)['code'] == 'JOB_NOT_FOUND' and json.loads(missing.stdout)['exit'] == 2
+    print(('PASS' if passed else 'FAIL') + ' terminal absent jobs directory returns JOB_NOT_FOUND/2')
+    if not passed:
+        failures.append('missing jobs directory')
+    # Pause one worker's initial running read, let a real second worker finish,
+    # then resume the stale worker: it must not execute the business command again.
+    stale_worker = t / 'stale-worker.uc'
+    stale_worker.write_text("import * as job from 'aetherproxy.race'; exit(job.run_worker(ARGV[2]));\n")
+    for outcome in ('ok', 'failed'):
+        admission = t / ('admission-' + outcome)
+        admission_jobs = admission / 'run/jobs'
+        admission_jobs.mkdir(parents=True)
+        admission_bin = admission / 'bin'
+        admission_bin.mkdir()
+        marker = admission / 'executions'
+        stub = admission_bin / 'aether-proxy'
+        stub.write_text(f'''#!/bin/sh
+printf 'executed\\n' >> "{marker}"
+printf '%s\\n' '{{"ok":{str(outcome == 'ok').lower()},"payload":"admitted once"}}'
+exit {0 if outcome == 'ok' else 7}
+''')
+        stub.chmod(0o755)
+        admission_env = dict(os.environ, AETHER_PROXY_JOB_RUN_DIR=str(admission / 'run'),
+                             AETHER_PROXY_JOB_SYS_ROOT=str(admission), AETHER_PROXY_JOB_BIN_DIR=str(admission_bin))
+        job_path = admission_jobs / 'j_100_200.json'
+        job_path.write_text(json.dumps(dict(id='j_100_200', kind='probe_nodes', argv=['probe', 'nodes'],
+                                            state='running', pid=None, started=int(time.time()))))
+        gate_path = admission / 'initial-read'
+        os.mkfifo(gate_path)
+        stale = subprocess.Popen([str(UC), '-L', str(t / 'modules/*.uc'), str(stale_worker), '--',
+                                  'job', 'run', 'j_100_200'], env=dict(admission_env, RACE_GATE=str(gate_path)))
+        wait_file(Path(str(gate_path) + '.ready'))
+        finished = subprocess.run([str(UC), str(worker), '--', 'job', 'run', 'j_100_200'],
+                                  env=admission_env, timeout=4)
+        terminal = job_path.read_bytes()
+        with gate_path.open('w') as gate:
+            gate.write('x')
+        stale.wait(timeout=4)
+        passed = (finished.returncode == 0 and stale.returncode == 1 and
+                  json.loads(terminal)['state'] == outcome and job_path.read_bytes() == terminal and
+                  marker.read_text().splitlines() == ['executed'])
+        print(('PASS' if passed else 'FAIL') + f' terminal worker admission rejects stale running read after {outcome}')
+        if not passed:
+            failures.append('worker admission/' + outcome)
     command = [str(UC), '-L', str(t / 'modules/*.uc'), str(driver), '--',
                'status', str(run), str(case), str(binary), 'j_1_2']
     lock_path = jobs / 'state.lock'

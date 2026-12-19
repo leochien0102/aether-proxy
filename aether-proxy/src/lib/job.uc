@@ -11,6 +11,8 @@ import * as sys from 'aetherproxy.sys';
 const ENV_RUN_DIR = 'AETHER_PROXY_JOB_RUN_DIR';
 const ENV_SYS_ROOT = 'AETHER_PROXY_JOB_SYS_ROOT';
 const ENV_BIN_DIR = 'AETHER_PROXY_JOB_BIN_DIR';
+// Allow the detached worker to publish its PID, but do not retain abandoned launches forever.
+const STARTUP_GRACE_SECS = 10;
 
 function fs_error() {
 	return fs.error() ?? 'unknown error';
@@ -243,10 +245,11 @@ function update_job(ctx, id, change) {
 		}
 		// Terminal state and its contents are immutable, including a late worker result.
 		if (loaded.job.state != 'running')
-			return { ok: true };
+			return { ok: true, updated: false };
 		if (change(loaded.job) == false)
-			return { ok: true };
-		return write_job(ctx, loaded.job);
+			return { ok: true, updated: false };
+		let saved = write_job(ctx, loaded.job);
+		return { ...saved, updated: saved.ok, job: loaded.job };
 	});
 }
 
@@ -370,7 +373,10 @@ function status_locked(id, opts) {
 		return fail('FS_FAILED', loaded.detail, 1);
 	}
 	let job = loaded.job;
-	if (job.state == 'running' && job.pid != null && !worker_alive(job)) {
+	let now = time();
+	let starting = job.pid == null && type(job.started) == 'int' &&
+		job.started <= now && now - job.started < STARTUP_GRACE_SECS;
+	if (job.state == 'running' && !starting && !worker_alive(job)) {
 		job.state = 'failed';
 		job.finished = time();
 		job.exit = null;
@@ -444,9 +450,14 @@ export function run_worker(id) {
 	let pid = current_pid();
 	if (pid == null)
 		return 1;
-	let saved = update_job(ctx, id, latest => { latest.pid = pid; });
-	if (!saved.ok)
+	let saved = update_job(ctx, id, latest => {
+		if (kind_for(latest.argv ?? []) == null || kind_for(latest.argv) != latest.kind)
+			return false;
+		latest.pid = pid;
+	});
+	if (!saved.ok || !saved.updated)
 		return 1;
+	job = saved.job;
 
 	let lock_path = system_path(ctx.root, `${C.JOB_LOCK_PREFIX}${lock_kind(job.kind)}${C.JOB_LOCK_SUFFIX}`);
 	let lock = sys.lock(lock_path);

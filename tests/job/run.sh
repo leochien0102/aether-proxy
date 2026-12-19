@@ -353,7 +353,8 @@ unset JOB_STUB_JSON
 # T9.28: dedicated DNS-kind locking, rpcd-facing results, and a real CLI worker.
 source "$ROOT/tests/job/dns-test.sh"
 
-if python3 "$ROOT/tests/job/terminal-race.py"; then
+# GNU timeout supervises the whole process group, including blocked FIFO peers.
+if timeout -k 2 60 python3 "$ROOT/tests/job/terminal-race.py"; then
 	ok "deterministic terminal races"
 else
 	bad "deterministic terminal races"
