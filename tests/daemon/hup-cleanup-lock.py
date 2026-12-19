@@ -2,6 +2,7 @@
 """T16.68 regression: external SIGHUP reload and standalone cleanup share C.LOCK_FILE."""
 
 from contextlib import contextmanager
+import errno
 import fcntl
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 UCODE = ROOT / 'tests/host/ucode'
@@ -86,11 +88,19 @@ def try_flock_exclusive(path):
 
 
 @contextmanager
-def hold_flock_exclusive(path):
-	"""Hold a real kernel exclusive flock on path from this independent process."""
+def hold_flock_exclusive(path, timeout=3.0):
+	"""Wait boundedly for and hold a real kernel exclusive flock on one fd."""
 	fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+
+	def acquire():
+		try:
+			fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+			return True
+		except BlockingIOError:
+			return False
+
 	try:
-		fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		wait_for(acquire, timeout=timeout, label=f'exclusive flock on {path}')
 		yield fd
 	finally:
 		try:
@@ -329,6 +339,59 @@ class Fixture:
 			err_f.close()
 
 
+def test_hold_flock_waits_for_startup_unlock(base, bin_dir):
+	"""Force startup contention, then release on the first failed acquisition (no timing race)."""
+	path = base / 'startup-lock'
+	holder = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+	real_flock = fcntl.flock
+	real_flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+	attempts = []
+
+	def release_after_contention(fd, operation):
+		if operation == fcntl.LOCK_EX | fcntl.LOCK_NB:
+			attempts.append(fd)
+			try:
+				return real_flock(fd, operation)
+			except BlockingIOError:
+				real_flock(holder, fcntl.LOCK_UN)
+				raise
+		return real_flock(fd, operation)
+
+	try:
+		with patch.object(fcntl, 'flock', side_effect=release_after_contention):
+			with hold_flock_exclusive(path) as fd:
+				check('startup-lock: retries contention on the same fd', attempts == [fd, fd])
+				check('startup-lock: owns real lock before yielding', not try_flock_exclusive(path))
+
+		real_flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		try:
+			with hold_flock_exclusive(path, timeout=0.03):
+				raise AssertionError('yielded while lock remained busy')
+		except AssertionError as exc:
+			check('startup-lock: persistent contention times out', 'timed out' in str(exc))
+		finally:
+			real_flock(holder, fcntl.LOCK_UN)
+
+		error = OSError(errno.EIO, 'injected flock failure')
+		with patch.object(fcntl, 'flock', side_effect=error) as mocked:
+			try:
+				with hold_flock_exclusive(path):
+					raise AssertionError('yielded after flock error')
+			except OSError as exc:
+				check('startup-lock: non-contention error propagates', exc is error)
+			check('startup-lock: non-contention error is not retried',
+				sum(call.args[1] == fcntl.LOCK_EX | fcntl.LOCK_NB for call in mocked.call_args_list) == 1)
+
+		try:
+			with hold_flock_exclusive(path):
+				raise ValueError('body failure')
+		except ValueError:
+			pass
+		check('startup-lock: releases lock after body failure', try_flock_exclusive(path))
+	finally:
+		os.close(holder)
+
+
 def test_hup_inflight_rejects_cleanup(base, bin_dir):
 	"""Direction A: external HUP reload in-flight holds C.LOCK_FILE and rejects concurrent cleanup."""
 	f = Fixture(base, 'dir-a-hup-inflight', bin_dir, mode='gfw')
@@ -336,6 +399,8 @@ def test_hup_inflight_rejects_cleanup(base, bin_dir):
 		wait_for(lambda: f.state().get('state') == 'running', proc, label='running', detail_fn=f.debug_summary)
 		xray_pid = read_pid(f.root / 'xray.pid')
 		dns_pid = read_pid(f.root / 'chinadns.pid')
+		wait_for(lambda: try_flock_exclusive(f.lock_file), proc, timeout=3.0,
+			label='dir-a startup lock release', detail_fn=f.debug_summary)
 		check('dir-a: lock free after startup', try_flock_exclusive(f.lock_file))
 
 		# Arm deterministic barrier on the 1st nft -f during HUP reload.
@@ -398,15 +463,14 @@ def test_external_lock_blocks_hup_then_retry_succeeds(base, bin_dir):
 	f = Fixture(base, 'dir-b-external-lock', bin_dir, mode='gfw')
 	with f.daemon() as proc:
 		wait_for(lambda: f.state().get('state') == 'running', proc, label='running', detail_fn=f.debug_summary)
-		xray_pid = read_pid(f.root / 'xray.pid')
-		dns_pid = read_pid(f.root / 'chinadns.pid')
-		current_nft_before = (f.run / 'current/aether-proxy.nft').read_text()
-		state_bytes_before = f.state_file.read_bytes()
-		floor = f.state().get('last_reload', {}).get('at', 0)
-		events_before = len(f.events())
-		applied_before = len([e for e in f.events() if e.get('code') == 'RELOAD_APPLIED'])
-
 		with hold_flock_exclusive(f.lock_file):
+			xray_pid = read_pid(f.root / 'xray.pid')
+			dns_pid = read_pid(f.root / 'chinadns.pid')
+			current_nft_before = (f.run / 'current/aether-proxy.nft').read_text()
+			state_bytes_before = f.state_file.read_bytes()
+			floor = f.state().get('last_reload', {}).get('at', 0)
+			events_before = len(f.events())
+			applied_before = len([e for e in f.events() if e.get('code') == 'RELOAD_APPLIED'])
 			calls_before = len(f.calls())
 			f.write_uci(mode='global')
 			proc.send_signal(signal.SIGHUP)
@@ -474,9 +538,8 @@ def test_failed_hup_preserves_other_holder_state(base, bin_dir):
 	f = Fixture(base, 'preserve-other-holder-state', bin_dir, mode='gfw')
 	with f.daemon() as proc:
 		wait_for(lambda: f.state().get('state') == 'running', proc, label='running', detail_fn=f.debug_summary)
-		events_before = len(f.events())
-
 		with hold_flock_exclusive(f.lock_file):
+			events_before = len(f.events())
 			# Simulate another lock-holding transaction (e.g. cleanup) publishing a fresh state.json.
 			other_state = {
 				'state': 'stopped',
@@ -708,6 +771,7 @@ def main():
 		build_stubs(bin_dir)
 
 		for fn in (
+			test_hold_flock_waits_for_startup_unlock,
 			test_hup_inflight_rejects_cleanup,
 			test_external_lock_blocks_hup_then_retry_succeeds,
 			test_failed_hup_preserves_other_holder_state,
