@@ -15,7 +15,7 @@ export const cases = [
 	{ name: 'empty path', root: '/fixture/', path: '', expect: '/fixture' },
 	{ name: 'no implicit separator', root: '/fixture', path: 'relative', expect: '/fixturerelative' },
 	{ name: 'missing error consumed once', error_test: true, expect: true },
-	{ name: 'real permission error consumed once', permission_test: true, expect: true }
+	{ name: 'not a directory error consumed once', not_directory_test: true, expect: true }
 ];
 
 export function run(c) {
@@ -25,14 +25,11 @@ export function run(c) {
 		let detail = sys.fs_err();
 		return detail == 'No such file or directory' && sys.fs_err() == 'unknown error';
 	}
-	if (c.permission_test) {
+	if (c.not_directory_test) {
 		fs.error();
-		// Query only a protected symlink: no file contents or process memory are read.
-		let target = fs.readlink('/proc/1/exe');
+		let stat = fs.stat(ROOT + '/tests/unit/sys-helpers.uc/child');
 		let detail = sys.fs_err();
-		assert(target == null && detail == 'Permission denied',
-			`expected protected proc symlink permission failure, got ${detail}`);
-		return sys.fs_err() == 'unknown error';
+		return stat == null && detail == 'Not a directory' && sys.fs_err() == 'unknown error';
 	}
 	let path = sys.system_path(c.root, c.path);
 	assert(sub.system_path(c.root, c.path) == path, 'subscription compatibility export changed');
