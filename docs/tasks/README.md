@@ -76,11 +76,12 @@ OpenCode 的工作空间是 `/workspace/openwrt`（其中还有 helloworld、luc
 
 尽量由主会话完成，非必要不开子代理（智能体）：子代理不共享上下文，容易漏读「执行约定」、重复开工或重复跑测试。
 只做任务卡范围内的事。设计文档没覆盖的情况不要自行决定：按最保守的方式实现，在代码中标注 TODO(design)，并写进报告。
-完成后先提交改动，在干净工作树上执行标准本地全量：
+cli-orch 执行者按任务卡快测并提交交回，保留实际输出，如实标明未跑全量。
+主控对非纯展示代码在干净树上独立跑一次标准本地全量，不因执行者快测免验，不默认两边各跑一遍：
 CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools python3 -B tests/ci/full.py --out <尚不存在的仓外目录>
 依赖预热、固定 channel SHA、日志与失败处理见 tests/ci/README.md；检查退出码和 summary.json。
 全量已包含 review --lint-only、unit、CLI、Xray，不再重复跑默认 review。
-任务卡明确只要求快测或纯展示 LuCI 专项时保留原约定，但如实标明未跑全量；实包浏览器专项不能由 full 代替。
+纯展示 LuCI 保留专项；实包浏览器专项不能由 full 代替。
 按约定交回仓外报告/全量证据目录和完整提交 SHA，不提交报告。不要 git push，提交信息不要带任何 AI 署名尾注。
 ```
 
@@ -89,7 +90,7 @@ CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace
 - 不准 `git push`，不准切换到别的分支，不准修改主检出 `/workspace/openwrt/aether-proxy` 或其他 worktree、其他仓库。
 - 不准使用 sudo，不准安装系统软件包，不准运行容器。
 - 不准把 main 合并或 rebase 进本卡的分支（与 main 的冲突由复审处理，需要时在报告中说明）。
-- **交回即停止**：提交代码与测试 → 在干净树上运行标准本地全量（专项卡按明确约定）→ 将输出与场景对照写入仓外报告 → 交回完整 SHA、报告及证据目录。交回后不再改动分支和工作区；任何后续修改均使旧 SHA 的证据不能充作新提交通过。
+- **交回即停止**：cli-orch 执行者按卡快测、提交代码与测试 → 将输出与场景对照写入仓外报告 → 交回完整 SHA、报告及证据目录，主控独立复验。交回后不再改动分支和工作区；旧 SHA 的证据不得冒称新提交实跑，发版复用仅按下文白名单审查。
 - 不准修改 `docs/`（探针卡除外，探针卡的产出就是文档）。
 - 不准修改共享基础设施：`tests/run.uc`、`tests/host/`、`tests/review.sh`、`.github/`，除非任务卡明确要求。
 - 不准修改别的卡的期望文件；确实需要改时，在报告中逐个说明原因。
@@ -112,7 +113,8 @@ CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace
 
 ### 4. 完成标准
 
-1. 标准本地全量使用 `python3 -B tests/ci/full.py --out <仓外新目录>`，在提交后的干净树执行，
+1. cli-orch 执行者按卡快测交回；主控对非纯展示代码独立跑一次全量，执行者快测不免除主控全量，
+   不默认要求双方各跑一遍全量。标准本地全量使用 `python3 -B tests/ci/full.py --out <仓外新目录>`，在提交后的干净树执行，
    退出码为 0、`summary.json` 完整成功且 `clean_tree=true`，起终态 HEAD 不变。
    设置 `CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel` 和
    `CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools`；Linux 依赖、host/Xray 预热、channel 固定完整 SHA、
@@ -121,7 +123,7 @@ CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace
    原 `CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools bash tests/review.sh` 快测保留（默认 base 为 main，
    跑 unit/CLI/有缓存的 Xray），但不是全量。`--lint-only` 只做静态检查及必要 bootstrap，
    动态检查由调用者负责；full 使用 `--lint-only origin/main` 并单列动态任务，不重复双跑。
-   任务卡明确采用快测或纯展示 LuCI 专项时按卡执行，标明未跑全量；保留 LuCI 测试及实包浏览器专项，
+   执行者按卡快测时标明未跑全量，主控仍按上述范围复验；纯展示 LuCI 保留 LuCI 测试及实包浏览器专项，
    浏览器实测包/页面、截图、控制台与交互证据不能由 Node/full 代替。
 2. 任务卡「验收」中能在本地验证的条目都已验证，命令和输出写进报告；不能在本地验证的（需要虚拟机、CI、root），写明原因。
 3. 工作区干净，所有改动都已提交到本卡的分支上。
@@ -180,7 +182,8 @@ CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace
 
 1. 读报告和逐项日志，核对完整 SHA、channel/工具条件及干净树。在待验提交上由主控独立执行
    `python3 -B tests/ci/full.py --out <另一个仓外新目录>`（环境准备同上），保留自己的证据，
-   不用执行者结果或远端绿灯替代独立实跑；明确的快测/纯展示 LuCI 专项卡按其范围复验。
+   不用执行者结果或远端绿灯替代独立实跑；非纯展示代码即使执行者按卡只跑快测，主控仍跑一次全量，
+   不默认要求执行者也跑全量。纯展示 LuCI 专项卡按其范围复验。
    逐行核对「场景对照」，必要时做变异测试（故意破坏实现，确认对应断言失败）；
    变异试验与 full 不并发，恢复干净树后再验收。通常默认四槽只跑一次；只有调度器/性能等价验收
    才在同 SHA、相同条件下另跑 `-j 1`，用 `--compare` 比较两份完整成功摘要，不能跨 SHA 比较。
@@ -188,8 +191,17 @@ CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace
 3. 通过：直接合入本地 `main`，在仓外保留报告、记录合入点、核对最终差异并复验相关测试；不用再问是否合并。然后从本轮已同意的整改范围开下一张单目标卡，准备工作树，给所有者可复制的入口提示，由所有者转发。队列清空时汇报，不自动启动暂缓项。
 4. 不通过：不合并，直接给可转发的返工提示（阻塞点、复现、验收条件）；返工交回后按同一流程复审。
    失败保留日志，不自动重试或 reset；full 停派发并回收归属进程和私有 TMPDIR，同树锁释放后才可另用新目录重跑。
-5. 发版可复用完整成功的本地证据，仅限待发完整 SHA、依赖/工具/条件相同且干净树；
-   合并、升版或任何改动导致新 SHA 均须重跑，不能借“只是文档/版本号”沿用旧 SHA 的通过结论。
+5. 发版允许复用本地全量，不因升版新 SHA 一律重跑：须完整成功证据、测试与发版工作树干净、
+   依赖/工具/环境条件不变，测试完整 SHA 是发版完整 SHA 的祖先（同 SHA 可直接复用）。
+   主控保留 `git merge-base --is-ancestor "$TEST_SHA" "$RELEASE_SHA"` 结果，逐块审查
+   `git diff --no-renames "$TEST_SHA" "$RELEASE_SHA"`，并通过
+   `git diff --no-renames --check "$TEST_SHA" "$RELEASE_SHA"`；不能只凭文件名放行。
+   差异仅允许 `aether-proxy/Makefile`、`luci-app-aether-proxy/Makefile` 的
+   `PKG_VERSION` / `PKG_RELEASE` 字面值，以及 `docs/releases/`、`docs/08-updates.md`、
+   `docs/status.md` 的发布文字；任何额外逻辑/路径、检查失败或其他条件不满足，均须在实际发版 SHA 补全量。
+   两个完整 SHA 分记，保留原 summary/日志及复用审查结论，不得冒称在发版 SHA 实跑，
+   也不能以此进行 `--compare` 跨 SHA 等价比较。
+   实际发版 SHA 的版本、契约窗口、正式说明、生成摘要、preflight 及远端完整测试和构建必须通过。
    远端专属的 nft/chinadns 特权校验、netns、SDK/安装 smoke 与发布资产门禁仍须按 workflow/发版清单独立满足，
    远端通过不替代本地全量与主控复验，本地全量也不宣称覆盖远端专属项。
    此约定不授权推送、远端 CI、发版或设备写入。

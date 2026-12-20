@@ -2,8 +2,10 @@
 
 ## 标准本地全量
 
-任务交回、主控复验与发版前的标准本地全量入口是
-`python3 -B tests/ci/full.py --out <仓外新目录>`，不是默认 review，也不是远端 CI。
+标准本地全量入口是 `python3 -B tests/ci/full.py --out <仓外新目录>`，
+不是默认 review，也不是远端 CI。cli-orch 执行者按卡快测交回；主控对非纯展示代码
+独立跑一次全量，不因执行者只跑快测而免验，也不默认要求执行者与主控各跑一遍全量。
+纯展示 LuCI 保留专项；发版前的本地全量证据可按下文严格条件复用。
 以下在待验 worktree 根目录执行；先提交改动，确认干净树，再运行：
 
 ```sh
@@ -123,9 +125,31 @@ full 自动检查本树起终态；channel 的状态、浏览器与远端证据�
 `T128_CI_NETNS=1` 的 namespace 实测，以及其他 workflow 的 SDK 构建、ipk/apk 安装
 smoke、资产/发布与通道门禁，应在获授权的远端流程分别验收。它们不因本地全量成功而
 自动通过；远端绿灯也不替代本地交回与主控独立复验。本入口不授权推送、发布或设备操作。
-发版复用本地证据须完整 SHA 与待发提交一致、干净树、依赖/工具与条件一致且结果完整成功；
-升版、合并或任何后续改动产生新 SHA 后须重跑。远端门禁/构建产物的复用仍按发版清单及
-workflow 的同 SHA 条件独立判断，不把本地日志当作可发布资产。
+
+### 发版本地全量证据复用
+
+不因升版产生新 SHA 就一律重跑。复用须同时满足：完整成功的 summary/逐项日志仍在、
+测试与发版工作树均干净、依赖/工具/环境条件不变，且测试完整 SHA 是发版完整 SHA 的祖先
+（同 SHA 可直接复用）。由主控记录两个完整 SHA，保留祖先检查与差异审查证据：
+
+```sh
+# TEST_SHA / RELEASE_SHA 由调用者设为实际完整提交 SHA。
+git merge-base --is-ancestor "$TEST_SHA" "$RELEASE_SHA"
+git diff --no-renames "$TEST_SHA" "$RELEASE_SHA"
+git diff --no-renames --check "$TEST_SHA" "$RELEASE_SHA"
+```
+
+必须逐块审查完整 diff，不能只看文件名；只允许：
+- `aether-proxy/Makefile`、`luci-app-aether-proxy/Makefile` 中
+  `PKG_VERSION` / `PKG_RELEASE` 的字面值变更，不能夹带其他 Makefile 逻辑；
+- `docs/releases/`、`docs/08-updates.md`、`docs/status.md` 中的发布文字。
+
+祖先检查或 `--check` 失败、证据不完整、工具条件变化，或任何差异超出白名单，均须在
+实际发版 SHA 补跑全量。复用时明确写“测试 SHA 的全量证据经审查复用于发版 SHA”，
+不能修改 summary 的 SHA，也不能冒称已在发版 SHA 实跑；此复用不是 `--compare` 跨 SHA 等价。
+即使允许复用，实际发版 SHA 的版本、契约窗口、正式说明、生成摘要与 preflight 仍须检查通过，
+远端完整测试和构建也必须通过；远端门禁/资产复用仍按发版清单与 workflow 独立判断，
+不把本地日志当作可发布资产。
 
 ### UCI 与临时夹具隔离
 
