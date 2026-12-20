@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build json-c (only if missing), libubox, uci, ucode and usign from source into
 # tests/host/prefix. Idempotent: each component records its commit in
-# prefix/.stamp/<name>; a matching stamp skips the build entirely.
+# prefix/.stamp/<name>; a matching stamp skips that dependency build.
+# Local test shims are rebuilt on every invocation.
 # Needs only: git, cmake, make, a C compiler, pkg-config. No root required.
 set -euo pipefail
 
@@ -123,6 +124,16 @@ if ! done_already usign "$USIGN_REV"; then
 		ed25519.c edsign.c f25519.c fprime.c sha512.c main.c base64.c )
 	echo "$USIGN_REV" > "$STAMP/usign"
 fi
+
+# Never trust cached shim mtimes (including future-dated cache restores).
+# Publish a complete library atomically; a failed build leaves the old one intact.
+(
+	build="$(mktemp "$PREFIX/lib/.uci-isolate.XXXXXX")"
+	trap 'rm -f "$build"' EXIT
+	cc -O2 -Wall -Wextra -Werror -fPIC -shared -I"$PREFIX/include" -L"$PREFIX/lib" \
+		"$HERE/uci-isolate.c" -luci -ldl -o "$build"
+	mv "$build" "$PREFIX/lib/uci-isolate.so"
+)
 
 # Exercise the same native guard as the package, without installing into /usr/lib.
 app="$HERE/../../aether-proxy/src"

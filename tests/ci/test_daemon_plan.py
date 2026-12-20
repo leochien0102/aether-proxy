@@ -51,25 +51,6 @@ for inherited in ('', shim, shim + ':' + shim, other + ' ' + shim + ':' + shim):
         assert (target / 'uci-delta').is_dir()
         if not prebuilt:
             (target / 'uci-delta').rmdir()
-# Exercise a genuinely cold cache without deleting or touching the real cache.
-import shutil
-clone = tmp / 'cold-host'
-(clone / 'prefix/lib').mkdir(parents=True)
-for name in ('bin', 'include', 'rpcd-fixture'):
-    (clone / 'prefix' / name).symlink_to(host / 'prefix' / name)
-(clone / 'modules').symlink_to(host / 'modules')
-for source in (host / 'prefix/lib').iterdir():
-    if source.name != 'uci-isolate.so':
-        (clone / 'prefix/lib' / source.name).symlink_to(source)
-for name in ('ucode', 'uci-isolate.c'):
-    shutil.copy2(host / name, clone / name)
-env = dict(os.environ, PATH=str(bin), LD_PRELOAD='')
-p = subprocess.run([str(clone / 'ucode'), '-e', script], env=env,
-                   text=True, capture_output=True, check=True)
-assert p.stderr == '', p.stderr
-result = json.loads(p.stdout)
-assert result['path'] == str(bin), result
-assert result['preload'] == str(clone / 'prefix/lib/uci-isolate.so'), result
 '''
             import shutil
             env = dict(os.environ, AETHER_PROXY_TEST_UCI_ISOLATE=str(host / 'prefix/lib/uci-isolate.so'))
@@ -77,6 +58,49 @@ assert result['preload'] == str(clone / 'prefix/lib/uci-isolate.so'), result
                 with full.Process([sys.executable, '-B', '-c', worker, str(host), shutil.which('bash')],
                                   timeout=15, env=env, stdout=log, stderr=log) as owned:
                     self.assertEqual(owned.wait(), 0, (base / 'worker.log').read_text())
+
+    def test_bootstrap_rebuilds_isolation_library_without_mtime_cache(self):
+        import shutil
+        host = full.ROOT / 'tests/host'
+        with tempfile.TemporaryDirectory(prefix='host-bootstrap-') as tmp:
+            base = Path(tmp)
+            clone = base / 'tests/host'
+            (clone / 'prefix/lib').mkdir(parents=True)
+            (base / 'aether-proxy').symlink_to(full.ROOT / 'aether-proxy')
+            for name in ('bin', 'include'):
+                (clone / 'prefix' / name).symlink_to(host / 'prefix' / name)
+            shutil.copytree(host / 'prefix/.stamp', clone / 'prefix/.stamp')
+            (clone / 'modules').symlink_to(host / 'modules')
+            for source in (host / 'prefix/lib').iterdir():
+                if source.name != 'uci-isolate.so':
+                    (clone / 'prefix/lib' / source.name).symlink_to(source)
+            for name in ('bootstrap.sh', 'ucode', 'uci-isolate.c'):
+                shutil.copy2(host / name, clone / name)
+            env = dict(os.environ, TMPDIR=str(base), LD_PRELOAD='')
+            env.pop('AETHER_PROXY_TEST_UCI_ISOLATE', None)
+            shim = clone / 'prefix/lib/uci-isolate.so'
+            command = [str(clone / 'ucode'), '-e', "import * as uci from 'uci';"]
+            missing = subprocess.run(command, env=env, text=True, capture_output=True)
+            self.assertEqual(missing.returncode, 127, missing.stderr)
+            self.assertIn('run tests/host/bootstrap.sh', missing.stderr)
+            self.assertFalse(shim.exists())
+            def bootstrap():
+                result = subprocess.run(['bash', str(clone / 'bootstrap.sh')], env=env,
+                                        text=True, capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            bootstrap()
+            self.assertTrue(shim.is_file())
+            subprocess.run(command, env=env, check=True)
+            # A stale library with a future timestamp must never suppress rebuilding.
+            shim.write_bytes(b'old incompatible library')
+            future = time.time() + 86400
+            os.utime(shim, (future, future))
+            with shim.open('rb') as old:
+                bootstrap()
+                self.assertNotEqual(shim.stat().st_ino, os.fstat(old.fileno()).st_ino)
+                self.assertEqual(old.read(), b'old incompatible library')
+            subprocess.run(command, env=env, check=True)
+            self.assertEqual(list(shim.parent.glob('.uci-isolate.*')), [])
 
     def test_uci_defaults_are_task_private(self):
         with tempfile.TemporaryDirectory(prefix='uci-check-') as tmp:
@@ -134,7 +158,7 @@ int main(void) {
 
     def test_uci_owned_siblings_and_interrupted_cleanup(self):
         host = full.ROOT / 'tests/host'
-        # Bootstrap the same interposer used by the real full-gate tasks.
+        # Use the bootstrap-built interposer used by the real full-gate tasks.
         with tempfile.TemporaryDirectory(prefix='uci-owned-') as tmp:
             base = Path(tmp)
             conf = base / 'config'

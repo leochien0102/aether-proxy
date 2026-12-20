@@ -41,14 +41,21 @@ def _freeze(pid, handles):
     for child in _children(pid):
         if child in handles:
             continue
-        fd = os.pidfd_open(child)
-        handles[child] = fd
-        signal.pidfd_send_signal(fd, signal.SIGSTOP)
-        while True:
-            state = Path(f'/proc/{child}/stat').read_text().rsplit(')', 1)[1].split()[0]
-            if state in ('T', 't', 'Z', 'X'):
-                break
-            time.sleep(.001)
+        try:
+            fd = os.pidfd_open(child)
+            handles[child] = fd
+            signal.pidfd_send_signal(fd, signal.SIGSTOP)
+            while True:
+                state = Path(f'/proc/{child}/stat').read_text().rsplit(')', 1)[1].split()[0]
+                if state in ('T', 't', 'Z', 'X'):
+                    break
+                time.sleep(.001)
+        except (ProcessLookupError, FileNotFoundError):
+            # Exiting children can disappear even while their parent is stopped.
+            fd = handles.pop(child, None)
+            if fd is not None:
+                os.close(fd)
+            continue
         _freeze(child, handles)
 
 

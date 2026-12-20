@@ -12,9 +12,10 @@ import tempfile
 import time
 import unittest
 import urllib.request
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-from isolation import Process, signal_cleanup, tree_lock
+from isolation import Process, _freeze, signal_cleanup, tree_lock
 
 ROOT = Path(__file__).resolve().parents[2]
 SELF = Path(__file__).resolve()
@@ -64,6 +65,50 @@ class IsolationTests(unittest.TestCase):
     def assert_clean(self, data):
         self.assertFalse(Path(f'/proc/{data["pid"]}').exists(), data)
         self.assertFalse(Path(data['tmp']).exists(), data)
+
+    def test_freeze_continues_after_each_disappearing_child(self):
+        for stage in ('open', 'stop', 'stat'):
+            for error in (ProcessLookupError, FileNotFoundError):
+                with self.subTest(stage=stage, error=error):
+                    handles = {}
+                    def open_pid(pid):
+                        if pid == 11 and stage == 'open':
+                            raise error()
+                        return pid + 100
+                    def send(fd, sig):
+                        self.assertEqual(sig, signal.SIGSTOP)
+                        if fd == 111 and stage == 'stop':
+                            raise error()
+                    def stat(path):
+                        if str(path) == '/proc/11/stat' and stage == 'stat':
+                            raise error()
+                        return '22 (fixture) T'
+                    with patch('isolation._children', side_effect=lambda pid: [11, 22] if pid == 1 else []), \
+                         patch('isolation.os.pidfd_open', side_effect=open_pid) as opened, \
+                         patch('isolation.signal.pidfd_send_signal', side_effect=send) as sent, \
+                         patch('isolation.Path.read_text', autospec=True, side_effect=stat), \
+                         patch('isolation.os.close') as closed:
+                        _freeze(1, handles)
+                        self.assertEqual(handles, {22: 122})
+                        self.assertEqual([call.args[0] for call in opened.call_args_list], [11, 22])
+                        self.assertEqual(sent.call_args_list[-1].args, (122, signal.SIGSTOP))
+                        self.assertEqual([call.args[0] for call in closed.call_args_list],
+                                         [] if stage == 'open' else [111])
+
+    def test_freeze_does_not_swallow_permission_errors(self):
+        for stage in ('open', 'stop', 'stat'):
+            with self.subTest(stage=stage):
+                handles = {}
+                with patch('isolation._children', return_value=[11]), \
+                     patch('isolation.os.pidfd_open', side_effect=PermissionError() if stage == 'open' else None,
+                           return_value=111), \
+                     patch('isolation.signal.pidfd_send_signal',
+                           side_effect=PermissionError() if stage == 'stop' else None), \
+                     patch('isolation.Path.read_text', side_effect=PermissionError()):
+                    with self.assertRaises(PermissionError):
+                        _freeze(1, handles)
+                # The supervisor's finally owns every successfully opened fd.
+                self.assertEqual(handles, {} if stage == 'open' else {11: 111})
 
     def test_timeout_and_normal_exit_reap_daemons(self):
         for finish, expected in ((False, 124), (True, 0)):
