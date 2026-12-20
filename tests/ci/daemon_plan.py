@@ -53,7 +53,12 @@ def duration(name):
     for script, seconds in zip(SCRIPTS, SECONDS):
         if name == f'daemon-{script}' or name in (f'daemon-{script}-0', f'daemon-{script}-1'):
             return seconds
-    return {'update': 185, 'cli': 157, 'reload': 168}.get(name, 0)
+    # Controller p2 measurements; monitor, not reload, is the second longest suite.
+    return {'update': 189, 'monitor': 173, 'cli': 150, 'reload': 98,
+            'unit': 72, 'node': 63, 'luci': 50, 'rpcd': 45, 'probe': 43,
+            'sub': 26, 'status': 21, 'schedule': 20, 'daemon_plan': 19,
+            'job': 15, 'offline': 8, 'stats': 7, 'full': 6,
+            'isolation': 5, 'rules': 4}.get(name, 0)
 
 
 if __name__ == '__main__':

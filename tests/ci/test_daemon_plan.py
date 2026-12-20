@@ -72,7 +72,14 @@ class DaemonPlanTests(unittest.TestCase):
                 return process(argv, **kwargs)
             with patch.object(full.shutil, 'which', return_value=None), patch.object(full, 'Process', side_effect=launch):
                 report = fixture.run_gate(plan, jobs=jobs)
-            self.assertEqual(dispatched[:6], ['bootstrap', 'review', 'update', 'reload', 'cli', 'daemon'])
+            self.assertEqual(dispatched[:16], [
+                'bootstrap', 'review', 'update', 'monitor', 'cli', 'reload',
+                'daemon', 'daemon-version-gate', 'unit', 'node',
+                'daemon-usage-lifecycle', 'daemon-engine-selection', 'luci',
+                'rpcd', 'probe', 'daemon-start-stop',
+            ])
+            estimates = [daemon_plan.duration(name) for name in dispatched[2:]]
+            self.assertEqual(estimates, sorted(estimates, reverse=True))
             self.assertEqual(len(dispatched), len(set(dispatched)))
             self.assertEqual(report['exit_code'], 0, report)
             live = peak = 0
