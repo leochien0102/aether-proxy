@@ -1,4 +1,50 @@
-# 隔离前置接口（尚无全量入口 / 并行调度）
+# 本地全量 gate 与隔离接口
+
+## 全量入口
+
+```sh
+# 两个依赖目录由调用者准备；不访问远端或设备。
+export CHANNEL_WORKTREE=/absolute/path/to/aether-proxy-channel
+export CI_TOOLS_DIR=/absolute/path/to/cached-tools
+python3 -B tests/ci/full.py --out /tmp/aether-full-parallel
+python3 -B tests/ci/full.py -j 1 --out /tmp/aether-full-serial
+python3 -B tests/ci/full.py --compare \
+  /tmp/aether-full-serial/summary.json /tmp/aether-full-parallel/summary.json
+# 本卡替身快测，不递归启动全量 gate：
+python3 -B tests/ci/test_full.py
+```
+
+`--out` 必须是尚不存在的仓外目录；可从任意工作目录调用脚本。
+默认四槽，`-j 1` 严格串行，支持 1–4 槽。bootstrap、
+`review --lint-only origin/main` 是两个独占、失败即停的前置屏障；
+之后优先启动 daemon，内部仍保持原来的串行方式。保留旧 gate 全部 27 项，
+额外执行独立 Xray、`test_review.py`（165）、`test_isolation.py`（166）
+和 `test_full.py`。任何失败停止派发并回收正在运行的其他项，不重试。
+
+全生命周期仅持一次 canonical-tree 锁；同树第二次调用拒绝。
+要求起始及终态 `git status --porcelain` 干净，HEAD 不变；不替用户 reset、
+删除或还原非测试产物。INT/TERM 分别退出 130/143，先清理归属进程和 TMPDIR，
+再释放锁并写 summary。每项超时 3600 秒，退出 124。
+忽略的 host 构建缓存可以保留；普通/未跟踪文件变更会使 gate 失败。
+
+CHANNEL_WORKTREE 必须与 `.github/workflows/test.yml` 中固定完整 SHA 一致。
+Xray 默认版本从 `const.uc` 和 `xray.sh` 读取，不接受调用者缩减版本列表；
+每版缓存 `xray-<version>/xray` 必须已可执行，否则该项失败而非跳过。
+只调用一次 `xray.sh`，验证实际版本输出、每版 checked/failed 和逐 fixture
+`ok` 数一致且非零。git 仅允许 file protocol，避免 bootstrap 缺缓存时联网。
+调用前应准备完整 host 缓存和 Xray 缓存；不运行下载/安装步骤。
+
+每项独立 `.log`（未派发项为空），`summary.json` 记录完整 HEAD/channel SHA、
+总墙钟、各项 argv/耗时/退出码/状态、未执行原因，以及从日志实际解析的
+PASS/FAIL/WARN/SKIP/ok 行数、unittest 各子运行数、报告计数及原摘要。
+这些口径可能重叠，**不相加伪造一个总用例数**。daemon 明确记录
+RAW_LOG_BUSYBOX、busybox 可用性、host/BusyBox 变体及未启用原因；
+另记录 T128_CI_NETNS 与 Xray 版本条件。
+比较入口要求同 SHA、相同条件、完整成功且干净的串行/并行结果，逐项比较
+命令、退出码、计数和跳过原因，不比较耗时/日志路径。非等价退出 1；
+不能拿失败或不完整结果证明等价。串并行结果须在同一提交分别实际运行。
+
+## 隔离快测
 
 快测（已 bootstrap 的 host 环境）：
 
@@ -14,7 +60,7 @@ INT/TERM、双 fork + setsid + 忽略信号的 daemon、超时、正常退出、
 旁路进程存活、临时目录清理及 canonical-tree 锁竞争/信号释放/崩溃释放。
 不执行完整 update 回归，也不启动全量 gate。
 
-## 下卡复用
+## 隔离接口复用
 
 将 `tests/ci` 加到 Python 导入路径，复用 `isolation.py`：
 
@@ -23,7 +69,7 @@ from contextlib import ExitStack
 from isolation import Process, signal_cleanup, tree_lock
 
 with signal_cleanup(), tree_lock(root), ExitStack() as owned:
-    # 此处仅示意单个命令；任务列表、依赖、并发额度由下卡实现。
+    # 此处示意单个命令；full.py 持有整个调度生命周期的上下文。
     # 日志使用文件，禁止不消费的 PIPE（会阻塞子进程）。
     with open(log_path, 'wb') as log:
         task = owned.enter_context(Process(argv, timeout=120, cwd=root,
