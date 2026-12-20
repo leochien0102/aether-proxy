@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Pre-review checks for a task branch (docs/tasks/README.md "完成标准").
 #
-# Usage: bash tests/review.sh [base]      (base defaults to main)
+# Usage: bash tests/review.sh [--lint-only] [base]  (base defaults to main)
+# --lint-only: caller must run unit, CLI and Xray checks separately; bootstrap
+# and all static checks still run.
 #
 # Runs the test suites, then inspects the diff between <base> and HEAD for the
 # violations reviewers keep finding. Prints PASS/WARN/FAIL lines and exits 1 if
@@ -9,7 +11,16 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-BASE="${1:-main}"
+lint_only=0
+if [ "${1:-}" = --lint-only ]; then
+	lint_only=1
+	shift
+fi
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [[ "$1" = -* ]]; }; }; then
+	echo "Usage: bash tests/review.sh [--lint-only] [base]" >&2
+	exit 2
+fi
+BASE="${1-main}"
 fails=0 warns=0
 pass() { printf 'PASS  %s\n' "$1"; }
 warn() { printf 'WARN  %s\n' "$1"; warns=$((warns + 1)); }
@@ -29,22 +40,26 @@ if [ ! -x tests/host/prefix/bin/ucode ]; then
 	bash tests/host/bootstrap.sh >/dev/null || { fail "bootstrap.sh failed"; exit 1; }
 fi
 
-out=$(tests/host/ucode tests/run.uc 2>&1); rc=$?
-summary=$(printf '%s\n' "$out" | tail -1)
-if [ $rc -eq 0 ]; then pass "tests/run.uc: $summary"; else fail "tests/run.uc: $summary"; printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/      /'; fi
-
-out=$(bash tests/cli/run.sh 2>&1); rc=$?
-summary=$(printf '%s\n' "$out" | tail -1)
-if [ $rc -eq 0 ]; then pass "tests/cli/run.sh: $summary"; else fail "tests/cli/run.sh: $summary"; printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/      /'; fi
-
-# Real-Xray check only when a cached binary exists; never downloads from here.
-xray_cache="${CI_TOOLS_DIR:-}"
-if [ -n "$xray_cache" ] && ls "$xray_cache"/xray-*/xray >/dev/null 2>&1; then
-	out=$(CI_TOOLS_DIR="$xray_cache" bash tests/ci/xray.sh 2>&1); rc=$?
-	summary=$(printf '%s\n' "$out" | tail -1)
-	if [ $rc -eq 0 ]; then pass "tests/ci/xray.sh: $summary"; else fail "tests/ci/xray.sh: $summary"; printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/      /'; fi
+if [ "$lint_only" -eq 1 ]; then
+	warn "--lint-only: caller is responsible for unit (tests/run.uc), CLI (tests/cli/run.sh), and Xray (tests/ci/xray.sh) checks; not run here"
 else
-	warn "xray -test skipped (set CI_TOOLS_DIR to a directory holding xray-<ver>/xray to run it)"
+	out=$(tests/host/ucode tests/run.uc 2>&1); rc=$?
+	summary=$(printf '%s\n' "$out" | tail -1)
+	if [ $rc -eq 0 ]; then pass "tests/run.uc: $summary"; else fail "tests/run.uc: $summary"; printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/      /'; fi
+
+	out=$(bash tests/cli/run.sh 2>&1); rc=$?
+	summary=$(printf '%s\n' "$out" | tail -1)
+	if [ $rc -eq 0 ]; then pass "tests/cli/run.sh: $summary"; else fail "tests/cli/run.sh: $summary"; printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/      /'; fi
+
+	# Real-Xray check only when a cached binary exists; never downloads from here.
+	xray_cache="${CI_TOOLS_DIR:-}"
+	if [ -n "$xray_cache" ] && ls "$xray_cache"/xray-*/xray >/dev/null 2>&1; then
+		out=$(CI_TOOLS_DIR="$xray_cache" bash tests/ci/xray.sh 2>&1); rc=$?
+		summary=$(printf '%s\n' "$out" | tail -1)
+		if [ $rc -eq 0 ]; then pass "tests/ci/xray.sh: $summary"; else fail "tests/ci/xray.sh: $summary"; printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/      /'; fi
+	else
+		warn "xray -test skipped (set CI_TOOLS_DIR to a directory holding xray-<ver>/xray to run it)"
+	fi
 fi
 
 # --- 2. every changed .uc compiles --------------------------------------------
