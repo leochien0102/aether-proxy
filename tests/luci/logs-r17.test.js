@@ -83,6 +83,7 @@ for (const name of ['ss_spec', 'ss_spec_mangle']) {
 // T15.11: current literal failures must match exactly; historical logs remain supported separately.
 const BASE_STEPS = {
 	instance_lock: '获取实例锁',
+	identity: '读取进程身份',
 	lock: '获取锁', config: '读取配置', precheck: '预检', component_version: '组件版本', signal: '处理停止信号',
 	wait_network: '等待网络', render: '生成配置', cleanup: '清理旧状态', publish: '发布配置',
 	hash: '计算配置哈希', bootstrap: '引导节点解析', bootstrap_stop: '停止私有引导 DNS',
@@ -201,7 +202,7 @@ function checkStepTranslations(source) {
 test('T10.60 scenario 4: every literal daemon failure step has a Chinese translation', () => {
 	const source = fs.readFileSync(path.join(ROOT, 'aether-proxy/src/lib/daemon.uc'), 'utf8');
 	checkStepTranslations(source);
-	assert.equal(daemonSteps(source).size, 34, 'current daemon literal failure set has exactly 34 steps');
+	assert.equal(daemonSteps(source).size, 35, 'current daemon literal failure set has exactly 35 steps');
 	assert.deepEqual([...daemonSteps(source)].sort(), Object.keys(CURRENT_STEPS).sort());
 	for (const step of Object.keys(HISTORICAL_STEPS))
 		assert.ok(!daemonSteps(source).has(step), 'historical step is not a current literal failure: ' + step);

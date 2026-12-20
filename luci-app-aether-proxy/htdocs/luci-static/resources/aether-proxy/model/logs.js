@@ -97,6 +97,7 @@ const MODES = {
  * so newer backends remain diagnosable by older pages. */
 const START_STEPS = {
 	instance_lock: _('Acquire instance lock', 'aether-proxy'),
+	identity: _('Read process identity', 'aether-proxy'),
 	lock: _('Acquire lock', 'aether-proxy'),
 	config: _('Read configuration', 'aether-proxy'),
 	precheck: _('Precheck', 'aether-proxy'),

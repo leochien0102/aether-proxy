@@ -9,6 +9,10 @@ msgid "The update did not take effect. The original service is still running nor
 msgstr "更新未生效，原服务仍正常运行，未重启、未回滚，请检查安装结果。"
 
 msgctxt "aether-proxy"
+msgid "Read process identity"
+msgstr "读取进程身份"
+
+msgctxt "aether-proxy"
 msgid "Attaching to the running update job…"
 msgstr "正在附着到运行中的更新作业…"
 
