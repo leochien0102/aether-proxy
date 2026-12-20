@@ -64,8 +64,9 @@
 
 ### 硬依赖闭包与支持窗口
 
-[1.3.4-r5](releases/1.3.4-r5.md) 修正后端异步停止期间的校验误报；上一正式版为 [1.3.4-r4](releases/1.3.4-r4.md)。
-核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗，当前为 **1.3.4 + 1.3.3**；1.3.2 及更早版本为 **manual-only**，不承诺通道直升。
+[1.3.5-r1](releases/1.3.5-r1.md) 限制开关误触，修正旧实例注销（含 `degraded`）后的更新观察、任务终态与启动宽限，以及 TCP 回收 ACK 分窗；上一正式版为 [1.3.4-r5](releases/1.3.4-r5.md)。
+核心依赖契约 `tests/compat/update-contract.json` 按 **`PKG_VERSION` 而非 `PKG_RELEASE`** 建窗，当前为 **1.3.5 + 1.3.4**；1.3.3 及更早版本为 **manual-only**，不承诺通道直升。
+从 1.3.4 升级到 1.3.5-r1 的本次切换仍由设备上已加载的旧更新器负责；新交接逻辑从使用 1.3.5-r1 更新器执行后续升级时生效。若提示 `INSTANCE_UNCONFIRMED` / `INSTANCE_UNCHANGED`，先核对精确安装版本与服务健康状态，不将文件已更新当作实例已切换，也不要反复强制重启或降级。
 页面/RPC 的兼容与包安装的兼容是两件事：T9.39 中旧页面调用新后端成功，
 不代表旧更新器有能力安装新后端的硬依赖。
 
@@ -92,8 +93,9 @@
 
 | 客户端 | 路径 | 必须手工安装/核实的通道依赖 |
 |---|---|---|
+| 1.3.5 | direct | — |
 | 1.3.4 | direct | — |
-| 1.3.3 | direct | — |
+| 1.3.3 | manual-only | — |
 | 1.3.2 | manual-only | — |
 | 1.3.1 | manual-only | — |
 | 1.3.0 | manual-only | — |
@@ -110,7 +112,7 @@
 | 0.6.2 | manual-only | chinadns-ng |
 | 0.3.1 | manual-only | aether-xray, chinadns-ng |
 
-1.3.4、1.3.3 的契约已知包与 1.0.0 相同，都是四个 `UPDATE_PACKAGES` 加 `aether-dns`（前置事务管理，不加入更新页主列表）。1.3.2 及更早版本已滑出窗口，为 **manual-only**。
+1.3.5、1.3.4 的契约已知包与 1.0.0 相同，都是四个 `UPDATE_PACKAGES` 加 `aether-dns`（前置事务管理，不加入更新页主列表）。1.3.3 及更早版本已滑出窗口，为 **manual-only**；保留其已知包快照，不追溯扩大旧客户端能力。
 0.6.3 / 0.7.0 的冻结已知包仍是上述四个 `UPDATE_PACKAGES`。
 0.x 不能跨过迁移步骤直升 1.0.0：先满足手工前置并升级到 0.7.0，再由其前置事务升级到 1.0.0。
 **0.3.1 只认识 `xray-core` 和三个应用/页面包，不认识 `aether-xray`、
