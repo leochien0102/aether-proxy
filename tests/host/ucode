@@ -3,7 +3,9 @@
 # path so that `import ... from 'aetherproxy.<name>'` resolves to
 # aether-proxy/src/lib/<name>.uc (the on-device /usr/share/ucode/aetherproxy/).
 set -eu
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="${BASH_SOURCE[0]%/*}"
+[ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
+HERE="$(cd -- "$HERE" && pwd)"
 PREFIX="$HERE/prefix"
 [ -x "$PREFIX/bin/ucode" ] || { echo "ucode wrapper: run tests/host/bootstrap.sh first" >&2; exit 127; }
 export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -12,6 +14,8 @@ export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ISOLATE="$PREFIX/lib/uci-isolate.so"
 if [ ! -f "$ISOLATE" ] || [ "$HERE/uci-isolate.c" -nt "$ISOLATE" ]; then
 	(
+		# Build tools need a host PATH, but fault-injection children must not inherit it.
+		export PATH=/usr/bin:/bin
 		flock -x 9
 		if [ ! -f "$ISOLATE" ] || [ "$HERE/uci-isolate.c" -nt "$ISOLATE" ]; then
 			build="$(mktemp "$PREFIX/lib/.uci-isolate.XXXXXX")"
@@ -24,8 +28,14 @@ if [ ! -f "$ISOLATE" ] || [ "$HERE/uci-isolate.c" -nt "$ISOLATE" ]; then
 fi
 if [ -n "${TMPDIR:-}" ]; then
 	export AETHER_PROXY_TEST_UCI_DIR="$TMPDIR/uci-delta"
-	mkdir -p "$AETHER_PROXY_TEST_UCI_DIR"
-	export LD_PRELOAD="$ISOLATE${LD_PRELOAD:+:$LD_PRELOAD}"
+	[ -d "$AETHER_PROXY_TEST_UCI_DIR" ] || /bin/mkdir -p -- "$AETHER_PROXY_TEST_UCI_DIR"
+	preloads="${LD_PRELOAD:-}"
+	read -r -a preloads <<< "${preloads//:/ }"
+	preload="$ISOLATE"
+	for library in "${preloads[@]}"; do
+		[ "$library" = "$ISOLATE" ] || preload+=":$library"
+	done
+	export LD_PRELOAD="$preload"
 fi
 # tests/host/modules/aetherproxy is a committed symlink to aether-proxy/src/lib, so the
 # glob below maps `aetherproxy.sys` -> aether-proxy/src/lib/sys.uc (dots become directories).

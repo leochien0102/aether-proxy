@@ -18,6 +18,66 @@ from test_full import FullTests
 
 
 class DaemonPlanTests(unittest.TestCase):
+    def test_host_wrapper_minimal_path_and_preload(self):
+        host = full.ROOT / 'tests/host'
+        subprocess.run([str(host / 'ucode'), '-e', "import * as uci from 'uci';"], check=True)
+        with tempfile.TemporaryDirectory(prefix='host-minimal-') as tmp:
+            base = Path(tmp)
+            worker = '''import json, os, subprocess, sys
+from pathlib import Path
+host = Path(sys.argv[1])
+tmp = Path(os.environ['TMPDIR'])
+bin = tmp / 'bin'
+bin.mkdir()
+# No dirname, mkdir, compiler or flock on the child's PATH.
+(bin / 'bash').symlink_to(sys.argv[2])
+shim = str(host / 'prefix/lib/uci-isolate.so')
+other = str(host / 'prefix/lib/libuci.so')
+script = "print(sprintf('%J', { path: getenv('PATH'), preload: getenv('LD_PRELOAD') }));"
+for inherited in ('', shim, shim + ':' + shim, other + ' ' + shim + ':' + shim):
+    for prebuilt in (True, False):
+        target = tmp if prebuilt else tmp / 'new-parent'
+        if not prebuilt:
+            target.mkdir(exist_ok=True)
+        env = dict(os.environ, PATH=str(bin), TMPDIR=str(target), LD_PRELOAD=inherited)
+        p = subprocess.run([str(host / 'ucode'), '-e', script], env=env,
+                           text=True, capture_output=True, check=True)
+        assert p.stderr == '', p.stderr
+        result = json.loads(p.stdout)
+        assert result['path'] == str(bin), result
+        libraries = result['preload'].replace(':', ' ').split()
+        assert libraries.count(shim) == 1, result
+        assert libraries == ([shim, other] if other in inherited else [shim]), result
+        assert (target / 'uci-delta').is_dir()
+        if not prebuilt:
+            (target / 'uci-delta').rmdir()
+# Exercise a genuinely cold cache without deleting or touching the real cache.
+import shutil
+clone = tmp / 'cold-host'
+(clone / 'prefix/lib').mkdir(parents=True)
+for name in ('bin', 'include', 'rpcd-fixture'):
+    (clone / 'prefix' / name).symlink_to(host / 'prefix' / name)
+(clone / 'modules').symlink_to(host / 'modules')
+for source in (host / 'prefix/lib').iterdir():
+    if source.name != 'uci-isolate.so':
+        (clone / 'prefix/lib' / source.name).symlink_to(source)
+for name in ('ucode', 'uci-isolate.c'):
+    shutil.copy2(host / name, clone / name)
+env = dict(os.environ, PATH=str(bin), LD_PRELOAD='')
+p = subprocess.run([str(clone / 'ucode'), '-e', script], env=env,
+                   text=True, capture_output=True, check=True)
+assert p.stderr == '', p.stderr
+result = json.loads(p.stdout)
+assert result['path'] == str(bin), result
+assert result['preload'] == str(clone / 'prefix/lib/uci-isolate.so'), result
+'''
+            import shutil
+            env = dict(os.environ, AETHER_PROXY_TEST_UCI_ISOLATE=str(host / 'prefix/lib/uci-isolate.so'))
+            with (base / 'worker.log').open('wb') as log:
+                with full.Process([sys.executable, '-B', '-c', worker, str(host), shutil.which('bash')],
+                                  timeout=15, env=env, stdout=log, stderr=log) as owned:
+                    self.assertEqual(owned.wait(), 0, (base / 'worker.log').read_text())
+
     def test_uci_defaults_are_task_private(self):
         with tempfile.TemporaryDirectory(prefix='uci-check-') as tmp:
             base = Path(tmp)
