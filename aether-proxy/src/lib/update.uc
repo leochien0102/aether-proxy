@@ -77,6 +77,18 @@ function proxy_running(ctx) {
 	return false;
 }
 
+function loopback_url(url) {
+	// Match the entire authority, never userinfo, DNS suffixes or path lookalikes.
+	let parts = match(url, /^https?:\/\/(localhost|127\.[0-9]+\.[0-9]+\.[0-9]+|\[::1\])(:([0-9]+))?([\/?#]|$)/i);
+	if (parts == null || (parts[3] != null && (+parts[3] < 1 || +parts[3] > 65535)))
+		return false;
+	if (substr(parts[1], 0, 4) == '127.')
+		for (let octet in split(parts[1], '.'))
+			if (+octet > 255 || (length(octet) > 1 && substr(octet, 0, 1) == '0'))
+				return false;
+	return true;
+}
+
 function curl(ctx, url, output, max_size, via_proxy) {
 	let bin = 'curl';
 	// GitHub release downloads answer 302 to a storage host; without --location curl saves the
@@ -85,7 +97,9 @@ function curl(ctx, url, output, max_size, via_proxy) {
 	let argv = [ bin, '--fail', '--silent', '--show-error', '--location', '--max-redirs', '5',
 		'--proto', '=http,https', '--proto-redir', '=http,https',
 		'--max-time', `${C.UPDATE_DOWNLOAD_MAX_SECS}`, '--max-filesize', `${max_size}` ];
-	if (via_proxy)
+	if (loopback_url(url))
+		push(argv, '-x', '');
+	else if (via_proxy)
 		push(argv, '-x', `http://${C.HTTP_LISTEN}:${C.HTTP_PORT}`);
 	push(argv, '-o', output, '--', url);
 	let result = run(argv, { timeout: C.UPDATE_COMMAND_TIMEOUT_SECS, quiet: true });
@@ -122,12 +136,12 @@ function asset_verifiable(asset) {
 		&& type(asset.sha256) == 'string' && match(asset.sha256, /^[0-9a-fA-F]{64}$/) != null;
 }
 
-function fetch_file(ctx, url, path, max_size, proxied_first) {
+function fetch_file(ctx, url, path, max_size, proxied_first, single_route) {
 	if (!sys.mkdir_p(ctx.download_dir))
 		return false;
 	if (unlink_file(path) == null)
 		return false;
-	let routes = proxied_first ? [ true, false ] : [ false ];
+	let routes = proxied_first && !loopback_url(url) ? (single_route ? [ true ] : [ true, false ]) : [ false ];
 	for (let via_proxy in routes) {
 		let result = curl(ctx, url, path, max_size, via_proxy);
 		if (result.code == 0) {
@@ -601,9 +615,11 @@ export function download_asset(opts, base, asset, name) {
 	let proxied = proxy_running(ctx);
 	let bases = type(base) == 'array' ? base : [ base ];
 	for (let channel in bases) {
-		let routes = proxied ? [ true, false ] : [ false ];
+		let url = channel_url(channel, remote);
+		let routes = proxied && !loopback_url(url) ? [ true, false ] : [ false ];
 		for (let via_proxy in routes) {
-			if (!fetch_file(ctx, channel_url(channel, remote), temp, asset.size, via_proxy))
+			// This layer owns fallback so a bad hash also retries direct, without nested retries.
+			if (!fetch_file(ctx, url, temp, asset.size, via_proxy, true))
 				continue;
 			let stat = fs.stat(temp), hash = file_sha256(temp);
 			if (stat != null && stat.size == asset.size && hash == lc(asset.sha256)) {

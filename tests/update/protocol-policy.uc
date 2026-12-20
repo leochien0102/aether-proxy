@@ -29,7 +29,7 @@ let dependencies = [ 'C', 'fs', 'sys', 'log', 'run', 'read_object', 'proxy_runni
 
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { '
 	+ 'let fs_error = sys.fs_err, system_path = sys.system_path;\n'
-	+ helper('curl', 'load_channel_urls')
+	+ helper('loopback_url', 'load_channel_urls')
 	+ exported_helper('download_asset', 'fetch_manifest')
 	+ '\nreturn { curl, fetch_file, download_manifest, download_asset }; })')();
 
@@ -49,7 +49,7 @@ function has_pair(argv, flag, value) {
 	return -1;
 }
 
-function check_curl_argv(label, argv, expected_url, expected_out, expected_max, via_proxy) {
+function check_curl_argv(label, argv, expected_url, expected_out, expected_max, via_proxy, loopback) {
 	let n = length(argv);
 	if (argv[0] != 'curl') {
 		fail(`${label}: expected argv[0]='curl', got '${argv[0]}'`);
@@ -86,8 +86,12 @@ function check_curl_argv(label, argv, expected_url, expected_out, expected_max, 
 		fail(`${label}: expected -x http://${C.HTTP_LISTEN}:${C.HTTP_PORT}`);
 		return false;
 	}
-	if (!via_proxy && index(argv, '-x') >= 0) {
-		fail(`${label}: unexpected -x on direct route`);
+	if (loopback ? has_pair(argv, '-x', '') < 0 : (!via_proxy && index(argv, '-x') >= 0)) {
+		fail(`${label}: unexpected direct route proxy policy`);
+		return false;
+	}
+	if (index(argv, '--noproxy') >= 0) {
+		fail(`${label}: unexpected environment no_proxy override`);
 		return false;
 	}
 	if (n < 4 || argv[n - 4] != '-o' || argv[n - 3] != expected_out || argv[n - 2] != '--' || argv[n - 1] != expected_url) {
@@ -101,7 +105,7 @@ function check_curl_argv(label, argv, expected_url, expected_out, expected_max, 
 	return true;
 }
 
-function run_scenario(name, proxied) {
+function run_scenario(name, proxied, loopback, bad_proxy_hash) {
 	let folder = `${directory}/proto-${name}`;
 	let dl_dir = `${folder}/tmp/aether-proxy-dl`;
 	if (!sys.mkdir_p(dl_dir))
@@ -114,7 +118,7 @@ function run_scenario(name, proxied) {
 	let fake_run = (argv, opts) => {
 		push(calls, argv);
 		if (argv[0] == 'curl') {
-			if (index(argv, '-x') >= 0)
+			if (!bad_proxy_hash && has_pair(argv, '-x', `http://${C.HTTP_LISTEN}:${C.HTTP_PORT}`) >= 0)
 				return { code: 7, stdout: '', stderr: 'proxy connect refused' };
 			let o_idx = index(argv, '-o');
 			if (o_idx >= 0 && o_idx + 1 < length(argv))
@@ -134,19 +138,23 @@ function run_scenario(name, proxied) {
 		() => ({ schema: 2 }),
 		() => proxied,
 		() => 10000000,
-		() => fake_sha
+		() => bad_proxy_hash && has_pair(calls[length(calls) - 1], '-x', `http://${C.HTTP_LISTEN}:${C.HTTP_PORT}`) >= 0 ? 'bad hash' : fake_sha
 	);
 
 	// 1. Manifest + signature via download_manifest()
 	let ctx = { root: folder, bin_dir: null, run_dir: folder, tmp_dir: `${folder}/tmp`, download_dir: dl_dir, keys_dir: `${folder}/keys` };
-	let base = 'https://releases.example.test/channel';
+	let base = loopback ? 'https://LOCALHOST:443/channel' : 'https://releases.example.test/channel';
+	let proxy_route = proxied && !loopback;
 	let mres = mod.download_manifest(ctx, base, proxied, 0);
 	if (mres.manifest?.schema != 2) {
 		fail(`T16.77 ${name} manifest download failed`);
 		return;
 	}
 	let curl_calls = filter(calls, a => a[0] == 'curl');
-	let expected_manifest_calls = proxied ? [
+	let expected_manifest_calls = proxy_route ? bad_proxy_hash ? [
+		[ `${base}/manifest.json`, `${dl_dir}/manifest-0.json`, true ],
+		[ `${base}/manifest.json.sig`, `${dl_dir}/manifest-0.json.sig`, true ]
+	] : [
 		[ `${base}/manifest.json`, `${dl_dir}/manifest-0.json`, true ],
 		[ `${base}/manifest.json`, `${dl_dir}/manifest-0.json`, false ],
 		[ `${base}/manifest.json.sig`, `${dl_dir}/manifest-0.json.sig`, true ],
@@ -162,7 +170,7 @@ function run_scenario(name, proxied) {
 	let ok = true;
 	for (let i = 0; i < length(expected_manifest_calls); i++) {
 		let spec = expected_manifest_calls[i];
-		if (!check_curl_argv(`T16.77 ${name} manifest[${i}]`, curl_calls[i], spec[0], spec[1], C.UPDATE_MANIFEST_MAX, spec[2]))
+		if (!check_curl_argv(`T16.77 ${name} manifest[${i}]`, curl_calls[i], spec[0], spec[1], C.UPDATE_MANIFEST_MAX, spec[2], loopback))
 			ok = false;
 	}
 	if (ok)
@@ -179,7 +187,7 @@ function run_scenario(name, proxied) {
 	curl_calls = filter(calls, a => a[0] == 'curl');
 	let expected_temp = `${dl_dir}/${asset.url}.part`;
 	let expected_url = `${base}/${asset.url}`;
-	let expected_asset_calls = proxied ? [
+	let expected_asset_calls = proxy_route ? [
 		[ expected_url, expected_temp, true ],
 		[ expected_url, expected_temp, false ]
 	] : [
@@ -192,7 +200,7 @@ function run_scenario(name, proxied) {
 	ok = true;
 	for (let i = 0; i < length(expected_asset_calls); i++) {
 		let spec = expected_asset_calls[i];
-		if (!check_curl_argv(`T16.77 ${name} asset[${i}]`, curl_calls[i], spec[0], spec[1], asset.size, spec[2]))
+		if (!check_curl_argv(`T16.77 ${name} asset[${i}]`, curl_calls[i], spec[0], spec[1], asset.size, spec[2], loopback))
 			ok = false;
 	}
 	if (ok)
@@ -201,6 +209,41 @@ function run_scenario(name, proxied) {
 
 run_scenario('direct', false);
 run_scenario('proxy-fallback', true);
+run_scenario('loopback-proxy-online', true, true);
+run_scenario('proxy-bad-hash', true, false, true);
+
+// Exercise failures with the proxy online, not merely successful direct downloads.
+for (let base in [ 'http://localhost', 'https://127.1.2.3:443', 'http://[::1]', 'https://releases.example.test' ]) {
+	let local = base != 'https://releases.example.test';
+	let calls = [];
+	let folder = `${directory}/proto-failures`;
+	let ctx = { download_dir: `${folder}/tmp/aether-proxy-dl` };
+	let mod = factory(C, fs, sys, { event: () => {} }, (argv) => {
+		push(calls, argv);
+		return { code: 7, stdout: '', stderr: 'injected failure' };
+	}, () => null, () => true, () => 10000000, () => null);
+	let asset = { url: 'asset.bin', size: 1, sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' };
+	for (let operation in [ 'manifest', 'signature', 'asset' ]) {
+		calls = [];
+		let result = operation == 'asset'
+			? mod.download_asset({ sys_root: folder }, base, asset, asset.url).ok
+			: mod.fetch_file(ctx, `${base}/${operation}`, `${ctx.download_dir}/${operation}`, 100, true);
+		let expected = local ? 1 : 2;
+		let ok = !result && length(calls) == expected;
+		for (let i = 0; i < length(calls); i++) {
+			let via_proxy = !local && i == 0;
+			if (!check_curl_argv(`${base} ${operation}[${i}]`, calls[i],
+				`${base}/${operation == 'asset' ? asset.url : operation}`,
+				`${ctx.download_dir}/${operation == 'asset' ? asset.url + '.part' : operation}`,
+				operation == 'asset' ? asset.size : 100, via_proxy, local))
+				ok = false;
+		}
+		if (ok)
+			pass(`T16.181 ${base} ${operation} failure routes (${expected})`);
+		else
+			fail(`T16.181 ${base} ${operation} failure routes: ${length(calls)}`);
+	}
+}
 
 if (failures > 0)
 	die(`T16.77 protocol policy regressions failed: ${failures}`);
