@@ -32,7 +32,7 @@ def check(name, condition):
     print('PASS  T10.4 components: ' + name, flush=True)
 
 
-with tempfile.TemporaryDirectory(prefix='.components-', dir=ROOT / 'tests/cli') as temp:
+with tempfile.TemporaryDirectory(prefix='.components-') as temp:
     base = Path(temp)
     binaries = base / 'bin'
     config = base / 'config'

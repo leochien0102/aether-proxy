@@ -323,6 +323,6 @@ def main(tmp):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.run-', dir=HERE) as directory:
+    with tempfile.TemporaryDirectory(prefix='.run-') as directory:
         main(pathlib.Path(directory))
     print(f'xray-ready: {passed} passed, 0 failed')

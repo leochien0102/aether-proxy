@@ -164,7 +164,7 @@ function exercise(kind, dir) {
 }
 
 export function run(c) {
-	let dir = command([ 'mktemp', '-d', ROOT + '/tests/unit/.T9.24.XXXXXX' ]);
+	let dir = command([ 'mktemp', '-d', (getenv('TMPDIR') ?? '/tmp') + '/.T9.24.XXXXXX' ]);
 	try {
 		exercise(c.kind, dir);
 	}

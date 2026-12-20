@@ -19,7 +19,7 @@ def check(name, condition):
     print('PASS  T10.73 ' + name, flush=True)
 
 
-with tempfile.TemporaryDirectory(prefix='.aether-xray-', dir=ROOT / 'tests/cli') as temp:
+with tempfile.TemporaryDirectory(prefix='.aether-xray-') as temp:
     for mode in ('preferred-new', 'preferred-old', 'fallback', 'explicit'):
         f = gate.Fixture(Path(temp), mode, 'xray', '26.3.26')
         preferred = f.bin / 'aether-xray'

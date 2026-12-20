@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 UC = ROOT / 'tests/host/ucode'
 SOURCE = ROOT / 'aether-proxy/src/lib/job.uc'
 
-with tempfile.TemporaryDirectory(prefix='terminal-', dir=ROOT / 'tests/job') as tmp:
+with tempfile.TemporaryDirectory(prefix='terminal-') as tmp:
     t = Path(tmp)
     modules = t / 'modules/aetherproxy'
     modules.mkdir(parents=True)

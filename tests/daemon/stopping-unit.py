@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-with tempfile.TemporaryDirectory(prefix='.stopping-unit-', dir=ROOT / 'tests/daemon') as temp:
+with tempfile.TemporaryDirectory(prefix='.stopping-unit-') as temp:
 	base = Path(temp)
 	modules = base / 'modules/aetherproxy'
 	shutil.copytree(ROOT / 'aether-proxy/src/lib', modules)

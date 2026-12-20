@@ -34,7 +34,7 @@ def fail_writes():
     resource.setrlimit(resource.RLIMIT_FSIZE, (1, 1))
 
 
-with tempfile.TemporaryDirectory(prefix='.log-truncate-', dir=ROOT / 'tests/cli') as temp:
+with tempfile.TemporaryDirectory(prefix='.log-truncate-') as temp:
     directory = Path(temp)
     now = datetime.datetime.now().replace(microsecond=0)
     since = int(now.timestamp())

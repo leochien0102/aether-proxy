@@ -431,7 +431,7 @@ def reload_failure_restores_ready(base):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.lifecycle-', dir=HERE) as directory, socket.socket() as listener:
+    with tempfile.TemporaryDirectory(prefix='.lifecycle-') as directory, socket.socket() as listener:
         # Keep both refresh candidates reachable for the real TCP preflight.
         listener.bind(('127.0.0.1', 0))
         listener.listen()

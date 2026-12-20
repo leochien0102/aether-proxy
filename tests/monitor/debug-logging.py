@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.debug-', dir=ROOT / 'tests/monitor') as temp:
+	with tempfile.TemporaryDirectory(prefix='.debug-') as temp:
 		base = Path(temp)
 		modules = base / 'aetherproxy'
 		shutil.copytree(ROOT / 'aether-proxy/src/lib', modules)

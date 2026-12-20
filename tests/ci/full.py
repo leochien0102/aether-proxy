@@ -174,8 +174,10 @@ def run(root, out, jobs, plan=None, env=None, validate=True, timeout=3600):
                 finish(item, 2, began)
                 return False
         task_env = env
+        if plan is None and item['name'] != 'bootstrap':
+            task_env = dict(env, AETHER_PROXY_TEST_UCI_ISOLATE=str(root / 'tests/host/prefix/lib/uci-isolate.so'))
         if item['name'].startswith('daemon-'):
-            task_env = dict(env,
+            task_env = dict(task_env,
                             AETHER_PROXY_TEST_LOGFILTER=str(root / 'aether-proxy/files/aether-proxy-logfilter.awk'),
                             AETHER_PROXY_TEST_RAW_LOG_COLLECTOR=str(root / 'aether-proxy/files/aether-proxy-rawlog.sh'))
         owned = stack.enter_context(Process(item['argv'], timeout=timeout, cwd=root,

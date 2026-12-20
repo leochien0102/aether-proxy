@@ -203,10 +203,10 @@ exec "$(dirname "$0")/resolveip-original" "$@"
 
 
 if __name__ == '__main__':
-	with tempfile.TemporaryDirectory(prefix='.applied-', dir=ROOT / 'tests/monitor') as temp:
+	with tempfile.TemporaryDirectory(prefix='.applied-') as temp:
 		base = Path(temp)
 		root, binaries, env = prepare(base)
 		subprocess.run([str(ROOT / 'tests/host/ucode'), str(ROOT / 'tests/monitor/applied-context.uc'),
 			'--', str(base)], env=env, check=True)
-	with tempfile.TemporaryDirectory(prefix='.applied-start-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.applied-start-') as temp:
 		startup_test(Path(temp))

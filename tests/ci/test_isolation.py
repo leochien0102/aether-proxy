@@ -57,7 +57,7 @@ def tree_fixture(marker, finish):
 
 class IsolationTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='isolation-check-', dir='/tmp')
+        self.tmp = tempfile.TemporaryDirectory(prefix='isolation-check-')
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
 

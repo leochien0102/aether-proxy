@@ -16,7 +16,7 @@ def check(name, ok):
     print('PASS  T10.70 daemon ' + name, flush=True)
 
 
-with tempfile.TemporaryDirectory(prefix='.recovery-', dir=ROOT / 'tests/daemon') as temp:
+with tempfile.TemporaryDirectory(prefix='.recovery-') as temp:
     for valid_backup in (True, False):
         f = fixture.Fixture(Path(temp), str(valid_backup), 'xray', '26.3.27')
         config = f.root / 'etc/config/aetherproxy'

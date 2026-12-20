@@ -7,6 +7,26 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="$HERE/prefix"
 [ -x "$PREFIX/bin/ucode" ] || { echo "ucode wrapper: run tests/host/bootstrap.sh first" >&2; exit 127; }
 export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Keep both default delta reads and saves private, including read-only cursors.
+# Build against the pinned host ABI; publish atomically for concurrent first use.
+ISOLATE="$PREFIX/lib/uci-isolate.so"
+if [ ! -f "$ISOLATE" ] || [ "$HERE/uci-isolate.c" -nt "$ISOLATE" ]; then
+	(
+		flock -x 9
+		if [ ! -f "$ISOLATE" ] || [ "$HERE/uci-isolate.c" -nt "$ISOLATE" ]; then
+			build="$(mktemp "$PREFIX/lib/.uci-isolate.XXXXXX")"
+			trap 'rm -f "$build"' EXIT
+			cc -O2 -Wall -Wextra -Werror -fPIC -shared -I"$PREFIX/include" -L"$PREFIX/lib" \
+				"$HERE/uci-isolate.c" -luci -ldl -o "$build"
+			mv "$build" "$ISOLATE"
+		fi
+	) 9>"$PREFIX/.uci-isolate.lock"
+fi
+if [ -n "${TMPDIR:-}" ]; then
+	export AETHER_PROXY_TEST_UCI_DIR="$TMPDIR/uci-delta"
+	mkdir -p "$AETHER_PROXY_TEST_UCI_DIR"
+	export LD_PRELOAD="$ISOLATE${LD_PRELOAD:+:$LD_PRELOAD}"
+fi
 # tests/host/modules/aetherproxy is a committed symlink to aether-proxy/src/lib, so the
 # glob below maps `aetherproxy.sys` -> aether-proxy/src/lib/sys.uc (dots become directories).
 # Explicit fixture modules (e.g. the daemon's log capture) precede host fallbacks.

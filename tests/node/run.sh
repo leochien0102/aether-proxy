@@ -13,7 +13,7 @@ UCODE="$ROOT/tests/host/ucode"
 ENTRY="$ROOT/aether-proxy/src/aether-proxy"
 JGET="$ROOT/tests/cli/jget.uc"
 
-T="$(mktemp -d "$ROOT/tests/node/tmp.XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/node.XXXXXX")"
 pass=0
 fail=0
 R=''

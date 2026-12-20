@@ -321,9 +321,9 @@ def test_startup_failure(base, kind):
 
 if __name__ == '__main__':
 	for test in (test_overwrite, test_missing, test_startup):
-		with tempfile.TemporaryDirectory(prefix='.frozen-', dir=ROOT / 'tests/monitor') as temp:
+		with tempfile.TemporaryDirectory(prefix='.frozen-') as temp:
 			test(Path(temp))
 	for kind in ('read', 'render', 'validation', 'action'):
-		with tempfile.TemporaryDirectory(prefix='.frozen-fail-', dir=ROOT / 'tests/daemon') as temp:
+		with tempfile.TemporaryDirectory(prefix='.frozen-fail-') as temp:
 			test_startup_failure(Path(temp), kind)
 	print(f'frozen-paths: {PASS} passed, 0 failed', flush=True)

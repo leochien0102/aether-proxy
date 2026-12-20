@@ -27,7 +27,7 @@ OLD_INIT = '''    def __init__(self, ip='192.0.2.17', negative=False, silent=Fal
 
 
 def control(name, source, case, expected):
-    with tempfile.TemporaryDirectory(prefix='.ports-control-', dir=HERE) as directory:
+    with tempfile.TemporaryDirectory(prefix='.ports-control-') as directory:
         root = Path(directory)
         target = root / 'tests/bootstrap-startup'
         target.mkdir(parents=True)

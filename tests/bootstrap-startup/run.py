@@ -826,5 +826,5 @@ def main(base):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.runtime-', dir=HERE) as directory:
+    with tempfile.TemporaryDirectory(prefix='.runtime-') as directory:
         main(Path(directory))

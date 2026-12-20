@@ -40,7 +40,7 @@ def chain(text, name):
 	return text.split('\tchain ' + name + ' {\n', 1)[1].split('\t}\n', 1)[0]
 
 
-with tempfile.TemporaryDirectory(prefix='.degrade-', dir=ROOT / 'tests/monitor') as temp:
+with tempfile.TemporaryDirectory(prefix='.degrade-') as temp:
 	base = Path(temp)
 	binaries = base / 'bin'
 	shutil.copytree(ROOT / 'tests/stubs/daemon-bin', binaries)

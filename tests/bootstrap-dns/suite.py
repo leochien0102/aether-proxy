@@ -525,6 +525,6 @@ def run(directory):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.runtime-', dir=ROOT / 'tests/bootstrap-dns') as temp:
+    with tempfile.TemporaryDirectory(prefix='.runtime-') as temp:
         run(Path(temp))
     print('PASS  T15.4 selected integration scenarios complete', flush=True)

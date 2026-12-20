@@ -252,7 +252,7 @@ def main():
     parser.add_argument('--source', type=Path, default=ROOT)
     parser.add_argument('--race-only', action='store_true')
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='.usage-lock-', dir=ROOT / 'tests/monitor') as temp:
+    with tempfile.TemporaryDirectory(prefix='.usage-lock-') as temp:
         suite = Suite(Path(temp), args.source.resolve())
         try:
             for point in ('after-read', 'before-write'):

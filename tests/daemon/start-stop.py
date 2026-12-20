@@ -36,7 +36,7 @@ def wait_for(predicate, child=None, timeout=12):
 	raise AssertionError('timed out waiting for lifecycle transition')
 
 
-with tempfile.TemporaryDirectory(prefix='.start-stop-', dir=ROOT / 'tests/daemon') as temp:
+with tempfile.TemporaryDirectory(prefix='.start-stop-') as temp:
 	base = Path(temp)
 	binaries = base / 'bin'
 	shutil.copytree(ROOT / 'tests/stubs/daemon-bin', binaries)

@@ -558,7 +558,7 @@ def scenario_single_requests_normal(base, binaries):
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.pending-requests-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.pending-requests-') as temp:
 		base = Path(temp)
 		binaries = base / 'bin'
 		build_stubs(binaries)

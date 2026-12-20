@@ -412,6 +412,6 @@ def main(tmp):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.passive-', dir=HERE) as directory:
+    with tempfile.TemporaryDirectory(prefix='.passive-') as directory:
         main(Path(directory))
     print(f'passive readiness: {passed} passed, 0 failed')

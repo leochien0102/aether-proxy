@@ -494,7 +494,7 @@ exec "$(dirname "$0")/ip-original" "$@"
 
 def main():
 	boot_only = '--boot-only' in sys.argv
-	with tempfile.TemporaryDirectory(prefix='.engine-upstream-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.engine-upstream-') as temp:
 		base = Path(temp)
 		if not boot_only:
 			scenario_aether_dns_tls_cold(base)

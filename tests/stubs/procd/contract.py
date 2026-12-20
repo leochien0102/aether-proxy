@@ -31,7 +31,7 @@ def check(name, condition, detail=''):
 class Case:
     def __init__(self, mode='stop', fault='none', cleanup=0, enabled=1,
                  running=1, intent=False, signals=False, start_rc=0):
-        self.tmp = tempfile.TemporaryDirectory(prefix='.contract-', dir=HERE)
+        self.tmp = tempfile.TemporaryDirectory(prefix='.contract-')
         self.path = Path(self.tmp.name)
         run = self.path / 'run'
         run.mkdir()

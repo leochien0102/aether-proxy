@@ -16,7 +16,7 @@ ENTRY="$ROOT/aether-proxy/src/aether-proxy"
 DRIVER="$ROOT/tests/probe/driver.uc"
 JGET="$ROOT/tests/cli/jget.uc"
 
-T="$(mktemp -d "$ROOT/tests/probe/tmp.XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/probe.XXXXXX")"
 PID_OPEN=''
 PID_CLOSED=''
 

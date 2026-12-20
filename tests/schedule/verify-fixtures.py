@@ -60,7 +60,7 @@ def observe_sleep(tree, done):
 
 def run(name, text, alias=False):
     control = name not in ('fixed', 'restored-compat')
-    context = (tempfile.TemporaryDirectory(prefix='.t15.8-', dir=ROOT / 'tests/schedule')
+    context = (tempfile.TemporaryDirectory(prefix='.t15.8-')
                if control else nullcontext(ROOT))
     with context as directory:
         tree = Path(directory)

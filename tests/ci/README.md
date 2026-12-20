@@ -32,6 +32,38 @@ python3 -B tests/ci/test_daemon_plan.py
 临时 fixture，子进程归属清理不按进程名杀 sibling；未缩短生产周期或断言等待。
 完整串行、并行的墙钟与等价验收仍须由主控在同一提交上实际执行。
 
+### UCI 与临时夹具隔离
+
+libuci 默认 savedir 和 delta 搜索路径是 `/tmp/.uci`，默认覆盖配置路径是
+`/var/run/uci`，都不会随 confdir 或 TMPDIR 改变。指定 `cursor(confdir, savedir)`
+也只是追加 delta 搜索路径，不会移除默认 `/tmp/.uci`。配置读取者和写入者因此
+必须一起隔离；不能仅串行化 node 或只给显式 `save()` 换目录。
+
+测试 host 的 `uci-isolate.c` 拦截原生 context 创建，移除初始共享 delta 路径，
+将默认 savedir/read-path 设置为任务 TMPDIR 下 `uci-delta`，禁用默认 conf2dir。
+显式传入的 savedir/conf2dir 仍由原生模块按原语义处理。host wrapper 首次使用
+时在 flock 内针对固定 host ABI 编译并原子发布缓存；bootstrap 已调用 wrapper。
+full 在 bootstrap 后通过 isolation supervisor 为**所有任务**启用同一隔离，
+涵盖 node 等故障注入套件直接启动 `prefix/bin/ucode` 的路径。host wrapper
+在有 TMPDIR 时也启用隔离，仍 exec 原生进程，不改变 PID/信号语义；没有
+TMPDIR 的旧独立调用保持原行为，若需隔离请使用 isolation.py run 入口。
+不修改或删除宿主 `/tmp/.uci`、`/var/run/uci`，不清扫用户文件。
+
+Python TemporaryDirectory 和 Bash mktemp 创建的测试夹具不再指定仓内目录，
+遵循任务 TMPDIR。失败/中断时即使测试自己的 finally/trap 没有运行，supervisor
+仍先回收归属后代，再移除自己的整棵 TMPDIR。快测检查创建点，并用真实原生
+UCI writer/reader 确定性重叠验证无跨任务 delta，检查显式 savedir 保留、默认
+路径结构和中断遗留 engine/sub 夹具回收。
+
+另有一次性真实重叠回归（不是 full 中的新重复任务，不重试）：
+
+```sh
+python3 -B tests/ci/check_daemon_interference.py
+```
+
+同时执行原 pending-requests、node、sub、engine-upstream-compat 和 unit，原断言
+与等待不变；输出逐项退出码、耗时和实际计数，失败时回收仍在运行的任务。
+
 全生命周期仅持一次 canonical-tree 锁；同树第二次调用拒绝。
 要求起始及终态 `git status --porcelain` 干净，HEAD 不变；不替用户 reset、
 删除或还原非测试产物。INT/TERM 分别退出 130/143，先清理归属进程和 TMPDIR，

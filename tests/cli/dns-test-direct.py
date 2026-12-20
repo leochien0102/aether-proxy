@@ -426,6 +426,6 @@ if (!cursor.load('aetherproxy') || !cursor.set('aetherproxy', 'dns', 'dns_probe_
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.dns-test-', dir=ROOT / 'tests/cli') as temporary:
+    with tempfile.TemporaryDirectory(prefix='.dns-test-') as temporary:
         run_suite(Path(temporary))
     print('PASS  T9.28 DNS socket and CLI integration scenarios complete', flush=True)

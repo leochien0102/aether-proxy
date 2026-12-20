@@ -75,7 +75,7 @@ check('module table exactly covers USAGE except inline version',
 check('module names match fixed command paths',
       all(module == 'aetherproxy.cmd.' + name for name, module in entries))
 
-with tempfile.TemporaryDirectory(prefix='.lazy-', dir=ROOT / 'tests/cli') as temp:
+with tempfile.TemporaryDirectory(prefix='.lazy-') as temp:
     base = Path(temp)
     copied = base / 'modules/aetherproxy'
     shutil.copytree(LIB, copied)

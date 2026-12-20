@@ -22,7 +22,7 @@ def check(name, ok):
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.missing-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.missing-') as temp:
 		for index, (missing, policy) in enumerate([
 			(['xray'], 'default'), (['chinadns-ng'], 'default'),
 			(['xray', 'chinadns-ng'], 'default'), ([], 'default'),

@@ -53,7 +53,7 @@ def hold_lock(path, duration='forever'):
 			child.wait(timeout=5)
 
 
-with tempfile.TemporaryDirectory(prefix='.cleanup-wait-', dir=ROOT / 'tests/cli') as temp:
+with tempfile.TemporaryDirectory(prefix='.cleanup-wait-') as temp:
 	base = Path(temp)
 	root = base / 'sysroot'
 	run = root / 'var/run/aether-proxy'

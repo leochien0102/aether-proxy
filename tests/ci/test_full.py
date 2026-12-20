@@ -37,7 +37,7 @@ sys.exit(int(rc))
 
 class FullTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='full-check-', dir='/tmp')
+        self.tmp = tempfile.TemporaryDirectory(prefix='full-check-')
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.root = self.base / 'repo'

@@ -27,7 +27,7 @@ def execute(script, env, label):
     print('PASS  T9.46 negative ' + label + ': ' + EXPECTED, flush=True)
 
 
-with tempfile.TemporaryDirectory(prefix='.runtime-t946-', dir=HERE) as temporary:
+with tempfile.TemporaryDirectory(prefix='.runtime-t946-') as temporary:
     base = Path(temporary)
     # Restore only the old second read after a successful state predicate. The
     # consumer pause deterministically makes that old read observe stopped.

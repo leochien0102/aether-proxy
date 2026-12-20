@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Fast flat-daemon manifest, slot-budget and equivalence regressions."""
+import ast
 import copy
+import os
+import subprocess
+import tempfile
+import time
 from pathlib import Path
 import sys
 import unittest
@@ -13,6 +18,168 @@ from test_full import FullTests
 
 
 class DaemonPlanTests(unittest.TestCase):
+    def test_uci_defaults_are_task_private(self):
+        with tempfile.TemporaryDirectory(prefix='uci-check-') as tmp:
+            base = Path(tmp)
+            conf = base / 'config'
+            conf.mkdir()
+            (conf / 'aetherproxy').write_text("config main 'main'\n option mode 'gfw'\n")
+            host = full.ROOT / 'tests/host'
+            wrapper = host / 'ucode'
+            script = "import * as uci from 'uci'; let c=uci.cursor(ARGV[0]); print(c.get('aetherproxy','main','mode'));"
+            def call(directory, code):
+                directory.mkdir(exist_ok=True)
+                return subprocess.run([str(wrapper), '-e', code, '--', str(conf)],
+                                      env=dict(os.environ, TMPDIR=str(directory)),
+                                      text=True, capture_output=True, check=True).stdout
+            writer, reader = base / 'writer', base / 'reader'
+            self.assertEqual(call(writer, script), 'gfw')
+            # Assert the native default paths before any save, without touching /tmp/.uci.
+            source = base / 'paths.c'
+            source.write_text('''#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <uci.h>
+int main(void) {
+ struct uci_context *c=uci_alloc_context();
+ assert(c && !strcmp(c->savedir, getenv("AETHER_PROXY_TEST_UCI_DIR")));
+ assert(c->conf2dir == NULL);
+ struct uci_element *e;
+ int count=0;
+ uci_foreach_element(&c->delta_path, e) {
+  assert(!strcmp(e->name, c->savedir)); count++;
+ }
+ assert(count==1); uci_free_context(c); return 0;
+}
+''')
+            binary = base / 'paths'
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I' + str(host / 'prefix/include'),
+                            '-L' + str(host / 'prefix/lib'), str(source), '-luci', '-lubox', '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True, env=dict(os.environ,
+                LD_LIBRARY_PATH=str(host / 'prefix/lib'), LD_PRELOAD=str(host / 'prefix/lib/uci-isolate.so'),
+                AETHER_PROXY_TEST_UCI_DIR=str(writer / 'uci-delta')))
+            save = "import * as uci from 'uci'; let c=uci.cursor(ARGV[0]); if (!c.set('aetherproxy','main','mode','global') || !c.save('aetherproxy')) exit(1);"
+            call(writer, save)
+            delta = writer / 'uci-delta/aetherproxy'
+            self.assertIn('global', delta.read_text())
+            self.assertEqual(call(writer, script), 'global')
+            self.assertEqual(call(reader, script), 'gfw')
+            explicit = conf / 'session'
+            explicit.mkdir()
+            explicit_save = save.replace('uci.cursor(ARGV[0])', "uci.cursor(ARGV[0], ARGV[0] + '/session')")
+            call(writer, explicit_save.replace("'global'", "'bypass_cn'"))
+            self.assertIn('bypass_cn', (explicit / 'aetherproxy').read_text())
+            self.assertIn('global', delta.read_text())
+            self.assertEqual(call(reader, script), 'gfw')
+
+    def test_uci_owned_siblings_and_interrupted_cleanup(self):
+        host = full.ROOT / 'tests/host'
+        # Bootstrap the same interposer used by the real full-gate tasks.
+        with tempfile.TemporaryDirectory(prefix='uci-owned-') as tmp:
+            base = Path(tmp)
+            conf = base / 'config'
+            conf.mkdir()
+            original = "config main 'main'\n option mode 'gfw'\n"
+            (conf / 'aetherproxy').write_text(original)
+            subprocess.run([str(host / 'ucode'), '-e', "import * as uci from 'uci';"], check=True)
+            worker = '''import os, subprocess, sys, tempfile, time
+from pathlib import Path
+root, conf, base = map(Path, sys.argv[1:4])
+role = sys.argv[4]
+base.joinpath(role + '.tmp').write_text(os.environ['TMPDIR'])
+if role == 'writer':
+    script = "import * as uci from 'uci'; let c=uci.cursor(ARGV[0]); if (!c.set('aetherproxy','main','mode','global') || !c.save('aetherproxy')) exit(1);"
+else:
+    script = "import * as uci from 'uci'; let c=uci.cursor(ARGV[0]); print(c.get('aetherproxy','main','mode'));"
+command = [str(root / 'tests/host/prefix/bin/ucode'), '-L', str(root / 'tests/host/prefix/lib/ucode/*.so'), '-e', script, '--', str(conf)]
+r = subprocess.run(command, capture_output=True, text=True, check=True)
+if role == 'writer':
+    assert 'global' in Path(os.environ['AETHER_PROXY_TEST_UCI_DIR'], 'aetherproxy').read_text()
+    fixture = tempfile.TemporaryDirectory(prefix='.engine-upstream-')
+    sub = subprocess.check_output(['mktemp', '-d', os.environ['TMPDIR'] + '/sub.XXXXXX'], text=True).strip()
+    for name, path in [('engine', fixture.name), ('sub', sub)]:
+        assert Path(path).is_relative_to(os.environ['TMPDIR'])
+        base.joinpath(name + '.fixture').write_text(path)
+    base.joinpath('ready').touch()
+    deadline = time.monotonic() + 10
+    while not base.joinpath('release').exists():
+        assert time.monotonic() < deadline
+        time.sleep(.01)
+else:
+    assert r.stdout == 'gfw', (r.stdout, r.stderr)
+    with tempfile.TemporaryDirectory(prefix='.engine-upstream-') as fixture:
+        assert Path(fixture).is_relative_to(os.environ['TMPDIR'])
+    fixture = subprocess.check_output(['mktemp', '-d', os.environ['TMPDIR'] + '/sub.XXXXXX'], text=True).strip()
+    assert Path(fixture).is_relative_to(os.environ['TMPDIR'])
+'''
+            env = dict(os.environ, AETHER_PROXY_TEST_UCI_ISOLATE=str(host / 'prefix/lib/uci-isolate.so'))
+            with (base / 'parallel.log').open('wb') as log:
+                with full.Process([sys.executable, '-B', '-c', worker, str(full.ROOT), str(conf), str(base), 'writer'],
+                                  timeout=15, env=env, stdout=log, stderr=log) as owned:
+                    deadline = time.monotonic() + 10
+                    while not (base / 'ready').exists():
+                        self.assertIsNone(owned.process.poll(), (base / 'parallel.log').read_text())
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.01)
+                    with full.Process([sys.executable, '-B', '-c', worker, str(full.ROOT), str(conf), str(base), 'reader'],
+                                      timeout=10, env=env, stdout=log, stderr=log) as sibling:
+                        self.assertEqual(sibling.wait(), 0, (base / 'parallel.log').read_text())
+                    # Interrupt the live writer, never remove shared/global paths.
+                for role in ('reader', 'writer'):
+                    self.assertFalse(Path((base / (role + '.tmp')).read_text()).exists())
+                for name in ('engine', 'sub'):
+                    self.assertFalse(Path((base / (name + '.fixture')).read_text()).exists())
+            self.assertEqual((conf / 'aetherproxy').read_text(), original)
+
+    def test_scratch_paths_stay_outside_tree(self):
+        for path in (full.ROOT / 'tests').rglob('*.py'):
+            if 'host' in path.relative_to(full.ROOT / 'tests').parts:
+                continue
+            tree = ast.parse(path.read_text(), filename=str(path))
+            for call in ast.walk(tree):
+                if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                    continue
+                if call.func.attr not in ('TemporaryDirectory', 'mkdtemp'):
+                    continue
+                for keyword in call.keywords:
+                    if keyword.arg == 'dir':
+                        names = {node.id for node in ast.walk(keyword.value) if isinstance(node, ast.Name)}
+                        self.assertFalse(names & {'ROOT', 'HERE', 'REPO', '__file__'}, str(path))
+        for path in (full.ROOT / 'tests').rglob('*.sh'):
+            if 'host' in path.relative_to(full.ROOT / 'tests').parts:
+                continue
+            for line in path.read_text().splitlines():
+                if 'mktemp' in line:
+                    self.assertNotIn('$ROOT/tests/', line, str(path))
+        for name in ('tests/sub/run.sh', 'tests/host/ucode', 'tests/node/run.sh'):
+            subprocess.run(['bash', '-n', str(full.ROOT / name)], check=True)
+
+    def test_full_enables_native_isolation_after_bootstrap(self):
+        fixture = FullTests('test_barriers_priority_slots_counts_and_private_cleanup')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        captured = {}
+        plan = fixture.plan(names=('bootstrap', 'review', 'node', 'daemon-version-gate'))
+        class Immediate:
+            def __init__(self, argv, **kwargs):
+                self.process = self
+                captured[argv[-3]] = kwargs['env']
+            def __enter__(self): return self
+            def poll(self): return 0
+            def wait(self): return 0
+            def close(self): pass
+            def __exit__(self, *exc): pass
+        fixture.env.pop('AETHER_PROXY_TEST_UCI_ISOLATE', None)
+        with patch.object(full, 'tasks', return_value=plan), patch.object(full, 'Process', Immediate):
+            report = full.run(fixture.root, fixture.base / 'native-env', 4,
+                              env=fixture.env, validate=False)
+        self.assertEqual(report['exit_code'], 0, report)
+        self.assertNotIn('AETHER_PROXY_TEST_UCI_ISOLATE', captured['bootstrap'])
+        for name in ('review', 'node', 'daemon-version-gate'):
+            self.assertEqual(captured[name]['AETHER_PROXY_TEST_UCI_ISOLATE'],
+                             str(fixture.root / 'tests/host/prefix/lib/uci-isolate.so'))
+        self.assertIn('AETHER_PROXY_TEST_LOGFILTER', captured['daemon-version-gate'])
+
     def test_real_conditions_and_all_scripts_once(self):
         for available in (False, True):
             for forced in ('0', '1'):

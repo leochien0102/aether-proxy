@@ -721,7 +721,7 @@ def scenario_lock_setup_failures(base, binaries):
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.instance-owner-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.instance-owner-') as temp:
 		base = Path(temp)
 		for sub in ('data', 'base', 'custom'):
 			(base / sub).mkdir()

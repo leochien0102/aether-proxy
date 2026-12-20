@@ -411,7 +411,7 @@ def main():
 
 		threading.Thread(target=drain_accepts, daemon=True).start()
 
-		with tempfile.TemporaryDirectory(prefix='.t1669-', dir=ROOT / 'tests/monitor') as tmp:
+		with tempfile.TemporaryDirectory(prefix='.t1669-') as tmp:
 			base = pathlib.Path(tmp)
 
 			# 0. Positive control: clean refresh to new IP

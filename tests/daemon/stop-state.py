@@ -73,7 +73,7 @@ def objects(text):
 		found.append(value)
 
 
-with tempfile.TemporaryDirectory(prefix='.stop-state-', dir=ROOT / 'tests/daemon') as temp, \
+with tempfile.TemporaryDirectory(prefix='.stop-state-') as temp, \
 		socket.socket(socket.AF_INET, socket.SOCK_STREAM) as refresh_target:
 	# The refresh scenarios must reach the restart callback, not a TCP timeout.
 	refresh_target.bind(('127.0.0.1', 0))

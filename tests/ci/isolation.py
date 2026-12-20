@@ -75,6 +75,17 @@ def _supervise(timeout, argv):
         base = Path('/tmp')
     with tempfile.TemporaryDirectory(prefix='aether-test-', dir=base) as tmp:
         env = dict(os.environ, TMPDIR=tmp)
+        # Full gate opts in after bootstrap; also cover direct native ucode calls
+        # used by fault-injection suites, not only tests/host/ucode's wrapper.
+        if env.get('AETHER_PROXY_TEST_UCI_ISOLATE'):
+            library = Path(env['AETHER_PROXY_TEST_UCI_ISOLATE'])
+            if not library.is_file():
+                raise RuntimeError(f'missing host UCI isolation library: {library}')
+            delta = Path(tmp) / 'uci-delta'
+            delta.mkdir()
+            env.update(AETHER_PROXY_TEST_UCI_DIR=str(delta),
+                       LD_PRELOAD=str(library) + (':' + env['LD_PRELOAD'] if env.get('LD_PRELOAD') else ''),
+                       LD_LIBRARY_PATH=str(library.parent) + (':' + env['LD_LIBRARY_PATH'] if env.get('LD_LIBRARY_PATH') else ''))
         child = subprocess.Popen(argv, env=env, start_new_session=True)
         deadline = time.monotonic() + timeout
         try:

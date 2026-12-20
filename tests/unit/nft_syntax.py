@@ -54,7 +54,7 @@ def main():
         ("literal-hex-spelling", '"br-\\x09lan"', False),
         ("old-backslash-quote", '"br-\\"lan"', True),
     ]
-    with tempfile.TemporaryDirectory(prefix=".t945-nft-", dir=ROOT / "tests/unit") as tmp:
+    with tempfile.TemporaryDirectory(prefix=".t945-nft-") as tmp:
         for name, token, invalid in probes:
             path = Path(tmp) / (name + ".nft")
             path.write_text("table inet aetherproxy_syntax_probe {\n\tchain probe {\n"

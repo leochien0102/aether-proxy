@@ -212,7 +212,7 @@ class Fixture:
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.stop-during-restart-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.stop-during-restart-') as temp:
 		base = Path(temp)
 		binaries = base / 'bin'
 		build_stubs(binaries)

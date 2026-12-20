@@ -300,7 +300,7 @@ def main():
 		expect(result.returncode == 0, 'smoke.sh BusyBox ash syntax', result.stdout)
 	else:
 		print('WARN  BusyBox unavailable; ash syntax needs CI verification')
-	with tempfile.TemporaryDirectory(prefix='smoke-host-', dir=REPO / 'tests') as temp:
+	with tempfile.TemporaryDirectory(prefix='smoke-host-') as temp:
 		work = Path(temp)
 		golden = host_oracle(work)
 		verify_scenarios(work, golden)

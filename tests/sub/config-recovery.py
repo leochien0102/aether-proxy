@@ -36,7 +36,7 @@ def conflict(errors):
                and e.get('code') == 'migration_conflict' for e in errors)
 
 
-with tempfile.TemporaryDirectory(prefix='.config-recovery-', dir=ROOT / 'tests/sub') as temp:
+with tempfile.TemporaryDirectory(prefix='.config-recovery-') as temp:
     for name, http, extra in (
         ('different-pairs', "option http_username 'other'\n option http_password 'other-secret'", ''),
         ('partial-legacy', "option http_username 'legacy'", ''),

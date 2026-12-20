@@ -28,7 +28,7 @@ def check(name, condition):
 	print('PASS  T10.7 data status: ' + name, flush=True)
 
 
-with tempfile.TemporaryDirectory(prefix='.data-status-', dir=ROOT / 'tests/cli') as temp:
+with tempfile.TemporaryDirectory(prefix='.data-status-') as temp:
 	base = Path(temp)
 	# A colon tests output parsing; spaces and a quote test sys.run argv handling.
 	root = base / "root: with ' spaces"

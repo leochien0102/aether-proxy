@@ -174,6 +174,6 @@ def main(base):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.minimal-', dir=HERE) as directory:
+    with tempfile.TemporaryDirectory(prefix='.minimal-') as directory:
         main(Path(directory))
     print(f'xray-ready minimal modules and ELF: {passed} passed, 0 failed')

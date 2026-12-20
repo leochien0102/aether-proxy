@@ -340,5 +340,5 @@ if [ -n "${WAN_DAEMON_PID:-}" ]; then kill -HUP "$WAN_DAEMON_PID"; fi
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='.wan-dns-', dir=ROOT / 'tests/cli') as temporary:
+    with tempfile.TemporaryDirectory(prefix='.wan-dns-') as temporary:
         run_suite(Path(temporary))

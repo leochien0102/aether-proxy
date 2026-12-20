@@ -299,7 +299,7 @@ def reload_gate_scenarios(base):
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.engine-selection-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.engine-selection-') as temp:
 		base = Path(temp)
 		if '--reload-gate-only' in sys.argv:
 			reload_gate_scenarios(base)

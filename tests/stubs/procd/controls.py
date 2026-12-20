@@ -22,7 +22,7 @@ controls = (
 for name, old, new, assertions in controls:
     assert old in source, name
     # replace all covers both enabled restart branches, without touching source/worktree init.
-    with tempfile.TemporaryDirectory(prefix='.control-', dir=HERE) as tmp:
+    with tempfile.TemporaryDirectory(prefix='.control-') as tmp:
         init = Path(tmp) / 'init'
         init.write_text(source.replace(old, new))
         result = subprocess.run(['python3', str(HERE / 'contract.py')],

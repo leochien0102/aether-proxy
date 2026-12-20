@@ -146,7 +146,7 @@ def scenarios(reproduce):
 def main():
 	check_only = '--check-only' in sys.argv
 	reproduce = '--reproduce' in sys.argv
-	with tempfile.TemporaryDirectory(prefix='.version-gate-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.version-gate-') as temp:
 		base = Path(temp)
 		for index, (name, version, mode, old) in enumerate(scenarios(reproduce)):
 			f = Fixture(base, str(index), name, version, mode)

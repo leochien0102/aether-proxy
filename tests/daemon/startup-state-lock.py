@@ -486,7 +486,7 @@ def run_normal_startup_control(base, label, instrumented_modules=None):
 
 
 def main():
-	with tempfile.TemporaryDirectory(prefix='.startup-state-lock-', dir=ROOT / 'tests/daemon') as temp:
+	with tempfile.TemporaryDirectory(prefix='.startup-state-lock-') as temp:
 		base = Path(temp)
 		modules = build_instrumented_modules(base)
 		# 1. Production entry point (uninstrumented): real lifecycle, real flock, real cleanup.

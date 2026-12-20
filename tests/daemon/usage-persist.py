@@ -54,7 +54,7 @@ def today_entry(document):
 	return document['days'].get(today)
 
 
-with tempfile.TemporaryDirectory(prefix='.usage-persist-', dir=ROOT / 'tests/daemon') as temp:
+with tempfile.TemporaryDirectory(prefix='.usage-persist-') as temp:
 	base = Path(temp)
 	binaries = base / 'bin'
 	shutil.copytree(ROOT / 'tests/stubs/daemon-bin', binaries)

@@ -76,7 +76,7 @@ def main():
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix='tmp.', dir=Path(__file__).parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix='tmp.') as temporary:
             scratch = Path(temporary)
             snapshots = scratch / 'sdk-saves.json'
             # Preserve the real browser output. Missing SDK/browser is a failure, not SKIP.
