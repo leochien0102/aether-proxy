@@ -1,21 +1,27 @@
 # 本地全量 gate 与隔离接口
 
-## 全量入口
+## 标准本地全量
+
+任务交回、主控复验与发版前的标准本地全量入口是
+`python3 -B tests/ci/full.py --out <仓外新目录>`，不是默认 review，也不是远端 CI。
+以下在待验 worktree 根目录执行；先提交改动，确认干净树，再运行：
 
 ```sh
-# 两个依赖目录由调用者准备；不访问远端或设备。
-export CHANNEL_WORKTREE=/absolute/path/to/aether-proxy-channel
-export CI_TOOLS_DIR=/absolute/path/to/cached-tools
-python3 -B tests/ci/full.py --out /tmp/aether-full-parallel
-python3 -B tests/ci/full.py -j 1 --out /tmp/aether-full-serial
-python3 -B tests/ci/full.py --compare \
-  /tmp/aether-full-serial/summary.json /tmp/aether-full-parallel/summary.json
-# 本卡替身快测，不递归启动全量 gate：
-python3 -B tests/ci/test_full.py
-python3 -B tests/ci/test_daemon_plan.py
+export CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel
+export CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools
+# 只核对，不自动 fetch、checkout 或改动外仓。
+git rev-parse HEAD
+git status --porcelain
+git rev-parse --verify origin/main
+git -C "$CHANNEL_WORKTREE" rev-parse HEAD
+# mktemp 只创建父目录，交给 --out 的子目录仍不存在。
+EVIDENCE=$(mktemp -d /workspace/openwrt/aether-full.XXXXXX) || exit "$?"
+python3 -B tests/ci/full.py --out "$EVIDENCE/parallel"
 ```
 
-`--out` 必须是尚不存在的仓外目录；可从任意工作目录调用脚本。
+每次运行使用新目录，检查命令退出码与 `summary.json`，不要用管道掩盖失败。
+脚本可用绝对路径从任意目录调用；上例的相对路径要求在仓库根目录。
+`--out` 必须是尚不存在的仓外目录。
 默认四槽，`-j 1` 严格串行，支持 1–5 槽。bootstrap、
 `review --lint-only origin/main` 是两个独占、失败即停的前置屏障；
 之后按原树实测耗时长任务优先派发（update、reload、cli、daemon Bash 等）。
@@ -31,6 +37,95 @@ python3 -B tests/ci/test_daemon_plan.py
 断言和原等待；`--bash-only` 仅供 full gate 内部拆分使用。各脚本使用自己的
 临时 fixture，子进程归属清理不按进程名杀 sibling；未缩短生产周期或断言等待。
 完整串行、并行的墙钟与等价验收仍须由主控在同一提交上实际执行。
+
+### 环境与预热（不计入稳态全量耗时）
+
+- 仅 Linux：Linux 5.3+、Python 3.9+，可用的 `/proc`、subreaper、pidfd、flock。
+  需 Bash、Git（含本地 `origin/main`）、C 编译器、cmake、make、pkg-config、
+  GNU coreutils（特别是真实 GNU timeout）、GNU grep/PCRE2、常用 sed/awk/find/tar/gzip、
+  curl、Node.js（须支持 LuCI 使用的 node:test/mock timers 和 --test-timeout）。
+  host 的 json-c 可用系统开发库，否则 bootstrap 从固定源码构建。
+  契约测试 `test_release_paths.py` 需要 PyYAML（`python3 -B -c 'import yaml'` 可核对）；
+  隔离/调度器本身无新增第三方 Python 依赖。联网预热 Xray 另需 unzip、sha256sum。
+  缺依赖交由调用者准备，不在任务卡或 full 内用 sudo/pip 临时安装。
+- 调用者预先准备本树 `tests/host/prefix`、源码/版本戳缓存；有授权联网的环境可提前执行
+  `bash tests/host/bootstrap.sh`。full 仍会执行 bootstrap 前置屏障并重建本地 shim，
+  不是跳过构建。缺源码缓存时 Git 的 file-only 限制会使远端获取失败，须先补齐再重跑。
+- channel 使用 `.github/workflows/test.yml` 中配对的完整 SHA，当前为
+  `6ddc117fca4d77d4edf24fb334e7738dcbfcf827`；以后以待验提交的 workflow 为准。
+  调用者应预先准备匹配的 channel 检出及 `publish-channel.yml`，不要直接用浮动 main。
+  gate 只读核对 HEAD 和文件存在，不替用户切换外仓；channel 的干净状态也应单独记录。
+- `/workspace/openwrt/ci-spike/tools/xray-<version>/xray` 须已可执行且架构兼容。
+  版本来自待验树 `const.uc` 的最低版及 `tests/ci/xray.sh` 的最新测试版（去重）；
+  full 自行设置版本列表，不能用 `XRAY_CHECK_VERSIONS` 缩减覆盖。
+  经授权的预热可单独运行 `CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools bash tests/ci/xray.sh`
+  下载并校验上游摘要；这属于工具准备，不是本轮全量证据，不要每轮重复预热。
+  full 缺任一缓存即失败，不调用下载补救，也不以 SKIP 通过。
+- BusyBox 在 PATH 上或 `RAW_LOG_BUSYBOX=1` 时启用对应变体；缺少所强制要求的工具应失败，
+  不得为了变绿删版本、降断言或隐藏跳过。保留 RAW_LOG_BUSYBOX、PATH、
+  T128_CI_NETNS 等环境条件；不要在日常无特权本地全量中强开 netns。
+
+### review、快测与专项各司其职
+
+- 原快测仍保留：`CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools bash tests/review.sh`
+  默认相对 `main`，执行 unit、CLI 和有缓存时的 Xray，再做静态检查；
+  可用末尾参数指定 base。没有 Xray 缓存时只 WARN，**不是标准全量通过**。
+- `bash tests/review.sh --lint-only origin/main` 仍保留 bootstrap/静态检查，但不跑
+  unit、CLI、Xray，并明确 WARN 由调用者负责。full 已用此模式，三组测试另列独立任务，
+  因此选全量时不要再前后各跑一次默认 review，也不要额外重复跑所有独立套件。
+- 纯展示 LuCI 卡可按任务卡约定保留 `bash tests/luci/run.sh`、静态审查及
+  **实包浏览器专项**：核对实际安装包对应源码、页面交互、截图/控制台与实际浏览器环境。
+  Node 测试不等于实包浏览器验证，full 也不替代该专项；专项通过不得写成全量通过。
+- 调度器替身快测不递归启动全量：
+
+  ```sh
+  python3 -B tests/ci/test_full.py
+  python3 -B tests/ci/test_daemon_plan.py
+  ```
+
+### 串并行比较与计时
+
+通常只跑默认四槽一次；`-j 1` 用于串行基准，不要求每张卡重复双跑。
+调度器改动或需要证明串并行等价/提速时，主控在**同一完整提交 SHA**、相同环境与缓存
+条件下分别实跑，沿用上例的环境与 EVIDENCE：
+
+```sh
+python3 -B tests/ci/full.py -j 1 --out "$EVIDENCE/serial"
+python3 -B tests/ci/full.py --compare \
+  "$EVIDENCE/serial/summary.json" "$EVIDENCE/parallel/summary.json"
+```
+
+任一次失败就不能宣称等价；`--compare` 只比较已有证据，不执行测试。
+总 `seconds` 是创建输出目录之后到写 summary 之前的 monotonic 墙钟，包含校验、
+bootstrap、调度等待及清理；每项 `seconds` 是启动到完成/取消的外层耗时，
+不是 CPU 时间，也不能把并行各项耗时相加当总墙钟。预热/下载另记，冷缓存与暖缓存
+不得混比；主控记录实际串行/并行墙钟、槽数、环境和缓存状态，不复用估值当实测。
+
+### 证据与失败处理
+
+保留整个仓外输出目录（`summary.json` 和所有逐项 `.log`），关联待验完整 HEAD SHA、
+channel 完整 SHA、命令、退出码、环境/工具版本、起终态干净树与 HEAD 未变的检查。
+full 自动检查本树起终态；channel 的状态、浏览器与远端证据需报告另外记录。
+汇报逐项实际计数和 WARN/SKIP 原因，不把“命令退出 0”泛称成所有环境均已覆盖。
+内部条件性跳过与未派发不同：前者须解释覆盖边界，后者（not reached、cancelled）
+不能算通过；offline gate 对测试用例 skipped 本来就按失败处理。
+
+失败立即停派发，清理已启动的归属进程与私有 TMPDIR，保留仓外日志；INT/TERM 与
+超时语义见下文。缺工具、锁冲突、脏树或 SHA 不匹配也应如实交回失败，修正前置条件
+后另用新输出目录重跑，不自动重试、不删除失败证据、不 reset 用户文件或按进程名杀进程。
+同 canonical 树全生命周期只持一次锁，不能并发启动第二个 full；也不要在运行期间
+另跑会写本树的测试、提交或切换 HEAD。异树可并行，但共享外部工具缓存应预先准备好。
+
+### 与远端 CI 的边界
+
+本地 full 覆盖 host/契约/真实 Xray 等已列任务，不包含远端 runner 的特权与构建环境。
+`test.yml` 的 `validate-nft`、`validate-chinadns`（含 nft 表/集合准备）、
+`T128_CI_NETNS=1` 的 namespace 实测，以及其他 workflow 的 SDK 构建、ipk/apk 安装
+smoke、资产/发布与通道门禁，应在获授权的远端流程分别验收。它们不因本地全量成功而
+自动通过；远端绿灯也不替代本地交回与主控独立复验。本入口不授权推送、发布或设备操作。
+发版复用本地证据须完整 SHA 与待发提交一致、干净树、依赖/工具与条件一致且结果完整成功；
+升版、合并或任何后续改动产生新 SHA 后须重跑。远端门禁/构建产物的复用仍按发版清单及
+workflow 的同 SHA 条件独立判断，不把本地日志当作可发布资产。
 
 ### UCI 与临时夹具隔离
 

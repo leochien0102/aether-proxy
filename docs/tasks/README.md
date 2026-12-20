@@ -76,8 +76,12 @@ OpenCode 的工作空间是 `/workspace/openwrt`（其中还有 helloworld、luc
 
 尽量由主会话完成，非必要不开子代理（智能体）：子代理不共享上下文，容易漏读「执行约定」、重复开工或重复跑测试。
 只做任务卡范围内的事。设计文档没覆盖的情况不要自行决定：按最保守的方式实现，在代码中标注 TODO(design)，并写进报告。
-完成后在工作目录中运行 CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools bash tests/review.sh，FAIL 必须为 0；
-按约定交回本地报告路径和提交 SHA，不提交报告。不要 git push，提交信息不要带任何 AI 署名尾注。
+完成后先提交改动，在干净工作树上执行标准本地全量：
+CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools python3 -B tests/ci/full.py --out <尚不存在的仓外目录>
+依赖预热、固定 channel SHA、日志与失败处理见 tests/ci/README.md；检查退出码和 summary.json。
+全量已包含 review --lint-only、unit、CLI、Xray，不再重复跑默认 review。
+任务卡明确只要求快测或纯展示 LuCI 专项时保留原约定，但如实标明未跑全量；实包浏览器专项不能由 full 代替。
+按约定交回仓外报告/全量证据目录和完整提交 SHA，不提交报告。不要 git push，提交信息不要带任何 AI 署名尾注。
 ```
 
 ### 3. 禁止事项
@@ -85,7 +89,7 @@ OpenCode 的工作空间是 `/workspace/openwrt`（其中还有 helloworld、luc
 - 不准 `git push`，不准切换到别的分支，不准修改主检出 `/workspace/openwrt/aether-proxy` 或其他 worktree、其他仓库。
 - 不准使用 sudo，不准安装系统软件包，不准运行容器。
 - 不准把 main 合并或 rebase 进本卡的分支（与 main 的冲突由复审处理，需要时在报告中说明）。
-- **交回即停止**：提交代码与测试 → 运行 `tests/review.sh` → 将输出与场景对照写入本地报告 → 交回完整 SHA 和报告路径。交回后不再改动分支和工作区。
+- **交回即停止**：提交代码与测试 → 在干净树上运行标准本地全量（专项卡按明确约定）→ 将输出与场景对照写入仓外报告 → 交回完整 SHA、报告及证据目录。交回后不再改动分支和工作区；任何后续修改均使旧 SHA 的证据不能充作新提交通过。
 - 不准修改 `docs/`（探针卡除外，探针卡的产出就是文档）。
 - 不准修改共享基础设施：`tests/run.uc`、`tests/host/`、`tests/review.sh`、`.github/`，除非任务卡明确要求。
 - 不准修改别的卡的期望文件；确实需要改时，在报告中逐个说明原因。
@@ -108,8 +112,17 @@ OpenCode 的工作空间是 `/workspace/openwrt`（其中还有 helloworld、luc
 
 ### 4. 完成标准
 
-1. `bash tests/review.sh` 的 FAIL 为 0。每一条 WARN 都要在报告中解释。
-   本机有缓存的 Xray 时设置 `CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools`，脚本会额外用真实 Xray 校验所有 `expected/xray.json`。
+1. 标准本地全量使用 `python3 -B tests/ci/full.py --out <仓外新目录>`，在提交后的干净树执行，
+   退出码为 0、`summary.json` 完整成功且 `clean_tree=true`，起终态 HEAD 不变。
+   设置 `CHANNEL_WORKTREE=/workspace/openwrt/aether-proxy-channel` 和
+   `CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools`；Linux 依赖、host/Xray 预热、channel 固定完整 SHA、
+   同树锁与证据口径详见 [本地全量说明](../../tests/ci/README.md)。缺工具或未派发不能写成通过；
+   所有 WARN、条件性 SKIP 与未覆盖项逐条解释。
+   原 `CI_TOOLS_DIR=/workspace/openwrt/ci-spike/tools bash tests/review.sh` 快测保留（默认 base 为 main，
+   跑 unit/CLI/有缓存的 Xray），但不是全量。`--lint-only` 只做静态检查及必要 bootstrap，
+   动态检查由调用者负责；full 使用 `--lint-only origin/main` 并单列动态任务，不重复双跑。
+   任务卡明确采用快测或纯展示 LuCI 专项时按卡执行，标明未跑全量；保留 LuCI 测试及实包浏览器专项，
+   浏览器实测包/页面、截图、控制台与交互证据不能由 Node/full 代替。
 2. 任务卡「验收」中能在本地验证的条目都已验证，命令和输出写进报告；不能在本地验证的（需要虚拟机、CI、root），写明原因。
 3. 工作区干净，所有改动都已提交到本卡的分支上。
 4. 报告中的「场景对照」覆盖任务卡「测试」列出的**每一个**场景（2026-10-16 起）。
@@ -143,8 +156,14 @@ OpenCode 的工作空间是 `/workspace/openwrt`（其中还有 helloworld、luc
 （每个场景至少一行。「如何证明」写清楚：如果实现有该场景要防的缺陷，这条断言为什么会失败。
   只在不相干的状态下成立的断言不算，例如在本来就不会安装的状态下断言「没有安装」。没有对应断言的场景写「未覆盖」并说明原因，不要省略）
 
-## tests/review.sh 输出
-（完整粘贴）
+## 本地门禁证据
+- 待验完整提交 SHA、分支与 canonical worktree 路径
+- 实际命令、退出码、起终态 git status --porcelain（应为空）及 HEAD（应相同）
+- 仓外全量目录：summary.json 与全部逐项 .log；快测/专项则附完整输出并明确未跑全量
+- channel 完整 SHA/干净状态、工具版本、缓存预热情况及 RAW_LOG_BUSYBOX / T128_CI_NETNS 等条件
+- 逐项真实计数、WARN/SKIP/未执行原因；不把重叠计数相加，不用估值冒充墙钟
+- review 输出保留在全量 review.log；专项/快测单跑时完整粘贴，不为报告重复执行默认 review
+- 主控复验由主控补录独立命令与新证据目录，不把执行者的日志改称主控实跑
 
 ## 偏差与待定
 - 与设计文档不一致的地方及理由
@@ -157,12 +176,23 @@ OpenCode 的工作空间是 `/workspace/openwrt`（其中还有 helloworld、luc
 
 ### 6. 复审（设计负责人）
 
-执行者完成后，告诉设计负责人「卡号 + 分支名」即可。复审步骤：
+执行者交回「卡号 + 分支名 + 完整提交 SHA + 仓外报告/证据目录 + 风险与未覆盖项」。复审步骤：
 
-1. 读交回的本地报告，再运行 `bash tests/review.sh`，核对两边一致；逐行核对「场景对照」，必要时做变异测试（故意破坏实现，确认对应断言失败）。
+1. 读报告和逐项日志，核对完整 SHA、channel/工具条件及干净树。在待验提交上由主控独立执行
+   `python3 -B tests/ci/full.py --out <另一个仓外新目录>`（环境准备同上），保留自己的证据，
+   不用执行者结果或远端绿灯替代独立实跑；明确的快测/纯展示 LuCI 专项卡按其范围复验。
+   逐行核对「场景对照」，必要时做变异测试（故意破坏实现，确认对应断言失败）；
+   变异试验与 full 不并发，恢复干净树后再验收。通常默认四槽只跑一次；只有调度器/性能等价验收
+   才在同 SHA、相同条件下另跑 `-j 1`，用 `--compare` 比较两份完整成功摘要，不能跨 SHA 比较。
 2. 读关键的代码改动，处理报告中的偏差与待定（需要改设计的，先改 `docs/`）。
 3. 通过：直接合入本地 `main`，在仓外保留报告、记录合入点、核对最终差异并复验相关测试；不用再问是否合并。然后从本轮已同意的整改范围开下一张单目标卡，准备工作树，给所有者可复制的入口提示，由所有者转发。队列清空时汇报，不自动启动暂缓项。
-4. 不通过：不合并，直接给可转发的返工提示（阻塞点、复现、验收条件）；返工交回后按同一流程复审。此约定不授权推送、远端 CI、发版或设备写入。
+4. 不通过：不合并，直接给可转发的返工提示（阻塞点、复现、验收条件）；返工交回后按同一流程复审。
+   失败保留日志，不自动重试或 reset；full 停派发并回收归属进程和私有 TMPDIR，同树锁释放后才可另用新目录重跑。
+5. 发版可复用完整成功的本地证据，仅限待发完整 SHA、依赖/工具/条件相同且干净树；
+   合并、升版或任何改动导致新 SHA 均须重跑，不能借“只是文档/版本号”沿用旧 SHA 的通过结论。
+   远端专属的 nft/chinadns 特权校验、netns、SDK/安装 smoke 与发布资产门禁仍须按 workflow/发版清单独立满足，
+   远端通过不替代本地全量与主控复验，本地全量也不宣称覆盖远端专属项。
+   此约定不授权推送、远端 CI、发版或设备写入。
 
 ## 卡片类型
 
