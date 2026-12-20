@@ -13,6 +13,7 @@ import time
 
 sys.dont_write_bytecode = True
 from isolation import Process, signal_cleanup, tree_lock
+from daemon_plan import busybox_selected, duration, expand
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = [sys.executable, '-B']
@@ -33,9 +34,9 @@ def tasks():
                ('channel', PYTHON + ['-m', 'unittest', 'discover', 'tools/channel']),
                ('xray', ['bash', 'tests/ci/xray.sh'])]
     result += [(name, PYTHON + [f'tests/ci/test_{name}.py'])
-               for name in ('review', 'isolation', 'full')]
+               for name in ('review', 'isolation', 'full', 'daemon_plan')]
     # The review precondition and its regression test need distinct log keys.
-    result[-3] = ('review_quick', result[-3][1])
+    result[-4] = ('review_quick', result[-4][1])
     return result
 
 
@@ -90,8 +91,11 @@ def compare(left, right):
     for label, report in (('left', left), ('right', right)):
         if report.get('exit_code') != 0 or not report.get('clean_tree'):
             errors.append(f'{label} is not a successful clean gate')
-        if (len(report['items']) != len(tasks()) or
-                {item['name'] for item in report['items']} != {name for name, _ in tasks()} or
+        conditions = report.get('variants', {})
+        expected = expand(tasks(), {'RAW_LOG_BUSYBOX': '1' if conditions.get('busybox_available') or
+                                   conditions.get('RAW_LOG_BUSYBOX') == '1' else '0', 'PATH': ''})
+        if (len(report['items']) != len(expected) or
+                {item['name'] for item in report['items']} != {name for name, _ in expected} or
                 any(item['status'] != 'passed' or item['exit_code'] != 0 for item in report['items'])):
             errors.append(f'{label} is incomplete')
     a = {item['name']: item for item in left['items']}
@@ -122,18 +126,24 @@ def run(root, out, jobs, plan=None, env=None, validate=True, timeout=3600):
                            'busybox_available': shutil.which('busybox', path=env.get('PATH')) is not None,
                            'T128_CI_NETNS': env.get('T128_CI_NETNS', '0')},
               'exit_code': 1, 'clean_tree': False}
-    for name, argv in (tasks() if plan is None else plan):
+    for name, argv in (expand(tasks(), env) if plan is None else plan):
         (out / f'{name}.log').touch()
         report['items'].append({'name': name, 'argv': list(map(str, argv)),
                                 'status': 'skipped', 'skip_reason': 'not reached',
                                 'seconds': 0, 'exit_code': None, 'counts': evidence(''),
                                 'log': f'{name}.log'})
+        if name.startswith('daemon-'):
+            report['items'][-1]['variants'] = {
+                'RAW_LOG_BUSYBOX': argv[1].split('=', 1)[1] if argv[0] == 'env' else env.get('RAW_LOG_BUSYBOX', '0'),
+                'busybox_available': report['variants']['busybox_available'],
+            }
         if name == 'daemon':
-            selected = env.get('RAW_LOG_BUSYBOX', '0') == '1' or report['variants']['busybox_available']
+            selected = busybox_selected(env)
             report['items'][-1]['variants'] = {
                 'raw_log_host': True, 'raw_log_busybox': selected,
                 'busybox_skip_reason': None if selected else 'RAW_LOG_BUSYBOX != 1 and busybox not on PATH',
-                'internal_parallelism': False,
+                'internal_parallelism': False, 'flat_python_tasks': plan is None,
+                'scope': 'bash' if plan is None else 'custom',
             }
     active = {}
 
@@ -163,8 +173,13 @@ def run(root, out, jobs, plan=None, env=None, validate=True, timeout=3600):
                 log.flush()
                 finish(item, 2, began)
                 return False
+        task_env = env
+        if item['name'].startswith('daemon-'):
+            task_env = dict(env,
+                            AETHER_PROXY_TEST_LOGFILTER=str(root / 'aether-proxy/files/aether-proxy-logfilter.awk'),
+                            AETHER_PROXY_TEST_RAW_LOG_COLLECTOR=str(root / 'aether-proxy/files/aether-proxy-rawlog.sh'))
         owned = stack.enter_context(Process(item['argv'], timeout=timeout, cwd=root,
-                                            env=env, stdout=log, stderr=log))
+                                            env=task_env, stdout=log, stderr=log))
         item.update(status='running', skip_reason=None)
         active[item['name']] = (item, owned, began)
         return True
@@ -187,10 +202,10 @@ def run(root, out, jobs, plan=None, env=None, validate=True, timeout=3600):
                 env['XRAY_CHECK_VERSIONS'] = ' '.join(xray_versions(root))
                 report['variants']['xray_versions'] = env['XRAY_CHECK_VERSIONS'].split()
             pending = list(report['items'])
-            # bootstrap and lint review are exclusive barriers. daemon is the
-            # longest suite; dispatch it first once both barriers succeed.
+            # Exclusive prerequisites, then measured longest work first. Each
+            # daemon work unit consumes exactly one of the same global slots.
             barriers = pending[:2]
-            pending = barriers + sorted(pending[2:], key=lambda x: x['name'] != 'daemon')
+            pending = barriers + sorted(pending[2:], key=lambda x: -duration(x['name']))
             with ExitStack() as stack:
                 try:
                     failed = False
@@ -240,7 +255,7 @@ def run(root, out, jobs, plan=None, env=None, validate=True, timeout=3600):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('-j', type=int, choices=range(1, 5), default=4)
+    parser.add_argument('-j', type=int, choices=range(1, 6), default=4)
     parser.add_argument('--out', type=Path)
     parser.add_argument('--compare', nargs=2, type=Path, metavar=('SERIAL_JSON', 'PARALLEL_JSON'))
     args = parser.parse_args()

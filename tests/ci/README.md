@@ -12,14 +12,25 @@ python3 -B tests/ci/full.py --compare \
   /tmp/aether-full-serial/summary.json /tmp/aether-full-parallel/summary.json
 # 本卡替身快测，不递归启动全量 gate：
 python3 -B tests/ci/test_full.py
+python3 -B tests/ci/test_daemon_plan.py
 ```
 
 `--out` 必须是尚不存在的仓外目录；可从任意工作目录调用脚本。
-默认四槽，`-j 1` 严格串行，支持 1–4 槽。bootstrap、
+默认四槽，`-j 1` 严格串行，支持 1–5 槽。bootstrap、
 `review --lint-only origin/main` 是两个独占、失败即停的前置屏障；
-之后优先启动 daemon，内部仍保持原来的串行方式。保留旧 gate 全部 27 项，
-额外执行独立 Xray、`test_review.py`（165）、`test_isolation.py`（166）
-和 `test_full.py`。任何失败停止派发并回收正在运行的其他项，不重试。
+之后按原树实测耗时长任务优先派发（update、reload、cli、daemon Bash 等）。
+保留旧 gate 全部 27 项，额外执行独立 Xray、`test_review.py`（165）、
+`test_isolation.py`（166）、`test_full.py` 和 `test_daemon_plan.py`。
+任何失败停止派发并回收正在运行的其他项，不重试。
+
+`daemon_plan.py` 是共享清单：21 个 Python 脚本按真实 RAW_LOG_BUSYBOX/PATH
+条件展开为 21 或 23 个独立工作项，`daemon` 项仅执行原 Bash 剩余场景。
+所有工作项直接使用外层相同槽池和 isolation.Process；没有占槽等待子调度器。
+每项独立日志、计数、条件和耗时，比较入口检查完整展开集合。
+原 `bash tests/daemon/run.sh` 仍先串行执行全部 Python 变体，再执行全部 Bash
+断言和原等待；`--bash-only` 仅供 full gate 内部拆分使用。各脚本使用自己的
+临时 fixture，子进程归属清理不按进程名杀 sibling；未缩短生产周期或断言等待。
+完整串行、并行的墙钟与等价验收仍须由主控在同一提交上实际执行。
 
 全生命周期仅持一次 canonical-tree 锁；同树第二次调用拒绝。
 要求起始及终态 `git status --porcelain` 干净，HEAD 不变；不替用户 reset、

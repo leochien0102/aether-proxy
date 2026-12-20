@@ -11,31 +11,10 @@ FIX="$ROOT/tests/fixtures/sample"
 STUB_SRC="$ROOT/tests/stubs/daemon-bin"
 export AETHER_PROXY_TEST_LOGFILTER="$ROOT/aether-proxy/files/aether-proxy-logfilter.awk"
 export AETHER_PROXY_TEST_RAW_LOG_COLLECTOR="$ROOT/aether-proxy/files/aether-proxy-rawlog.sh"
-for raw_log_test in raw-log-burst.py raw-log-dup.py; do
-	RAW_LOG_BUSYBOX=0 python3 "$ROOT/tests/daemon/$raw_log_test" || exit 1
-	if [ "${RAW_LOG_BUSYBOX:-0}" = 1 ] || command -v busybox >/dev/null; then
-		RAW_LOG_BUSYBOX=1 python3 "$ROOT/tests/daemon/$raw_log_test" || exit 1
-	fi
-done
-python3 "$ROOT/tests/daemon/raw-log-noise.py" || exit 1
-python3 "$ROOT/tests/daemon/raw-log.py" || exit 1
-python3 "$ROOT/tests/daemon/logfilter.py" || exit 1
-python3 "$ROOT/tests/daemon/supervise-log.py" || exit 1
-python3 "$ROOT/tests/daemon/start-stop.py" || exit 1
-python3 "$ROOT/tests/daemon/stop-state.py" || exit 1
-python3 "$ROOT/tests/daemon/stop-during-xray-restart.py" || exit 1
-python3 "$ROOT/tests/daemon/pending-requests.py" || exit 1
-python3 "$ROOT/tests/daemon/instance-owner.py" || exit 1
-python3 "$ROOT/tests/daemon/usage-persist.py" || exit 1
-python3 "$ROOT/tests/daemon/usage-lifecycle.py" || exit 1
-python3 "$ROOT/tests/daemon/stopping-unit.py" || exit 1
-python3 "$ROOT/tests/daemon/version-gate.py" || exit 1
-python3 "$ROOT/tests/daemon/engine-selection.py" || exit 1
-python3 "$ROOT/tests/daemon/engine-upstream-compat.py" || exit 1
-python3 "$ROOT/tests/daemon/missing-events.py" || exit 1
-python3 "$ROOT/tests/daemon/config-recovery.py" || exit 1
-python3 "$ROOT/tests/daemon/startup-state-lock.py" || exit 1
-python3 "$ROOT/tests/daemon/hup-cleanup-lock.py" || exit 1
+# Internal full-gate work unit; the default entry still runs the entire suite.
+if [ "${1:-}" != --bash-only ]; then
+	python3 -B "$ROOT/tests/ci/daemon_plan.py" || exit 1
+fi
 T="$(mktemp -d)"
 QUIET="$T/cleanup.stderr"
 DAEMON_PID=''

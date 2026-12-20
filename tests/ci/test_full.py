@@ -82,10 +82,10 @@ class FullTests(unittest.TestCase):
 
     def test_manifest_keeps_original_27_and_three_quick_checks(self):
         plan = dict(full.tasks())
-        self.assertEqual(len(plan), 31)
+        self.assertEqual(len(plan), 32)
         self.assertEqual(plan['review'], ['bash', 'tests/review.sh', '--lint-only', 'origin/main'])
         self.assertEqual(sum(argv == ['bash', 'tests/ci/xray.sh'] for argv in plan.values()), 1)
-        for name in ('review_quick', 'isolation', 'full'):
+        for name in ('review_quick', 'isolation', 'full', 'daemon_plan'):
             self.assertIn('test_', plan[name][-1])
         self.assertEqual(plan['daemon'], ['bash', 'tests/daemon/run.sh'])
 
@@ -261,7 +261,7 @@ class FullTests(unittest.TestCase):
                 'exit_code': 0, 'clean_tree': True,
                 'items': [{'name': n, 'argv': a, 'status': 'passed', 'exit_code': 0,
                            'skip_reason': None, 'counts': full.evidence('PASS one\n')}
-                          for n, a in full.tasks()]}
+                          for n, a in full.expand(full.tasks(), {'RAW_LOG_BUSYBOX': '0', 'PATH': ''})]}
         right = copy.deepcopy(left)
         right['jobs'] = 4
         self.assertEqual(full.compare(left, right), [])
