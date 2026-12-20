@@ -18,8 +18,8 @@ print(fixture_result.stdout);
 let start = index(source, 'function install_with_rollback(');
 let end = index(source, '\n// UI packages follow');
 let diagnostic = recovery.backend_diagnostic;
-let hostile_diagnostic = diagnostic({ pid: {}, start: [], state: { state: { secret: 'SENSITIVE' }, last_probe: { ok: {} } }, rc: {} });
-assert(hostile_diagnostic.state == null, 'nested state entered scalar diagnostics');
+let hostile_diagnostic = diagnostic({ pid: {}, start: [], state: { state: { secret: 'SENSITIVE' }, version: { secret: 'SENSITIVE' }, last_probe: { ok: {} } }, rc: {} });
+assert(hostile_diagnostic.state == null && hostile_diagnostic.version == null, 'nested state entered scalar diagnostics');
 let dependencies = [ 'budget_ready', 'incomplete', 'installed_version', 'service_state',
 	'download_asset', 'package_asset', 'discard_asset', 'install_package',
 	'verify_package', 'verify_installed_version', 'activate_rollback', 'wait_for',
@@ -49,7 +49,9 @@ for (let scenario in cases) {
 		backend_diagnostic: diagnostic,
 		backend_instance: () => ({ known: true, pid: 100, start: '1', state: {
 			state: scenario == 'unhealthy' ? 'error' : 'degraded', last_probe: { ok: false, at: 2 }, credentials: 'SENSITIVE' } }),
-		backend_verify: () => {
+		backend_verify: (ctx, opts, before, admissible, target) => {
+			assert(target == (length(installs) == 1 ? forward.version : scenario == 'previous' ? current.version : prior.version),
+				scenario + ': transaction lost exact runtime target');
 			if (length(installs) == 1) return { ok: scenario == 'success', after: {},
 				preserve: index(scenario, 'unchanged') == 0 || scenario == 'recovery-protected',
 				unchanged: index(scenario, 'unchanged') == 0,
@@ -139,7 +141,7 @@ function policy_factory(env) {
 	};
 	return {
 		observe: (ctx, prior) => call(policy_module.backend_instance, null, scope, ctx, prior),
-		verify: (ctx, opts, before, admissible) => call(policy_module.backend_verify, null, scope, ctx, opts, before, admissible)
+		verify: (ctx, opts, before, admissible, target) => call(policy_module.backend_verify, null, scope, ctx, opts, before, admissible, target)
 	};
 }
 for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
@@ -149,7 +151,10 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister', 'unregistered-inadmissible', 'unregistered-unhealthy', 'unregistered-disabled',
 	'unregistered-degraded-handoff', 'unregistered-degraded-timeout', 'unregistered-degraded-inadmissible',
 	'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
-	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version' ]) {
+	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version',
+	'runtime-match', 'runtime-opkg', 'runtime-apk', 'runtime-release-mismatch', 'runtime-mismatch', 'runtime-empty', 'runtime-blank', 'runtime-object', 'runtime-null',
+	'runtime-unbound', 'runtime-stale-pid', 'runtime-stale-start', 'runtime-pid-object', 'runtime-start-int', 'runtime-unchanged',
+	'runtime-legacy', 'runtime-recovery-match', 'runtime-recovery-mismatch' ]) {
 	let now = 0, actions = [], reads = [], samples = 0;
 	let old = { state: index(scenario, 'unregistered-degraded-') == 0 ? 'degraded' : 'running',
 		started_at: 10, last_probe: { ok: true, at: 11 } };
@@ -165,6 +170,22 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		ticks = '2000';
 		state = { state: healthy ? 'running' : 'starting', started_at: 20,
 			last_probe: { ok: healthy, at: 21 } };
+		if (index(scenario, 'runtime-') == 0 && scenario != 'runtime-legacy') {
+			state.version = index(scenario, 'mismatch') >= 0 ? '1.0.0-3' : '2.0.0-3';
+			if (scenario == 'runtime-release-mismatch') state.version = '2.0.0-2';
+			if (scenario == 'runtime-apk') state.version = '2.0.0-r3';
+			state.daemon_pid = pid;
+			state.daemon_start = ticks;
+			if (scenario == 'runtime-empty') state.version = '';
+			if (scenario == 'runtime-blank') state.version = '  ';
+			if (scenario == 'runtime-object') state.version = {};
+			if (scenario == 'runtime-null') state.version = null;
+			if (scenario == 'runtime-unbound') delete state.daemon_pid;
+			if (scenario == 'runtime-stale-pid') state.daemon_pid = 100;
+			if (scenario == 'runtime-stale-start') state.daemon_start = '1000';
+			if (scenario == 'runtime-pid-object') state.daemon_pid = {};
+			if (scenario == 'runtime-start-int') state.daemon_start = 2000;
+		}
 	};
 	let env = {
 		C: constants, log: { event: () => {} },
@@ -255,8 +276,21 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop', 'absent-stopmark' ], scenario) >= 0) pid = null;
 	if (scenario == 'unregistered-unhealthy') state = { ...old, last_probe: { ok: false, at: 12 } };
 	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version', 'unregistered-inadmissible', 'unregistered-degraded-inadmissible' ], scenario) < 0;
-	let result = policy.verify(ctx, {}, before, admissible);
-	if (index(scenario, 'unregistered') == 0) {
+	if (index(scenario, 'runtime-') == 0) {
+		if (index(scenario, 'runtime-recovery-') == 0) pid = null;
+		else if (scenario == 'runtime-unchanged') state = { ...old, version: '2.0.0-3', daemon_pid: pid, daemon_start: ticks };
+		else make_new(true);
+	}
+	let result = policy.verify(ctx, {}, before, admissible,
+		index(scenario, 'runtime-') == 0 ? scenario == 'runtime-opkg' ? '2.0.0-3' : '2.0.0-r3' : null);
+	if (index(scenario, 'runtime-') == 0) {
+		let success = index([ 'runtime-match', 'runtime-opkg', 'runtime-apk', 'runtime-legacy', 'runtime-recovery-match' ], scenario) >= 0;
+		assert(result.ok == success, scenario + ': running version verification bypassed');
+		let recovering = index(scenario, 'runtime-recovery-') == 0;
+		assert(length(actions) == (recovering ? 1 : 0), scenario + ': changed activation policy');
+		if (!success) assert(result.preserve, scenario + ': disturbed healthy mismatching daemon');
+	}
+	else if (index(scenario, 'unregistered') == 0) {
 		let fresh = index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-degraded-handoff' ], scenario) >= 0;
 		assert(!length(actions), scenario + ': intervened during unregistered handoff');
 		assert(result.ok == fresh && result.preserve == (fresh ? null : true), scenario + ': incorrect handoff result');
@@ -349,7 +383,10 @@ for (let engine_only in [ false, true ]) {
 		component_version: { version_cmp: () => 1 }, C: { PROG: 'aether-proxy', PREREQ_ENGINE_FROM_VERSION: '1' },
 		backend_instance: () => ({ known: true, pid: 100, start: '1000', state: { state: 'running' } }),
 		prerequisite_prepare: () => ({ ok: true, changed: true, prerequisite: { action: 'installed' }, recovery: { path: '/cache' } }),
-		backend_verify: () => { observations++; return { ok: false, preserve: true, unchanged: prefix == 'INSTANCE_UNCHANGED:', after: { pid: 100 } }; },
+		backend_verify: (ctx, opts, before, admissible, target) => {
+			assert(target == '2', 'engine-only caller lost runtime target');
+			observations++; return { ok: false, preserve: true, unchanged: prefix == 'INSTANCE_UNCHANGED:', after: { pid: 100 } };
+		},
 		prerequisite_rollback: () => die('protected instance rolled back its engine'),
 		discard_asset: () => { discarded = true; },
 		prerequisite_result: (result, prerequisite) => ({ ...result, prerequisite }), log: { event: () => {} }, backend_diagnostic: diagnostic
@@ -364,6 +401,25 @@ for (let engine_only in [ false, true ]) {
 }
 print('PASS backend caller: prerequisite and engine-only protection\n');
 
+let dependency_recovered = false;
+let recovery_caller_env = {
+	budget_ready: () => true, incomplete: () => die('unexpected budget failure'),
+	component_version: { version_cmp: () => 1 }, C: { PROG: 'aether-proxy', PREREQ_ENGINE_FROM_VERSION: '1' },
+	backend_instance: () => ({ known: true, pid: 100, start: '1000', state: { state: 'running', version: '1.0.0-3' } }),
+	prerequisite_prepare: () => ({ ok: true, changed: true, prerequisite: {}, recovery: { path: '/cache' } }),
+	backend_verify: (ctx, opts, before, admissible, target) => {
+		assert(target == '1.0.0-3', 'dependency recovery used updater/forward version');
+		dependency_recovered = true;
+		return { ok: true };
+	},
+	prerequisite_rollback: () => true, discard_asset: () => {},
+	prerequisite_result: result => result, log: { event: () => {} }, backend_diagnostic: diagnostic
+};
+let dependency_caller = caller_factory(...map(caller_names, key => recovery_caller_env[key]));
+dependency_caller({}, { ctx: {} }, {}, '2', () => ({ ok: false, detail: 'fixture failure' }));
+assert(dependency_recovered, 'dependency recovery did not verify its running target');
+print('PASS backend caller: dependency recovery runtime target\n');
+
 start = index(source, 'function package_update_selected(');
 end = index(source, '\nexport function package_update(');
 let bridge_names = [ 'C', 'log', 'system_path', 'platform', 'installed_version', 'bridge_plan',
@@ -377,7 +433,10 @@ let bridge_env = {
 	installed_version: () => ({ ok: true, version: '1' }),
 	bridge_plan: () => ({ ok: true, active: true, remaining: 2, next: { version: '2', asset: {} } }),
 	group_failure: () => die('unexpected group failure'), terminal_companions: () => die('unexpected terminal'),
-	getenv: () => null, install_target: () => protected,
+	getenv: () => null, install_target: (opts, selected, plat, target) => {
+		assert(target == '2', 'bridge caller lost per-hop runtime target');
+		return protected;
+	},
 	update_together: () => die('unexpected group'), install_with_rollback: () => die('unexpected install'),
 	write_updates: () => ({ ok: true }), continue_chain: () => die('protected bridge handed off'),
 	package_asset: () => die('unexpected direct asset')

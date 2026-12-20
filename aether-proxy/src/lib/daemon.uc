@@ -1302,6 +1302,16 @@ function run(args) {
 	};
 	let daemon_started_at = time();
 	ctx.started_at = daemon_started_at;
+	let pid = fs.readlink(`${C.PROC_DIR}/self`);
+	let stat = fs.readfile(`${C.PROC_DIR}/self/stat`);
+	let fields = stat == null ? [] : split(trim(substr(stat, rindex(stat, ')') + 1)), /[[:space:]]+/);
+	if (!match(pid ?? '', /^[1-9][0-9]*$/) || stat == null || rindex(stat, ')') < 0 ||
+		!match(fields[19] ?? '', /^[0-9]+$/)) {
+		event_failure(ctx, 'identity', 'cannot read own process identity');
+		release_instance_lock();
+		return 1;
+	}
+	state.bind_instance(run_dir(ctx), C.VERSION, +pid, fields[19], daemon_started_at);
 	let recovered = state.usage_today_of(state.read(run_dir(ctx)), daemon_started_at);
 	if (recovered?.date === usage.local_date(daemon_started_at))
 		ctx.startup_usage_today = recovered;
@@ -1315,7 +1325,6 @@ function run(args) {
 		release_instance_lock();
 		return 1;
 	}
-	let pid = fs.readlink(`${C.PROC_DIR}/self`);
 	let pid_file = `${run_dir(ctx)}/${C.DAEMON_PID_FILE}`;
 	if (pid == null || !sys.write_atomic(pid_file, `${pid}\n`)) {
 		// docs/04: without a pid file cleanup --wait cannot see us, so do not start.

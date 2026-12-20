@@ -1044,7 +1044,7 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 	if (name == C.PROG) {
 		actual = installed_version(ctx, pm, name);
 		activation = backend_verify(ctx, opts, before_instance,
-			installed.ok && actual.ok && actual.version == asset.version);
+			installed.ok && actual.ok && actual.version == asset.version, asset.version);
 		if (activation.preserve)
 			return protected_result(activation);
 	}
@@ -1096,7 +1096,7 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 	log.event('error', 'UPDATE_ROLLED_BACK', { package: name, version: rollback.version });
 	let recovery = name == C.PROG ? backend_verify(ctx, opts,
 		{ ...rollback_before, manual_stop: before_instance.manual_stop,
-			state: before_state == null ? null : { ...rollback_before.state, state: before_state.state } }, true) : null;
+			state: before_state == null ? null : { ...rollback_before.state, state: before_state.state } }, true, rollback.version) : null;
 	let activated = name == C.PROG ? recovery.ok : activate_rollback(ctx, name, before_state);
 	if (name == C.PROG && !activated) {
 		let detail = (recovery?.preserve ? 'INSTANCE_UNCONFIRMED: ' : '') +
@@ -1340,7 +1340,7 @@ function install_target(opts, selected, plat, target, install) {
 		if (status == 'failed')
 			companion_failed = true;
 	if (result.ok && transaction.changed && result.value?.from == result.value?.to) {
-		let activation = backend_verify(ctx, opts, before, true);
+		let activation = backend_verify(ctx, opts, before, true, target);
 		if (!activation.ok) {
 			let detail = (activation.preserve ? (activation.unchanged ? 'INSTANCE_UNCHANGED: ' : 'INSTANCE_UNCONFIRMED: ') : '') +
 				'engine-only installation not activated; ' + sprintf('%.J', {
@@ -1361,7 +1361,7 @@ function install_target(opts, selected, plat, target, install) {
 		if (!prerequisite_rollback(ctx, plat, transaction))
 			result.detail = (result.detail ?? result.code) + '; engine rollback failed';
 		// Dependency recovery must obey the same no-disruption instance policy.
-		backend_verify(ctx, opts, before, true);
+		backend_verify(ctx, opts, before, true, before.state?.version);
 	}
 	if (transaction.recovery?.path != null)
 		discard_asset(transaction.recovery.path);

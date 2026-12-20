@@ -136,6 +136,7 @@ export function backend_diagnostic(sample) {
 	return { pid: type(sample?.pid) == 'int' ? sample.pid : null,
 		start: type(sample?.start) == 'string' ? sample.start : null,
 		state: type(sample?.state?.state) == 'string' ? sample.state.state : null,
+		version: type(sample?.state?.version) == 'string' ? sample.state.version : null,
 		probe_ok: type(sample?.state?.last_probe?.ok) == 'bool' ? sample.state.last_probe.ok : null,
 		rc: type(sample?.rc) == 'int' ? sample.rc : null };
 };
@@ -172,7 +173,26 @@ function backend_check(ctx, opts) {
 	return sys.run(argv, { timeout: 35, quiet: true }).code == 0;
 }
 
-export function backend_verify(ctx, opts, before, admissible) {
+// C.VERSION includes the package release: only apk's optional 'r' is equivalent.
+function runtime_version_key(version) {
+	let release = match(version, /^(.*)-r?([0-9]+)$/);
+	return release ? release[1] + '-' + release[2] : version;
+}
+
+function backend_version(sample, target) {
+	let state = sample.state;
+	// Absence alone is the legacy contract; null, empty and wrong types are not legacy.
+	if (index(keys(state ?? {}), 'version') < 0)
+		return true;
+	if (type(state.version) != 'string' || trim(state.version) == '' ||
+		type(state.daemon_pid) != 'int' || state.daemon_pid != sample.pid ||
+		type(state.daemon_start) != 'string' || state.daemon_start != sample.start)
+		return false;
+	return target == null || type(target) == 'string' &&
+		runtime_version_key(state.version) == runtime_version_key(target);
+}
+
+export function backend_verify(ctx, opts, before, admissible, target) {
 	let after = backend_instance(ctx, before);
 	let protected_result = () => ({ ok: false, preserve: true,
 		unchanged: !after.unregistered && backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
@@ -210,7 +230,7 @@ export function backend_verify(ctx, opts, before, admissible) {
 		backend_healthy(sample) && type(sample.state.started_at) == 'int' && type(sample.state.last_probe.at) == 'int' &&
 		sample.state.started_at > (before.state?.started_at ?? 0) &&
 		sample.state.last_probe.at >= sample.state.started_at &&
-		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0);
+		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0) && backend_version(sample, target);
 	if (after.pid == null) {
 		wait_for(ctx, min((draining ? 2 : 1) * poll_seconds(), remaining()), () => {
 			after = backend_instance(ctx, before);

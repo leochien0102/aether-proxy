@@ -11,6 +11,12 @@ let last_error = null;
 // A process-local stop barrier also covers reloads which finish while pumping uloop.
 // No completion may change any published stopping field before the final stopped write (04).
 let stopping = {};
+// Only the daemon binds an instance; CLI read/modify/write never uses its own C.VERSION.
+let instances = {};
+
+export function bind_instance(run_dir, version, pid, start, started_at) {
+	instances[run_dir] = { version, daemon_pid: pid, daemon_start: start, started_at };
+};
 
 function fs_err() {
 	return fs.error() ?? 'unknown error';
@@ -62,6 +68,9 @@ function write_value(run_dir, obj) {
 		return null;
 	}
 
+	// Pin every daemon publication, including monitor/reload and full replacement states.
+	for (let key, value in instances[run_dir] ?? {})
+		obj[key] = value;
 	let path = run_dir + '/' + C.STATE_FILE;
 	// TODO(design): docs/04 does not say whether state.write should create a missing run directory.
 	let result = sys.write_atomic(path, sprintf('%.J', obj) + '\n');
