@@ -185,7 +185,7 @@ export function backend_verify(ctx, opts, before, admissible) {
 	// A cached successful probe is not evidence that shutdown has finished.
 	let draining = admissible && before.known && before.pid != null &&
 		(after.state?.state == 'stopping' ||
-			backend_same(before, after) && after.unregistered && after.state?.state == 'running');
+			backend_same(before, after) && after.unregistered && index([ 'running', 'degraded' ], after.state?.state) >= 0);
 	if (draining && !wait_for(ctx, remaining(), () => {
 		after = backend_instance(ctx, before);
 		return after.known && !after.unregistered && after.state?.state != 'stopping' &&

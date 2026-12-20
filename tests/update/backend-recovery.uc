@@ -146,10 +146,13 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	'unknown', 'old-unhealthy', 'old-recovery-failed', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
 	'missing-probe', 'new-missing-probe', 'missing-state', 'unregistered',
-	'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister', 'unregistered-inadmissible', 'unregistered-unhealthy', 'unregistered-disabled', 'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
+	'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister', 'unregistered-inadmissible', 'unregistered-unhealthy', 'unregistered-disabled',
+	'unregistered-degraded-handoff', 'unregistered-degraded-timeout', 'unregistered-degraded-inadmissible',
+	'wrong-command', 'zombie', 'pid-race', 'hook-stopmark', 'absent-stopmark',
 	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version' ]) {
 	let now = 0, actions = [], reads = [], samples = 0;
-	let old = { state: 'running', started_at: 10, last_probe: { ok: true, at: 11 } };
+	let old = { state: index(scenario, 'unregistered-degraded-') == 0 ? 'degraded' : 'running',
+		started_at: 10, last_probe: { ok: true, at: 11 } };
 	let state = old, pid = 100, ticks = '1000', switched = false;
 	let uncertain = index([ 'unknown', 'wrong-command', 'zombie', 'pid-race', 'malformed-list', 'malformed-service', 'malformed-instance' ], scenario) >= 0;
 	if (scenario == 'stopped' || scenario == 'stopped-check-fails') state = { state: 'stopped' };
@@ -198,7 +201,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 				}
 				if (scenario == 'stop-cancelled' && now >= 2) state = old;
 				if (scenario == 'unregistered-stopping' && now == 1) state = { ...old, state: 'stopping' };
-				if (index([ 'unregistered-handoff', 'unregistered-stopping' ], scenario) >= 0 && now >= 2) make_new(true);
+				if (index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-degraded-handoff' ], scenario) >= 0 && now >= 2) make_new(true);
 				if (index([ 'delayed', 'starting', 'hook-stopmark' ], scenario) >= 0) make_new(true);
 				return { code: 0 };
 			}
@@ -211,7 +214,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 				if (scenario == 'unknown' && switched) return { code: 7 };
 				return { code: 0, stdout: sprintf('%.J', { 'aether-proxy': { instances: {
 					'aether-proxy': pid == null || index(scenario, 'unregistered') == 0 && switched &&
-						(index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister' ], scenario) < 0 || now < 2) ? { running: false } : {
+						(index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister', 'unregistered-degraded-handoff' ], scenario) < 0 || now < 2) ? { running: false } : {
 						running: true, pid, command: [ constants.PROG_EXEC, 'daemon' ] }
 				} } }) };
 			}
@@ -251,14 +254,14 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	}
 	if (index([ 'absent', 'delayed', 'disabled', 'manual-stop', 'absent-stopmark' ], scenario) >= 0) pid = null;
 	if (scenario == 'unregistered-unhealthy') state = { ...old, last_probe: { ok: false, at: 12 } };
-	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version', 'unregistered-inadmissible' ], scenario) < 0;
+	let admissible = index([ 'wrong-version-healthy', 'install-failed-healthy', 'new-wrong-version', 'unregistered-inadmissible', 'unregistered-degraded-inadmissible' ], scenario) < 0;
 	let result = policy.verify(ctx, {}, before, admissible);
 	if (index(scenario, 'unregistered') == 0) {
-		let fresh = index([ 'unregistered-handoff', 'unregistered-stopping' ], scenario) >= 0;
+		let fresh = index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-degraded-handoff' ], scenario) >= 0;
 		assert(!length(actions), scenario + ': intervened during unregistered handoff');
 		assert(result.ok == fresh && result.preserve == (fresh ? null : true), scenario + ': incorrect handoff result');
 		assert(result.unchanged == (fresh ? null : scenario == 'unregistered-reregister'), scenario + ': unregistered identity mislabeled unchanged');
-		assert(now == (scenario == 'unregistered-inadmissible' ? 0 : fresh || scenario == 'unregistered-reregister' ? 2 : 8), scenario + ': incorrect observation window');
+		assert(now == (index([ 'unregistered-inadmissible', 'unregistered-degraded-inadmissible' ], scenario) >= 0 ? 0 : fresh || scenario == 'unregistered-reregister' ? 2 : 8), scenario + ': incorrect observation window');
 	}
 	else if (scenario == 'stop-timeout' || scenario == 'stop-cancelled') {
 		assert(result.preserve && !result.ok && !length(actions), scenario + ': intervened during stop');
