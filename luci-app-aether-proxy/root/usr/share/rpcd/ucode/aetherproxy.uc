@@ -173,6 +173,14 @@ function job_argv(kind, args) {
 	if (kind == 'update_data')
 		return length(args) == 0 ? [ 'job', 'start', 'update', 'data' ] : null;
 
+	if (kind == 'update_activate') {
+		if (length(args) != 3 || length(args[0]) > 128 ||
+			match(args[0], /^[0-9]+\.[0-9]+\.[0-9]+(_beta[0-9]+)?-r?[0-9]+$/) == null ||
+			match(args[1], /^[1-9][0-9]*$/) == null || match(args[2], /^[0-9]+$/) == null)
+			return null;
+		return [ 'job', 'start', 'update', 'activate', ...args ];
+	}
+
 	if (kind == 'update_package') {
 		// [<package>] or ["aether-xray", "--previous"] (docs/08: older UI/backend configs are unsafe).
 		if (length(args) < 1 || length(args) > 2)
@@ -201,6 +209,15 @@ const methods = {
 	status: {
 		call: function(req) {
 			return call_cli([ 'status' ], DEFAULT_TIMEOUT_SECS);
+		},
+		args: {}
+	},
+
+	update_diagnostic: {
+		call: function(req) {
+			if (length(filter(keys(req?.args ?? {}), key => key != 'ubus_rpc_session')))
+				return usage('update_diagnostic takes no arguments');
+			return call_cli([ 'update', 'diagnostic' ], COMPONENTS_TIMEOUT_SECS);
 		},
 		args: {}
 	},

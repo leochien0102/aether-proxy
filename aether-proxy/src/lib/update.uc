@@ -19,7 +19,7 @@ import * as net from 'aetherproxy.net';
 import * as sys from 'aetherproxy.sys';
 import { fs_err as fs_error, system_path } from 'aetherproxy.sys';
 import { service_state, wait_limit, wait_for, backend_instance, backend_diagnostic,
-	backend_healthy, backend_same, backend_preserve, backend_verify } from 'aetherproxy.update_recovery';
+	backend_healthy, backend_same, backend_preserve, backend_verify, backend_runtime_version, runtime_version_key } from 'aetherproxy.update_recovery';
 
 // Internal handoff state is scheduling metadata, never a substitute for signed policy.
 let chain_deadline = null;
@@ -247,6 +247,81 @@ function installed_metadata(ctx, pm, name, with_provides) {
 function installed_version(ctx, pm, name) {
 	return installed_metadata(ctx, pm, name);
 }
+
+function activation_context(opts) {
+	let root = opts.sys_root ?? '';
+	let ctx = { root, bin_dir: opts.bin_dir ?? null,
+		run_dir: opts.run_dir ?? system_path(root, C.RUN_DIR) };
+	let pm = package_manager(ctx.bin_dir);
+	ctx.pm_bin = pm?.path;
+	ctx.pm = pm?.name;
+	return ctx;
+}
+
+function activation_snapshot(ctx, opts) {
+	let installed = ctx.pm == null ? null : installed_version(ctx, ctx.pm, C.PROG);
+	let sample = backend_instance(ctx);
+	let runtime = backend_runtime_version(sample);
+	let version = installed?.ok && type(installed.version) == 'string' && length(installed.version) <= 128 &&
+		match(installed.version, /^[0-9]+\.[0-9]+\.[0-9]+(_beta[0-9]+)?-r?[0-9]+$/) ? installed.version : null;
+	let loaded = config.load(uci.cursor(opts.confdir));
+	let receipt_path = `${ctx.run_dir}/backend-activation.json`;
+	let attempted = read_object(receipt_path);
+	let receipt_ok = attempted != null ? type(attempted.pid) == 'int' && type(attempted.start) == 'string' &&
+		type(attempted.installed) == 'string' : fs.stat(receipt_path) == null && fs_error() == 'No such file or directory';
+	let eligible = receipt_ok && version != null && runtime != null &&
+		runtime_version_key(version) != runtime_version_key(runtime) &&
+		runtime_version_key(version) == runtime_version_key(C.VERSION) &&
+		loaded.ok && loaded.snapshot?.main?.enabled == true && !sample.manual_stop && backend_healthy(sample) &&
+		!(attempted?.pid == sample.pid && attempted?.start == sample.start && attempted?.installed == version);
+	return { sample, value: { installed: version, runtime, pid: sample.known ? sample.pid : null,
+		start: sample.known ? sample.start : null, healthy: backend_healthy(sample),
+		enabled: loaded.ok && loaded.snapshot?.main?.enabled == true,
+		state: runtime == null || version == null ? 'unknown' :
+			runtime_version_key(version) == runtime_version_key(runtime) ? 'active' : 'mismatch',
+		can_activate: eligible } };
+}
+
+export function backend_status(opts) {
+	opts ??= {};
+	return { ok: true, ...activation_snapshot(activation_context(opts), opts).value };
+};
+
+export function backend_activate(opts, expected, pid, start) {
+	opts ??= {};
+	let ctx = activation_context(opts);
+	let refused = () => ({ ok: false, code: 'ACTIVATION_REFUSED', action: 'none', exit: 1 });
+	if (type(expected) != 'string' || length(expected) > 128 ||
+		!match(expected, /^[0-9]+\.[0-9]+\.[0-9]+(_beta[0-9]+)?-r?[0-9]+$/) ||
+		!match(pid ?? '', /^[1-9][0-9]*$/) || !match(start ?? '', /^[0-9]+$/)) return refused();
+	if (!sys.mkdir_p(ctx.run_dir)) return refused();
+	// Serialize direct CLI callers too; job workers already share the update-family lock.
+	let lock = sys.lock(`${ctx.run_dir}/backend-activation.lock`);
+	if (lock == null) return refused();
+	let before = activation_snapshot(ctx, opts);
+	let result = refused();
+	if (before.value.can_activate && before.value.installed == expected &&
+		before.sample.pid == +pid && before.sample.start == start) {
+		let ready = () => {
+			let installed = installed_version(ctx, ctx.pm, C.PROG);
+			return installed.ok && installed.version == expected;
+		};
+		let verified = backend_verify(ctx, opts, before.sample, true, expected, { explicit: true, ready,
+			claim: () => {
+				let final = activation_snapshot(ctx, opts);
+				return final.value.can_activate && final.value.installed == expected &&
+					backend_same(before.sample, final.sample) && final.value.runtime == before.value.runtime &&
+					sys.write_atomic(`${ctx.run_dir}/backend-activation.json`,
+						sprintf('%.J', { installed: expected, pid: +pid, start }) + '\n');
+			} });
+		result = { ok: verified.ok, code: verified.ok ? 'ACTIVATION_VERIFIED' :
+			ctx.backend_actions ? 'ACTIVATION_UNCONFIRMED' : 'ACTIVATION_REFUSED',
+			action: ctx.backend_actions ? 'restart' : 'none', exit: verified.ok ? 0 : 1,
+			...activation_snapshot(ctx, opts).value };
+	}
+	lock.close();
+	return result;
+};
 
 function version_parts(version) {
 	// Firmware and SDK packages use both suffixes; treating -N as upstream loses its release order.

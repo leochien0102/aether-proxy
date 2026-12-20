@@ -175,10 +175,20 @@ function backend_check(ctx, opts) {
 }
 
 // C.VERSION includes the package release: only apk's optional 'r' is equivalent.
-function runtime_version_key(version) {
+export function runtime_version_key(version) {
 	let release = match(version, /^(.*)-r?([0-9]+)$/);
 	return release ? release[1] + '-' + release[2] : version;
-}
+};
+
+// Explicit activation must not inherit the legacy missing-version success contract.
+export function backend_runtime_version(sample) {
+	let state = sample?.state;
+	return sample?.known && sample.registered_running == true && !sample.unregistered &&
+		type(state?.version) == 'string' && length(state.version) <= 128 &&
+		match(state.version, /^[0-9]+\.[0-9]+\.[0-9]+(_beta[0-9]+)?-r?[0-9]+$/) != null &&
+		type(state.daemon_pid) == 'int' && state.daemon_pid == sample.pid &&
+		type(state.daemon_start) == 'string' && state.daemon_start == sample.start ? state.version : null;
+};
 
 function backend_version(sample, target) {
 	let state = sample.state;
@@ -227,7 +237,8 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 		backend_healthy(sample) && type(sample.state.started_at) == 'int' && type(sample.state.last_probe.at) == 'int' &&
 		sample.state.started_at > (before.state?.started_at ?? 0) &&
 		sample.state.last_probe.at >= sample.state.started_at &&
-		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0) && backend_version(sample, target);
+		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0) && backend_version(sample, target) &&
+		(!forward_restart?.explicit || backend_runtime_version(sample) != null);
 	let handoff = () => after.unregistered || after.state?.state == 'stopping' || !backend_same(before, after);
 	let finish_handoff = () => {
 		// A hook may begin during either recheck. Observe it, never add a restart.
@@ -238,7 +249,8 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 			after = backend_instance(ctx, before);
 			return fresh(after) || !after.known || after.manual_stop || !enabled();
 		});
-		return fresh(after) && !after.manual_stop && enabled() ? { ok: true, after } : protected_result();
+		return fresh(after) && !after.manual_stop && enabled() &&
+			(!forward_restart?.explicit || forward_restart.ready()) ? { ok: true, after } : protected_result();
 	};
 	let controlled = false;
 	let window_observed = false;
@@ -262,6 +274,8 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 		return protected_result();
 	if (window_observed && !controlled && handoff())
 		return finish_handoff();
+	if (forward_restart?.explicit && !controlled)
+		return protected_result();
 	if (!controlled && backend_preserve(before, after))
 		return protected_result();
 	if (!admissible)
@@ -305,6 +319,8 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 	}
 	if (ctx.backend_actions)
 		return { ...protected_result(), unchanged: false };
+	if (forward_restart?.explicit && !forward_restart.claim())
+		return protected_result();
 	ctx.backend_actions = 1;
 	let init = system_path(ctx.root, C.UPDATE_INIT);
 	let action = after.pid == null ? 'start' : 'restart';
@@ -315,7 +331,7 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 	after = backend_instance(ctx, before);
 	let ok = recovered.code == 0 && wait_for(ctx, remaining(), () => {
 		after = backend_instance(ctx, before);
-		return fresh(after);
+		return fresh(after) && (!forward_restart?.explicit || !after.manual_stop && enabled() && forward_restart.ready());
 	});
 	let preserve = !ok && (backend_preserve(before, after) ||
 		after.pid != null && (after.state == null || backend_healthy(after)));

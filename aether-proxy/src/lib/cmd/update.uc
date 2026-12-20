@@ -45,6 +45,12 @@ export function run(args) {
 	let parsed = parse_args(args);
 	if (parsed.error)
 		return usage({ json: index(args, '--json') >= 0 }, parsed.error);
+	if (!parsed.opts.previous && (parsed.positional[0] == 'diagnostic' && length(parsed.positional) == 1 ||
+		parsed.positional[0] == 'activate' && length(parsed.positional) == 4)) {
+		let result = parsed.positional[0] == 'diagnostic' ? update.backend_status(parsed.opts) :
+			update.backend_activate(parsed.opts, parsed.positional[1], parsed.positional[2], parsed.positional[3]);
+		return pipeline.finish(parsed.opts, result, result.exit ?? 0, result.code ?? 'backend diagnostic');
+	}
 	if (parsed.positional[0] == 'package' && length(parsed.positional) == 2) {
 		if (parsed.opts.previous && parsed.positional[1] != C.XRAY_CORE_PACKAGE)
 			return usage(parsed.opts, `--previous is only supported for ${C.XRAY_CORE_PACKAGE}`);

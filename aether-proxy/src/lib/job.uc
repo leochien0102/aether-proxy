@@ -196,6 +196,8 @@ function kind_for(argv) {
 		return 'update_check';
 	if (length(argv) >= 2 && argv[0] == 'update' && argv[1] == 'data')
 		return 'update_data';
+	if (length(argv) >= 5 && argv[0] == 'update' && argv[1] == 'activate')
+		return 'update_activate';
 	if (length(argv) >= 3 && argv[0] == 'update' && argv[1] == 'package')
 		return 'update_package';
 	return null;

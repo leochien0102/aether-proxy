@@ -123,6 +123,17 @@ function package_result(name, r) {
 		' ' + _('Page files may have changed; please refresh your browser.', 'aether-proxy') : '');
 }
 return baseclass.extend({
+	backend_diagnostic: function(diagnostic) {
+		const d = diagnostic?.ok === true ? diagnostic : {};
+		const installed = typeof d.installed == 'string' ? d.installed : _('Unknown', 'aether-proxy');
+		const runtime = typeof d.runtime == 'string' ? d.runtime : _('Unknown (legacy or unbound instance)', 'aether-proxy');
+		const state = d.state == 'active' ? _('Installed backend is active', 'aether-proxy') :
+			d.state == 'mismatch' ? _('Installed and running backend versions differ', 'aether-proxy') :
+			_('Backend activation is unknown; do not assume the installed version is running', 'aether-proxy');
+		return { text: _('Backend installed: %s; identity-bound runtime: %s. %s', 'aether-proxy').format(installed, runtime, state),
+			can_activate: d.can_activate === true && d.state == 'mismatch' && typeof d.installed == 'string' &&
+				typeof d.runtime == 'string' && Number.isInteger(d.pid) && d.pid > 0 && typeof d.start == 'string' };
+	},
 	// Persist versions only, never channel URLs, assets, paths or backend details.
 	version_summary: function(status) {
 		const packages = {};
@@ -143,7 +154,7 @@ return baseclass.extend({
 			if (!raw || raw.length > 4096) return null;
 			const task = JSON.parse(raw);
 			if (!/^j_[0-9]+_[0-9]+$/.test(task.id) || task.id.length > 80 ||
-				!['update_check', 'update_package', 'update_data', 'update_unknown'].includes(task.kind) ||
+				!['update_check', 'update_package', 'update_data', 'update_activate', 'update_unknown'].includes(task.kind) ||
 				(task.name != null && !PACKAGES.includes(task.name)) ||
 				typeof task.started != 'number' || !Number.isFinite(task.started) ||
 				task.started > now || now - task.started > 620000) return null;
@@ -152,6 +163,8 @@ return baseclass.extend({
 		} catch (_) { return null; }
 	},
 	job_progress: function(kind, name, previous, status) {
+		if (kind == 'update_activate')
+			return _('Activating the installed backend…', 'aether-proxy');
 		if (kind == 'update_unknown')
 			return _('Attaching to the running update job…', 'aether-proxy');
 		if (kind == 'update_data')
@@ -215,6 +228,8 @@ return baseclass.extend({
 					text = _('Not installed', 'aether-proxy');
 				else
 					text = p.newer ? _('Update available', 'aether-proxy') : _('Up to date', 'aether-proxy');
+				if (name == 'aether-proxy' && p?.installed != null && p.newer === false && !blocked && !bridge && p.asset != null)
+					text = _('Installed package is up to date; see runtime status below', 'aether-proxy');
 				return {
 					name,
 					installed: pending ? loading : (p ? (p.installed ?? _('Not installed', 'aether-proxy')) : '–'),
@@ -268,6 +283,15 @@ return baseclass.extend({
 	job_result: function(kind, name, job) {
 		// Job transport errors have no result; completed CLI failures do.
 		const r = job.result ?? { ...job, code: job.code ?? job.error };
+		if (kind == 'update_activate') {
+			if (r.code == 'ACTIVATION_VERIFIED' && r.ok === true && job.state != 'failed')
+				return _('Installed backend activation verified with a new healthy instance', 'aether-proxy');
+			if (r.code == 'ACTIVATION_UNCONFIRMED')
+				return _('One restart was dispatched, but activation was not verified. No reinstall or automatic retry was performed.', 'aether-proxy');
+			if (r.code == 'ACTIVATION_REFUSED')
+				return _('Activation refused because the service, installed version or instance changed, or this instance was already attempted. No restart was dispatched.', 'aether-proxy');
+			return failure(r);
+		}
 		if (kind == 'update_data' || kind == 'update_unknown')
 			return r.ok === false || job.state == 'failed' ? failure(r) : _('Update job complete', 'aether-proxy');
 		if (kind == 'update_check') {

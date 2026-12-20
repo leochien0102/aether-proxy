@@ -141,7 +141,7 @@ return view.extend({
 	load: function() {
 		return ap.load_config();
 	},
-	run: async function(kind, name, previous, saved) {
+	run: async function(kind, name, previous, saved, activationArgs) {
 		if (this.busy || (this.restoring && !saved)) return;
 		const operation = this.operation = {};
 		const lifetime = this.lifetime;
@@ -152,7 +152,7 @@ return view.extend({
 		let task = saved ?? { kind, name, previous: previous === true,
 			started: Date.now(), versions: model.version_summary(this.status) };
 		this.busy = true;
-		let timer;
+		let timer, refreshDiagnostic = false;
 		const progress = () => {
 			timer?.stop();
 			timer = ap.job_progress(this.progress, model.job_progress(task.kind, task.name, task.previous, this.status), task.started);
@@ -162,11 +162,11 @@ return view.extend({
 			if ((!current && this.operation === operation) || current?.id === task.id)
 				task_storage(task);
 		};
-		const track = (resume) => ap.run_job(task.kind, task.kind == 'update_check' ? [] :
+		const track = (resume) => ap.run_job(task.kind, task.kind == 'update_activate' ? (activationArgs ?? []) : task.kind == 'update_check' ? [] :
 			(previous ? [task.name, '--previous'] : [task.name]), job => {
 			if (!active()) return;
 			// BUSY can attach a check to an installation (or a rule-data update).
-			if (['update_check', 'update_package', 'update_data'].includes(job.kind)) {
+			if (['update_check', 'update_package', 'update_data', 'update_activate'].includes(job.kind)) {
 				task.kind = job.kind;
 				task.name = job.kind == 'update_package' ? job.argv?.[2] : undefined;
 				previous = job.argv?.includes('--previous') === true;
@@ -189,6 +189,9 @@ return view.extend({
 			progress();
 			const job = await track(!!saved);
 			if (!active() || job.cancelled) return;
+			refreshDiagnostic = task.kind == 'update_activate' ||
+				task.kind == 'update_package' && task.name == 'aether-proxy';
+			if (refreshDiagnostic) this.diagnostic = undefined;
 			timer.stop();
 			this.stale = true;
 			this.summary.textContent = model.job_result(task.kind, task.name, job);
@@ -226,8 +229,17 @@ return view.extend({
 				for (const button of this.jobButtons ?? []) button.disabled = false;
 				try { this.show_inventory(); }
 				catch (e) { this.summary.textContent = _('Operation failed: %s', 'aether-proxy').format(e?.message ?? String(e)); }
+				if (refreshDiagnostic) this.refresh_diagnostic(operation);
 			}
 		}
+	},
+	refresh_diagnostic: async function(operation) {
+		let diagnostic;
+		try { diagnostic = await ap.call('update_diagnostic'); }
+		catch (_) { diagnostic = undefined; }
+		if (this.operation !== operation || this.lifetime && !this.lifetime.active()) return;
+		this.diagnostic = diagnostic;
+		this.show_inventory();
 	},
 	package_button: function(row, label, previous) {
 		return E('button', { type: 'button', disabled: row.disabled || null,
@@ -246,6 +258,20 @@ return view.extend({
 				return this.run('update_package', row.bridge_required && !previous ? 'aether-proxy' : row.name, previous);
 			}) }, [ label ]);
 	},
+	activate_backend: async function() {
+		if (this.busy || this.stale || this.restoring || this.confirming) return;
+		const diagnostic = this.diagnostic;
+		if (diagnostic?.can_activate !== true) return;
+		this.confirming = true;
+		try {
+			if (!await ap.confirm({ title: _('Activate installed backend', 'aether-proxy'),
+				text: _('Restart the healthy service once to activate the installed backend? Connections may be briefly interrupted. No packages will be installed.', 'aether-proxy'),
+				ok: _('Activate installed backend', 'aether-proxy'), destructive: true })) return;
+			if (this.diagnostic !== diagnostic || this.busy || this.stale || this.restoring || this.lifetime && !this.lifetime.active()) return;
+			return this.run('update_activate', undefined, false, undefined,
+				[diagnostic.installed, String(diagnostic.pid), diagnostic.start]);
+		} finally { this.confirming = false; }
+	},
 	show_inventory: function() {
 		const vm = model.table(this.status, this.busy, Date.now() / 1000);
 		if (this.stale) vm.rows.forEach(row => {
@@ -258,6 +284,11 @@ return view.extend({
 			click: ui.createHandlerFn(this, function() { return this.run('update_check'); })
 		}, _('Check for updates', 'aether-proxy'));
 		const jobButtons = [check];
+		const backend = model.backend_diagnostic(this.diagnostic);
+		const activation = E('button', { type: 'button', class: 'cbi-button cbi-button-action',
+			disabled: this.busy || this.stale || this.restoring || !backend.can_activate || null,
+			click: ui.createHandlerFn(this, function() { return this.activate_backend(); }) }, _('Activate installed backend', 'aether-proxy'));
+		jobButtons.push(activation);
 		const table = E('table', { class: 'table' }, [
 			E('tr', { class: 'tr table-titles' },
 				[ _('Name', 'aether-proxy'), _('Installed', 'aether-proxy'), _('Version', 'aether-proxy'),
@@ -311,7 +342,8 @@ return view.extend({
 					+ 'white-space:normal; overflow-wrap:anywhere' }, model.manual_install_note())
 		]);
 		this.inventory.replaceChildren(ap.section({
-			body: [ heading, statusRow, table ]
+			body: [ heading, statusRow, table,
+				E('p', {}, [backend.text]), ...(backend.can_activate ? [activation] : []) ]
 		}), ap.section({
 			title: _('Running components', 'aether-proxy'),
 			description: E('span', { title: model.migration_note() },
@@ -330,6 +362,8 @@ return view.extend({
 		const saved = model.saved_task(task_storage());
 		if (!saved) task_storage(null);
 		this.status = saved?.versions;
+		this.diagnostic = undefined;
+		this.confirming = false;
 		this.stale = !!saved;
 		this.restoring = !!saved;
 		this.busy = false;
@@ -510,6 +544,7 @@ return view.extend({
 					this.status = status;
 					this.show_inventory();
 				});
+				this.refresh_diagnostic(operation);
 			}, 0);
 			return root;
 		});

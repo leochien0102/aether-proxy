@@ -9,6 +9,54 @@ msgid "The update did not take effect. The original service is still running nor
 msgstr "更新未生效，原服务仍正常运行，未重启、未回滚，请检查安装结果。"
 
 msgctxt "aether-proxy"
+msgid "Activate installed backend"
+msgstr "补激活已安装后端"
+
+msgctxt "aether-proxy"
+msgid "Restart the healthy service once to activate the installed backend? Connections may be briefly interrupted. No packages will be installed."
+msgstr "确认对健康服务重启一次，以激活已安装的后端？连接可能短暂中断，不会安装或重装任何软件包。"
+
+msgctxt "aether-proxy"
+msgid "Activating the installed backend…"
+msgstr "正在补激活已安装后端…"
+
+msgctxt "aether-proxy"
+msgid "Unknown (legacy or unbound instance)"
+msgstr "未知（旧版或未绑定当前实例）"
+
+msgctxt "aether-proxy"
+msgid "Installed backend is active"
+msgstr "已安装后端正在生效"
+
+msgctxt "aether-proxy"
+msgid "Installed and running backend versions differ"
+msgstr "已安装版与运行版不一致"
+
+msgctxt "aether-proxy"
+msgid "Backend activation is unknown; do not assume the installed version is running"
+msgstr "后端生效状态未知，不能认定已安装版正在运行"
+
+msgctxt "aether-proxy"
+msgid "Backend installed: %s; identity-bound runtime: %s. %s"
+msgstr "后端已安装：%s；当前实例绑定运行版：%s。%s"
+
+msgctxt "aether-proxy"
+msgid "Installed package is up to date; see runtime status below"
+msgstr "已安装软件包为最新；是否生效请看下方运行诊断"
+
+msgctxt "aether-proxy"
+msgid "Installed backend activation verified with a new healthy instance"
+msgstr "已验证新实例运行目标版本且健康，后端补激活成功"
+
+msgctxt "aether-proxy"
+msgid "One restart was dispatched, but activation was not verified. No reinstall or automatic retry was performed."
+msgstr "已派发一次重启，但未验证补激活成功；未重装，也未自动重试。"
+
+msgctxt "aether-proxy"
+msgid "Activation refused because the service, installed version or instance changed, or this instance was already attempted. No restart was dispatched."
+msgstr "服务、安装版或实例已变化，或该实例已尝试过补激活，已拒绝操作；未派发重启。"
+
+msgctxt "aether-proxy"
 msgid "Read process identity"
 msgstr "读取进程身份"
 

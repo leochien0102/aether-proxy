@@ -96,6 +96,7 @@ var METHODS = {
 	version: [],
 	status: [],
 	components: [],
+	update_diagnostic: [],
 	service: [ 'action' ],
 	check: [],
 	job_start: [ 'kind', 'args' ],
@@ -132,6 +133,7 @@ var METHODS = {
 var TIMEOUTS = {
 	call: 15,
 	long: 35,
+	update_diagnostic: 20,
 	components: 20, /* Live inventory: plugin 15s + 5s transport margin (docs/10 T10.4). */
 	job: 620,
 	job_poll: 2
@@ -161,7 +163,7 @@ var call_sequence = 0;
 
 /* Only observational RPCs belong to the document. Jobs and actions must never
    be replayed, even when an action happens to return read-like data. */
-var READS = [ 'version', 'status', 'components', 'events', 'probe_results',
+var READS = [ 'version', 'status', 'components', 'update_diagnostic', 'events', 'probe_results',
 	'probe_sites', 'sub_status', 'data_status', 'stats', 'stats_history', 'log', 'list_file', 'node_parse' ];
 var departing = false, hidden_document = false, navigation_epoch = 0;
 var navigation_timer = null;

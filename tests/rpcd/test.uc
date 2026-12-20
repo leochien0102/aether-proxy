@@ -335,6 +335,9 @@ function scenario_6() {
 		  want: [ 'job', 'start', 'sub', 'update', sub_id(0x9a), '--json' ] },
 		{ name: 'update_check without args', args: { kind: 'update_check' },
 		  want: [ 'job', 'start', 'update', 'check', '--json' ] },
+		{ name: 'update_activate with exact installed version and identity',
+		  args: { kind: 'update_activate', args: [ '2.0.0-r3', '100', '1000' ] },
+		  want: [ 'job', 'start', 'update', 'activate', '2.0.0-r3', '100', '1000', '--json' ] },
 		{ name: 'update_data with empty args', args: { kind: 'update_data', args: [] },
 		  want: [ 'job', 'start', 'update', 'data', '--json' ] },
 		{ name: 'update_package with a package', args: { kind: 'update_package', args: [ 'aether-xray' ] },
@@ -381,6 +384,12 @@ function scenario_7() {
 		{ name: 'sub_update with 2 ids', args: { kind: 'sub_update', args: [ sub_id(1), sub_id(2) ] } },
 		{ name: 'sub_update id wrong format', args: { kind: 'sub_update', args: [ 'sub_12345678' ] } },
 		{ name: 'sub_update id too long', args: { kind: 'sub_update', args: [ sub_id(1) + 'f' ] } },
+		{ name: 'activation missing identity', args: { kind: 'update_activate', args: [ '2.0.0-3', '100' ] } },
+		{ name: 'activation numeric pid', args: { kind: 'update_activate', args: [ '2.0.0-3', 100, '1000' ] } },
+		{ name: 'activation invalid version', args: { kind: 'update_activate', args: [ '--previous', '100', '1000' ] } },
+		{ name: 'activation invalid pid', args: { kind: 'update_activate', args: [ '2.0.0-3', '-1', '1000' ] } },
+		{ name: 'activation invalid start', args: { kind: 'update_activate', args: [ '2.0.0-3', '100', '../x' ] } },
+		{ name: 'activation injected option', args: { kind: 'update_activate', args: [ '2.0.0-3', '100', '1000', '--sys-root' ] } },
 		{ name: 'update_check with args', args: { kind: 'update_check', args: [ '--json' ] } },
 		{ name: 'update_data with args', args: { kind: 'update_data', args: [ 'force' ] } },
 		{ name: 'update_package aether-proxy --previous',
@@ -484,7 +493,7 @@ function scenario_10() {
 
 	expect_eq('10. ACL read methods match the read-only whitelist including stats',
 		show([ 'components', 'data_status', 'events', 'job_status', 'list_file', 'log', 'node_parse',
-			'probe_results', 'probe_sites', 'stats', 'stats_history', 'status', 'sub_status', 'version' ]),
+			'probe_results', 'probe_sites', 'stats', 'stats_history', 'status', 'sub_status', 'update_diagnostic', 'version' ]),
 		show(sort(app?.read?.ubus?.aetherproxy ?? [])));
 	expect_eq('10. ACL write methods match the write-only whitelist including log_clear',
 		show([ 'check', 'job_start', 'log_clear', 'log_truncate', 'mode_use', 'node_import', 'node_use',
@@ -499,7 +508,7 @@ function scenario_10() {
 	expect_eq('10. plugin exposes exactly the current methods',
 		show([ 'check', 'components', 'data_status', 'events', 'job_start', 'job_status', 'list_file', 'log',
 			'log_clear', 'log_truncate', 'mode_use', 'node_import', 'node_parse', 'node_use', 'probe_now', 'probe_results', 'probe_sites', 'probe_url',
-			'save_file', 'service', 'stats', 'stats_history', 'stats_quota', 'status', 'sub_status', 'version' ]),
+			'save_file', 'service', 'stats', 'stats_history', 'stats_quota', 'status', 'sub_status', 'update_diagnostic', 'version' ]),
 		names != null ? show(names) : null);
 
 	check('T10.4 components declares empty args', deep_eq(methods.components.args, {}), show(methods.components.args));
@@ -542,7 +551,7 @@ function scenario_10() {
 		deep_eq(rpcd_policy(methods.save_file.args), { name: 'string', content: 'string' }), show(methods.save_file.args));
 
 	let side_of = {
-		version: 'read', status: 'read', events: 'read', job_status: 'read',
+		version: 'read', status: 'read', events: 'read', job_status: 'read', update_diagnostic: 'read',
 		log: 'read', list_file: 'read', probe_results: 'read', sub_status: 'read',
 		data_status: 'read', stats: 'read', stats_history: 'read', components: 'read', probe_sites: 'read', node_parse: 'read',
 		stats_quota: 'write', log_clear: 'write', log_truncate: 'write', service: 'write', check: 'write',
@@ -551,10 +560,10 @@ function scenario_10() {
 	};
 
 	for (let name in names) {
-		let in_read = index(app?.read?.ubus?.aetherproxy ?? [], name) >= 0;
-		let in_write = index(app?.write?.ubus?.aetherproxy ?? [], name) >= 0;
+		let in_read = length(filter(app?.read?.ubus?.aetherproxy ?? [], method => method == name));
+		let in_write = length(filter(app?.write?.ubus?.aetherproxy ?? [], method => method == name));
 		check(`10. ${name}: listed exactly once in the ACL, under ${side_of[name]}`,
-			side_of[name] == 'read' ? (in_read && !in_write) : (!in_read && in_write),
+			side_of[name] == 'read' ? (in_read == 1 && in_write == 0) : (in_read == 0 && in_write == 1),
 			`read=${in_read}, write=${in_write}`);
 	}
 }
@@ -831,6 +840,7 @@ function scenario_sessions() {
 		version: { argv: [ 'version' ] },
 		status: { argv: [ 'status' ] },
 		components: { argv: [ 'components' ] },
+		update_diagnostic: { argv: [ 'update', 'diagnostic' ] },
 		check: { argv: [ 'check' ] },
 		job_start: { args: { kind: 'probe_nodes' }, argv: [ 'job', 'start', 'probe', 'nodes' ] },
 		job_status: { args: { id: 'j_1_2' }, argv: [ 'job', 'status', 'j_1_2' ] },
@@ -1149,6 +1159,33 @@ function scenario_stats_quota() {
 		deep_eq(methods.stats_quota.call({ args: { action: 'clear' } }), failure));
 }
 
+// T16.178: diagnostic reads never accept activation arguments; terminal results are verbatim.
+function scenario_activation() {
+	check('T16.178 diagnostic declares no arguments', deep_eq(methods.update_diagnostic.args, {}));
+	let diagnostic = { ok: true, installed: '2.0.0-3', runtime: '1.0.0-1', pid: 100,
+		start: '1000', healthy: true, enabled: true, state: 'mismatch', can_activate: true };
+	stub_ctrl({ exit: 0, stdout: show(diagnostic) });
+	let argv_of = watch_cli();
+	check('T16.178 diagnostic exact argv and unchanged response',
+		deep_eq(methods.update_diagnostic.call({ args: {} }), diagnostic) &&
+		deep_eq(argv_of(), [ 'update', 'diagnostic', '--json' ]));
+	for (let args in [ { installed: '2.0.0-3' }, { action: 'activate' }, { args: [] }, { confdir: '/tmp' } ]) {
+		let unused = watch_cli();
+		check('T16.178 diagnostic rejects arguments without execution',
+			methods.update_diagnostic.call({ args }).code == 'USAGE' && unused() == null);
+	}
+	for (let code in [ 'ACTIVATION_VERIFIED', 'ACTIVATION_REFUSED', 'ACTIVATION_UNCONFIRMED' ]) {
+		let verified = code == 'ACTIVATION_VERIFIED';
+		let result = { ok: verified, code, action: code == 'ACTIVATION_REFUSED' ? 'none' : 'restart' };
+		let terminal = { id: 'j_1_2', kind: 'update_activate', state: verified ? 'ok' : 'failed',
+			exit: verified ? 0 : 1, result };
+		stub_ctrl({ exit: 0, stdout: show(terminal) });
+		check('T16.178 activation terminal result preserved: ' + code,
+			deep_eq(methods.job_status.call({ args: { id: 'j_1_2' } }), terminal));
+	}
+}
+
+scenario_activation();
 scenario_1();
 scenario_2();
 scenario_3();

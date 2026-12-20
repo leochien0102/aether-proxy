@@ -56,6 +56,7 @@ const PLUGIN_METHODS = {
 	version: [],
 	status: [],
 	components: [],
+	update_diagnostic: [],
 	service: [ 'action' ],
 	check: [],
 	job_start: [ 'kind', 'args' ],

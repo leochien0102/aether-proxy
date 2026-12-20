@@ -38,6 +38,87 @@ function status(p = entry) {
 function row(s, busy = false) {
 	return model.table(s, busy, 160).rows[0];
 }
+test('T16.178 backend diagnostics never infer runtime from installed or cached versions', () => {
+	for (const d of [undefined, {}, { ok: false }, { ok: true, installed: '2.0.0-1', state: 'unknown' }]) {
+		const vm = model.backend_diagnostic(d);
+		assert.equal(vm.can_activate, false);
+		assert.match(vm.text, /未知|不能认定/);
+	}
+	const d = { ok: true, installed: '2.0.0-1', runtime: '1.0.0-1', pid: 100, start: '1000', state: 'mismatch', can_activate: true };
+	assert.equal(model.backend_diagnostic(d).can_activate, true);
+	assert.match(model.backend_diagnostic(d).text, /当前实例绑定运行版：1.0.0-1.*不一致/);
+	assert.equal(model.backend_diagnostic({ ...d, state: 'active' }).can_activate, false);
+	for (const [code, action, pattern] of [
+		['ACTIVATION_VERIFIED', true, /新实例.*健康.*成功/],
+		['ACTIVATION_REFUSED', false, /未派发重启/],
+		['ACTIVATION_UNCONFIRMED', false, /已派发一次重启.*未自动重试/]])
+		assert.match(model.job_result('update_activate', null, { state: action ? 'ok' : 'failed', result: { ok: action, code } }), pattern);
+});
+test('T16.178 activation requires explicit confirmation and reuses recoverable jobs without storing identity', async () => {
+	const h = await ready_view(status());
+	const d = { ok: true, installed: '2.0.0-1', runtime: '1.0.0-1', pid: 100, start: '1000', state: 'mismatch', can_activate: true };
+	h.page.diagnostic = d;
+	h.page.show_inventory();
+	assert.deepEqual(h.jobs, [], 'diagnostic read must not dispatch');
+	await buttons(h.page.inventory).find(b => text(b) == '补激活已安装后端').click();
+	assert.deepEqual(h.jobs, [], 'cancel must not dispatch');
+	assert.match(h.confirmations[0].text, /短暂中断.*不会安装或重装/);
+	h.ap.confirm = async () => true;
+	let starts = 0;
+	h.ap.run_job = async (kind, args, progress, options) => {
+		starts++;
+		assert.equal(kind, 'update_activate');
+		assert.deepEqual(args, ['2.0.0-1', '100', '1000']);
+		return { state: 'ok', result: { ok: true, code: 'ACTIVATION_VERIFIED' } };
+	};
+	h.ap.call = async method => method == 'update_diagnostic' ? { ...d, can_activate: false, state: 'active' } : status();
+	await h.page.activate_backend();
+	assert.equal(starts, 1);
+	assert.match(text(h.page.summary), /补激活成功/);
+	assert.equal(buttons(h.page.inventory).some(b => text(b) == '补激活已安装后端'), false);
+	const saved = model.saved_task(JSON.stringify({ id: 'j_1_2', kind: 'update_activate', started: Date.now(), pid: 100, start: '1000', installed: '2.0.0-1' }));
+	assert.equal(saved.kind, 'update_activate');
+	assert.equal(saved.pid, undefined);
+	assert.equal(saved.start, undefined);
+	assert.equal(saved.installed, undefined);
+	let resumed = false;
+	h.ap.run_job = async (kind, args, progress, options) => {
+		assert.equal(kind, 'update_activate');
+		assert.deepEqual(args, []);
+		assert.equal(options.id, 'j_1_2');
+		resumed = true;
+		return { state: 'failed', result: { ok: false, code: 'ACTIVATION_UNCONFIRMED' } };
+	};
+	await h.page.run(saved.kind, undefined, false, saved);
+	assert.equal(resumed, true);
+	assert.match(text(h.page.summary), /未自动重试/);
+});
+
+test('T16.178 pending or failed diagnostics never block job completion or recovery', async () => {
+	for (const reject of [false, true]) {
+		const h = await ready_view(status());
+		let finishDiagnostic;
+		const calls = [];
+		h.ap.call = method => {
+			calls.push(method);
+			if (method == 'status') return Promise.resolve(status());
+			return reject ? Promise.reject(new Error('diagnostic unavailable')) :
+				new Promise(resolve => { finishDiagnostic = resolve; });
+		};
+		h.ap.run_job = async () => ({ state: 'failed', result: { ok: false, code: 'ACTIVATION_UNCONFIRMED' } });
+		await h.page.run('update_activate');
+		assert.equal(h.page.busy, false);
+		assert.equal(h.page.stale, false);
+		assert.match(text(h.page.summary), /未自动重试/);
+		assert.deepEqual(calls, ['status', 'update_diagnostic']);
+		await h.page.run('update_check');
+		assert.deepEqual(calls, ['status', 'update_diagnostic', 'status']);
+		finishDiagnostic?.({ ok: true, state: 'mismatch', can_activate: true });
+		await Promise.resolve();
+		assert.equal(h.page.diagnostic, undefined, 'late diagnostic from an older operation is ignored');
+	}
+});
+
 test('T10.73 legacy manifest rows never become update or rollback actions', () => {
 	for (const owned of [false, true]) {
 		const s = status();
@@ -253,6 +334,7 @@ function load_view(config = {}, sessionStorage) {
 	const calls = [], loads = [], timers = [], maps = [], jobs = [], confirmations = [], writes = [] = [];
 	const ap = {
 		call: method => {
+			if (method == 'update_diagnostic') return Promise.resolve({ ok: true, state: 'unknown' });
 			let resolve;
 			const promise = new Promise(done => { resolve = done; });
 			calls.push({ method, resolve });
@@ -357,7 +439,7 @@ test('T11.14 updates view: companions dispatch only the bridge, then recheck wit
 		const r = table.children.find(n => text(n.children[0]) == name);
 		assert.equal(text(buttons(r)[0]), '先更新到 0.6.4（第 1/3 步）');
 		await buttons(r)[0].click();
-		assert.deepEqual(calls, [['update_package', ['aether-proxy']], ['update_check', []], ['status']]);
+		assert.deepEqual(calls, [['update_package', ['aether-proxy']], ['update_check', []], ['status'], ['update_diagnostic']]);
 		assert.match(text(h.page.summary), /请刷新页面后继续下一步更新/);
 		assert.equal(buttons(h.page.inventory).filter(b => text(b) == '先更新到 0.6.6（第 1/2 步）').length, 3);
 		assert.equal(h.root.children[0], form);
@@ -607,7 +689,7 @@ test('T16.33 Component updates keeps guidance in the heading and puts status bef
 	const h = await ready_view(status());
 	const [packages, components] = h.page.inventory.children;
 	const [heading, row, table] = packages.children;
-	assert.equal(packages.children.length, 3);
+	assert.equal(packages.children.length, 4);
 	assert.equal(heading.tag, 'h3');
 	const [title, note] = heading.children;
 	assert.equal(heading['aria-labelledby'], undefined);
@@ -721,7 +803,7 @@ test('update schedule keeps theme field indentation without changing compact and
 test('T8.9b scenario 7: view job wiring, rollback confirmation, validation and translations', () => {
 	const source = fs.readFileSync(path.join(RES, 'view/aether-proxy/updates.js'), 'utf8');
 	assert.match(source, /new form.Map\('aetherproxy'/);
-	assert.match(source, /ap.run_job\(task.kind, task.kind == 'update_check' \? \[\]/);
+	assert.match(source, /ap.run_job\(task.kind, task.kind == 'update_activate' \? \(activationArgs \?\? \[\]\) : task.kind == 'update_check' \? \[\]/);
 	assert.match(source, /previous \? \[task.name, '--previous'\]/);
 	assert.match(source, /cbi-button-remove/);
 	assert.match(source, /previous && !await ap\.confirm\(/);
@@ -1031,7 +1113,8 @@ test('T10.46: translated manual install guidance stays visible in the title row'
 		assert.equal(description.class, 'aether-update-manual-note');
 		assert.equal(text(description), model.manual_install_note());
 		assert.ok(descendants(description).every(node => !node.hidden && node.title == null));
-		assert.equal(packages.children.at(-1).tag, 'table');
+		assert.equal(packages.children[2].tag, 'table');
+		assert.match(text(packages.children[3]), /当前实例绑定运行版/);
 	}
 });
 test('T10.46 scenario 4: automatic recovery text remains unchanged for Xray and backend installs', async () => {

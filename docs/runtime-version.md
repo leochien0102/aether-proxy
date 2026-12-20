@@ -32,6 +32,18 @@
 
 超时后仍采样并保护存活健康实例；已经派发过动作的结果不得标成 `INSTANCE_UNCHANGED`。原有真正不健康实例的恢复策略保留，不借正向授权扩展到未知、手停或禁用服务。包钩子、全局配置和发布逻辑均不修改。
 
+## T16.178 更新页诊断与显式补激活
+
+更新页单独读取 `update_diagnostic`（只读 ACL，CLI `update diagnostic --json`），不依赖更新缓存推断运行版。响应仅含 `ok / installed / runtime / pid / start / healthy / enabled / state / can_activate` 标量，不返回 state.json、配置、命令参数或通道信息。安装版来自包数据库；运行版必须绑定当前 procd 注册、running 的 daemon PID/starttime，且版本格式已知。旧版缺字段、绑定过期、身份未知均显示未知，不能按安装版冒充。`-N` 与 `-rN` 等价。包「最新」只描述安装库存，不表示最新已生效。
+
+只有可信安装版与绑定运行版已知且不一致、当前 CLI 自身版本与安装版一致、服务启用且健康、无手停标记时，才提供「补激活已安装后端」。用户必须确认一次重启及连接短暂中断；诊断、检查更新、首屏与恢复均不会自动补激活。后台任务通过现有 write `job_start`，kind 为 `update_activate`，args 为 `[installed, pid字符串, starttime字符串]`，转为 `update activate <installed> <pid> <starttime>`；沿用更新类互斥、BUSY 附着、进度与同标签 ID 恢复。恢复记录不保存身份或操作参数，只轮询原任务，绝不重发。
+
+服务端复核包版本、身份和健康，沿用 T16.177 的单调钟完整两秒稳定窗及最后复查。显式模式**不进入故障恢复 start/restart 分支**：变为不健康、禁用、手停、未知或身份变化均取消权限；外部交接只观察，不追加动作。派发前再次查询安装版并采样身份，持有专用互斥锁，将安装版和旧身份原子记入 tmpfs `backend-activation.json` 后才消耗一次 restart 额度。重复请求、失败或超时不返还该身份/安装版的尝试资格；记录损坏或不可写也不授权。记录随运行目录清理而失效，不是持久化升级状态。
+
+显式模式的新实例必须有新 PID/starttime、新鲜启动/健康探测、绑定运行版且与目标安装版一致；不沿用旧安装验证的缺 version 兼容成功。完成时仍复核启用、手停与安装版。结果 `ACTIVATION_VERIFIED / ACTIVATION_REFUSED / ACTIVATION_UNCONFIRMED` 分别表示验证成功、未派发、已派发但未验证；`action: none|restart` 独立说明实际动作。无下载、重装、包回滚或自动重试。既有包更新的缺字段兼容与结果前缀不变。
+
+回归连接实际补激活入口与完整恢复模块，覆盖正向、新运行版未知/错误、旧版未知/未绑定、重复、超时、手停/禁用/不健康、稳定窗竞争、安装版/身份变化、锁与记录失败；同时校验 RPC 参数及 ACL，运行更新页正负与恢复回归。仓外私包、浏览器和设备验收仍由主控另派。
+
 ## 验证
 
 - `tests/unit/runtime-version.uc`：实际状态写入、独立 CLI 模块、monitor 发布及 reload 完成路径，验证版本固化、字段传递和不冒充。

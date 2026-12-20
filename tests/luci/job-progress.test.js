@@ -218,7 +218,7 @@ const scenarios = [
 	{ name: 'updates', label: '立即更新', kind: 'update_package', args: ['aether-proxy'],
 		prompt: '正在更新 aether-proxy 及其界面…服务会短暂中断。',
 		job: { result: { ok: true, from: '2', to: '3' } },
-		result: 'aether-proxy 已从 2 更新到 3 页面文件可能已变化，请刷新浏览器。', calls: ['status'] },
+		result: 'aether-proxy 已从 2 更新到 3 页面文件可能已变化，请刷新浏览器。', calls: ['status', 'update_diagnostic'] },
 	{ name: 'updates', label: '回滚到 1', kind: 'update_package', args: ['aether-xray', '--previous'],
 		prompt: '正在回滚 aether-xray…', job: { result: { ok: true, from: '2', to: '1' } },
 		result: 'aether-xray 已从 2 更新到 1', calls: ['status'] },

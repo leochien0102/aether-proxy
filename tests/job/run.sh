@@ -92,6 +92,34 @@ else
 	bad "probe job reaches ok"
 fi
 
+# T16.178: real job start/worker/status accepts activation argv and preserves all outcomes.
+for code in ACTIVATION_VERIFIED ACTIVATION_REFUSED ACTIVATION_UNCONFIRMED; do
+	make_root "$T/activation-$code"
+	if [ "$code" = ACTIVATION_VERIFIED ]; then
+		state=ok; child_exit=0; verified=true
+	else
+		state=failed; child_exit=1; verified=false
+	fi
+	if [ "$code" = ACTIVATION_REFUSED ]; then action=none; else action=restart; fi
+	export JOB_STUB_JSON="{\"ok\":$verified,\"code\":\"$code\",\"action\":\"$action\"}" JOB_STUB_EXIT="$child_exit"
+	out=$(ap job start update activate 2.0.0-r3 100 1000 --json \
+		--confdir "$T/conf" --run-dir "$RUN" --sys-root "$R" --bin-dir "$T/bin"); rc=$?
+	unset JOB_STUB_JSON JOB_STUB_EXIT
+	expect "$code job start accepts activation" 0 "$rc"
+	id=$(get_json "$out" job)
+	if result=$(wait_terminal "$id" "$state"); then
+		expect "$code job kind" update_activate "$(get_json "$result" kind)"
+		expect "$code result code" "$code" "$(get_json "$result" result.code)"
+		expect "$code result action" "$action" "$(get_json "$result" result.action)"
+		expect "$code child exit" "$child_exit" "$(get_json "$result" exit)"
+		expect "$code exact worker activation argv" "$(printf 'ARG=%s\n' update activate 2.0.0-r3 100 1000 --json \
+			--confdir "$T/conf" --run-dir "$RUN" --sys-root "$R" --bin-dir "$T/bin")" "$(<"$T/stub.log")"
+	else
+		bad "$code activation reaches $state" "$result"
+	fi
+done
+make_root "$T/root1-after-activation"
+
 # A failing child can return its own event code in JSON.
 export JOB_STUB_JSON='{"ok":false,"code":"SUB_FETCH_FAILED"}' JOB_STUB_EXIT=1
 out=$(start_sub); rc=$?
