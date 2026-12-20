@@ -112,6 +112,7 @@ export function backend_instance(ctx, prior) {
 		instance.command?.[0] != C.PROG_EXEC || instance.command?.[1] != 'daemon')
 		return sample;
 	sample.pid = instance.pid;
+	sample.registered_running = instance.running;
 	let stat = fs.readfile(system_path(ctx.root, `${C.PROC_DIR}/${sample.pid}/stat`));
 	// comm may contain spaces and ')'; starttime is field 22, after the last ')'.
 	let fields = stat == null ? [] : split(trim(substr(stat, rindex(stat, ')') + 1)), /[[:space:]]+/);
@@ -192,10 +193,10 @@ function backend_version(sample, target) {
 		runtime_version_key(state.version) == runtime_version_key(target);
 }
 
-export function backend_verify(ctx, opts, before, admissible, target) {
+export function backend_verify(ctx, opts, before, admissible, target, forward_restart) {
 	let after = backend_instance(ctx, before);
 	let protected_result = () => ({ ok: false, preserve: true,
-		unchanged: !after.unregistered && backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
+		unchanged: !ctx.backend_actions && !after.unregistered && backend_same(before, after) && backend_healthy(before) && backend_healthy(after), after });
 	// One bounded observation window for both package-hook startup and controlled recovery.
 	let started = monotonic_seconds();
 	let limit = wait_limit(C.UPDATE_SERVICE_WAIT_SECS);
@@ -212,7 +213,32 @@ export function backend_verify(ctx, opts, before, admissible, target) {
 			(!backend_same(before, after) || index([ 'running', 'degraded', 'error' ], after.state?.state) >= 0);
 	}))
 		return { ...protected_result(), unchanged: false };
-	if (backend_preserve(before, after))
+	// Only an explicitly authorized forward backend install may replace a stable
+	// healthy old daemon. Any handoff signal permanently cancels this permission.
+	let enabled = () => {
+		let loaded = config.load(uci.cursor(opts.confdir));
+		return loaded.ok && loaded.snapshot?.main?.enabled == true;
+	};
+	let stable = () => before.known && before.registered_running == true && !before.unregistered && !before.manual_stop &&
+		backend_healthy(before) && backend_same(before, after) && after.registered_running == true && !after.unregistered &&
+		!after.manual_stop && backend_healthy(after);
+	let controlled = false;
+	if (admissible && forward_restart != null && !draining && stable() && enabled() &&
+		!ctx.backend_actions && forward_restart.ready()) {
+		let window_start = monotonic_seconds();
+		let interrupted = false;
+		let completed = wait_for(ctx, min(2, remaining()), () => {
+			after = backend_instance(ctx, before);
+			if (!stable() || !enabled() || !forward_restart.ready() || ctx.backend_actions) {
+				interrupted = true;
+				return true;
+			}
+			return (monotonic_seconds() ?? window_start) - window_start >= 2;
+		});
+		controlled = completed && !interrupted && window_start != null &&
+			(monotonic_seconds() ?? window_start) - window_start >= 2;
+	}
+	if (!controlled && backend_preserve(before, after))
 		return protected_result();
 	if (!admissible)
 		return after.pid != null && (after.state == null || backend_healthy(after))
@@ -244,13 +270,22 @@ export function backend_verify(ctx, opts, before, admissible, target) {
 		}) && fresh(after))
 			return { ok: true, after };
 	}
-	if (backend_preserve(before, after) || !after.known)
+	if ((!controlled && backend_preserve(before, after)) || !after.known)
 		return protected_result();
 	// Never restart a healthy instance merely because freshness could not be established.
-	if (after.pid != null && (after.state == null ||
+	if (!controlled && after.pid != null && (after.state == null ||
 		index([ 'running', 'degraded' ], after.state.state) >= 0 && after.state.last_probe?.ok != false))
 		return protected_result();
 	if (draining && !remaining()) return { ...protected_result(), unchanged: false };
+	if (controlled) {
+		// Recheck immediately before dispatch, not merely at the window boundary.
+		after = backend_instance(ctx, before);
+		if (!stable() || !enabled() || !forward_restart.ready() || remaining() <= 0)
+			return protected_result();
+	}
+	if (ctx.backend_actions)
+		return { ...protected_result(), unchanged: false };
+	ctx.backend_actions = 1;
 	let init = system_path(ctx.root, C.UPDATE_INIT);
 	let action = after.pid == null ? 'start' : 'restart';
 	let recovered = sys.run([ init, action ], { timeout: C.UPDATE_RESTART_TIMEOUT_SECS });

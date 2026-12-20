@@ -23,7 +23,7 @@ assert(hostile_diagnostic.state == null && hostile_diagnostic.version == null, '
 let dependencies = [ 'budget_ready', 'incomplete', 'installed_version', 'service_state',
 	'download_asset', 'package_asset', 'discard_asset', 'install_package',
 	'verify_package', 'verify_installed_version', 'activate_rollback', 'wait_for',
-	'wait_limit', 'file_sha256', 'fs', 'log', 'C', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy', 'backend_same', 'backend_diagnostic' ];
+	'wait_limit', 'file_sha256', 'fs', 'log', 'C', 'backend_instance', 'backend_verify', 'backend_preserve', 'backend_healthy', 'backend_same', 'backend_diagnostic', 'version_newer', 'config', 'uci' ];
 let factory = loadstring('(function(' + join(', ', dependencies) + ') { ' +
 	substr(source, start, end - start) + ' return install_with_rollback; })')();
 let hash = join('', map([1,2,3,4,5,6,7,8], () => 'abcdef01'));
@@ -40,6 +40,9 @@ for (let scenario in cases) {
 	let forward = scenario == 'collision' ? { ...current, url: 'new-backend.apk' } : current;
 	let env = {
 		C: { PROG: 'aether-proxy', UPDATE_SERVICE_WAIT_SECS: 0 },
+		version_newer: (a, b) => +a > +b,
+		config: { load: () => ({ ok: true, snapshot: { main: { enabled: true } } }) },
+		uci: { cursor: () => ({}) },
 		budget_ready: () => { budgets++; return (scenario != 'budget' || budgets < 3) && (scenario != 'snapshot-budget' || budgets < 4); },
 		incomplete: () => ({ ok: false, code: 'BRIDGE_INCOMPLETE' }),
 		installed_version: () => ({ ok: true, version: length(installs) == 1 && scenario != 'unchanged-mismatch' ? '2' : '1' }),
@@ -49,7 +52,10 @@ for (let scenario in cases) {
 		backend_diagnostic: diagnostic,
 		backend_instance: () => ({ known: true, pid: 100, start: '1', state: {
 			state: scenario == 'unhealthy' ? 'error' : 'degraded', last_probe: { ok: false, at: 2 }, credentials: 'SENSITIVE' } }),
-		backend_verify: (ctx, opts, before, admissible, target) => {
+		backend_verify: (ctx, opts, before, admissible, target, permission) => {
+			let authorized = length(installs) == 1 && scenario != 'previous' &&
+				scenario != 'install-fails' && scenario != 'unchanged-install-fails' && scenario != 'unchanged-mismatch';
+			assert((permission != null) == authorized, scenario + ': forward authorization escaped its transaction');
 			assert(target == (length(installs) == 1 ? forward.version : scenario == 'previous' ? current.version : prior.version),
 				scenario + ': transaction lost exact runtime target');
 			if (length(installs) == 1) return { ok: scenario == 'success', after: {},
@@ -141,9 +147,10 @@ function policy_factory(env) {
 	};
 	return {
 		observe: (ctx, prior) => call(policy_module.backend_instance, null, scope, ctx, prior),
-		verify: (ctx, opts, before, admissible, target) => call(policy_module.backend_verify, null, scope, ctx, opts, before, admissible, target)
+		verify: (ctx, opts, before, admissible, target, permission) => call(policy_module.backend_verify, null, scope, ctx, opts, before, admissible, target, permission)
 	};
 }
+let integration_checks = [];
 for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'healthy-degraded', 'unchanged', 'wrong-version-healthy', 'install-failed-healthy',
 	'unknown', 'old-unhealthy', 'old-recovery-failed', 'absent', 'delayed', 'starting', 'new-failed', 'recovery-failed',
 	'stopped', 'stopped-check-fails', 'disabled', 'manual-stop', 'invalid-config', 'pid-reused', 'stale-state',
@@ -154,8 +161,11 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	'probe-before-start', 'recovery-timeout-old', 'malformed-list', 'malformed-service', 'malformed-instance', 'recovery-survivor', 'new-wrong-version',
 	'runtime-match', 'runtime-opkg', 'runtime-apk', 'runtime-release-mismatch', 'runtime-mismatch', 'runtime-empty', 'runtime-blank', 'runtime-object', 'runtime-null',
 	'runtime-unbound', 'runtime-stale-pid', 'runtime-stale-start', 'runtime-pid-object', 'runtime-start-int', 'runtime-unchanged',
-	'runtime-legacy', 'runtime-recovery-match', 'runtime-recovery-mismatch' ]) {
-	let now = 0, actions = [], reads = [], samples = 0;
+	'runtime-legacy', 'runtime-recovery-match', 'runtime-recovery-mismatch',
+	'controlled-ok', 'controlled-timeout', 'controlled-wrong-version', 'controlled-switch', 'controlled-stopping',
+	'controlled-unregistered', 'controlled-manual', 'controlled-disabled', 'controlled-budget', 'controlled-shared', 'controlled-final-race' ]) {
+	let now = 0, actions = [], reads = [], samples = 0, final_samples = 0;
+	let controlled = index(scenario, 'controlled-') == 0;
 	let old = { state: index(scenario, 'unregistered-degraded-') == 0 ? 'degraded' : 'running',
 		started_at: 10, last_probe: { ok: true, at: 11 } };
 	let state = old, pid = 100, ticks = '1000', switched = false;
@@ -170,6 +180,11 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		ticks = '2000';
 		state = { state: healthy ? 'running' : 'starting', started_at: 20,
 			last_probe: { ok: healthy, at: 21 } };
+		if (controlled) {
+			state.version = scenario == 'controlled-wrong-version' ? '1.0.0-3' : '2.0.0-r3';
+			state.daemon_pid = pid;
+			state.daemon_start = ticks;
+		}
 		if (index(scenario, 'runtime-') == 0 && scenario != 'runtime-legacy') {
 			state.version = index(scenario, 'mismatch') >= 0 ? '1.0.0-3' : '2.0.0-3';
 			if (scenario == 'runtime-release-mismatch') state.version = '2.0.0-2';
@@ -192,10 +207,10 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		monotonic_seconds: () => now, wait_limit: v => v, poll_seconds: () => 1,
 		system_path: (root, path) => root + path,
 		service_state: () => state,
-		config: { load: () => ({ ok: scenario != 'invalid-config', snapshot: { main: { enabled: scenario != 'disabled' && scenario != 'unregistered-disabled' } } }) },
+		config: { load: () => ({ ok: scenario != 'invalid-config', snapshot: { main: { enabled: scenario != 'disabled' && scenario != 'unregistered-disabled' && !(scenario == 'controlled-disabled' && now >= 1) } } }) },
 		uci: { cursor: () => ({}) },
 		fs: {
-			stat: () => scenario == 'manual-stop' || switched && index([ 'hook-stopmark', 'absent-stopmark' ], scenario) >= 0 ? { type: 'file' } : null,
+			stat: () => scenario == 'manual-stop' || scenario == 'controlled-manual' && now >= 1 || switched && index([ 'hook-stopmark', 'absent-stopmark' ], scenario) >= 0 ? { type: 'file' } : null,
 			error: () => 'No such file or directory',
 			readfile: path => {
 				push(reads, path);
@@ -215,6 +230,8 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		run: (argv, opts) => {
 			if (argv[0] == 'sleep') {
 				now += +argv[1];
+				if (scenario == 'controlled-switch' && now >= 1) make_new(true);
+				if (scenario == 'controlled-stopping' && now >= 1) state = { ...old, state: 'stopping' };
 				if (scenario == 'handoff') {
 					if (now == 2) state = { state: 'stopped' };
 					if (now == 3) pid = null;
@@ -227,6 +244,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 				return { code: 0 };
 			}
 			if (argv[2] == 'service') {
+				if (now >= 2 && scenario == 'controlled-final-race' && ++final_samples >= 2) make_new(true);
 				let request = json(argv[4]);
 				assert(request.name == 'aether-proxy' && request.verbose == true, 'procd list request');
 				if (switched && scenario == 'malformed-list') return { code: 0, stdout: '[]' };
@@ -234,7 +252,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 				if (switched && scenario == 'malformed-instance') return { code: 0, stdout: '{"aether-proxy":{"instances":{"aether-proxy":[]}}}' };
 				if (scenario == 'unknown' && switched) return { code: 7 };
 				return { code: 0, stdout: sprintf('%.J', { 'aether-proxy': { instances: {
-					'aether-proxy': pid == null || index(scenario, 'unregistered') == 0 && switched &&
+					'aether-proxy': pid == null || scenario == 'controlled-unregistered' && now >= 1 || index(scenario, 'unregistered') == 0 && switched &&
 						(index([ 'unregistered-handoff', 'unregistered-stopping', 'unregistered-reregister', 'unregistered-degraded-handoff' ], scenario) < 0 || now < 2) ? { running: false } : {
 						running: true, pid, command: [ constants.PROG_EXEC, 'daemon' ] }
 				} } }) };
@@ -243,7 +261,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 			if (argv[1] == 'check') return { code: scenario == 'stopped-check-fails' ? 1 : 0 };
 			assert(argv[0] == '/fixture/etc/init.d/aether-proxy' && opts.timeout == 90,
 				'controlled recovery lost its init path or safe timeout');
-			if (scenario == 'recovery-timeout-old') {
+			if (scenario == 'recovery-timeout-old' || scenario == 'controlled-timeout') {
 				state = old;
 				return { code: 124 };
 			}
@@ -255,6 +273,7 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 	};
 	let policy = policy_factory(env);
 	let ctx = { root: '/fixture', run_dir: '/run' };
+	if (scenario == 'controlled-shared') ctx.backend_actions = 1;
 	let before = policy.observe(ctx);
 	assert(before.known && before.pid == 100 && before.start == '1000', scenario + ': bad initial stat parsing');
 	switched = true;
@@ -282,8 +301,22 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		else make_new(true);
 	}
 	let result = policy.verify(ctx, {}, before, admissible,
-		index(scenario, 'runtime-') == 0 ? scenario == 'runtime-opkg' ? '2.0.0-3' : '2.0.0-r3' : null);
-	if (index(scenario, 'runtime-') == 0) {
+		controlled ? '2.0.0-3' : index(scenario, 'runtime-') == 0 ? scenario == 'runtime-opkg' ? '2.0.0-3' : '2.0.0-r3' : null,
+		controlled ? { ready: () => scenario != 'controlled-budget' || now < 1 } : null);
+	if (controlled) {
+		let dispatched = index([ 'controlled-ok', 'controlled-timeout', 'controlled-wrong-version' ], scenario) >= 0;
+		assert(length(actions) == (dispatched ? 1 : 0), scenario + ': unsafe restart count');
+		if (dispatched) assert(now >= 2 && actions[0] == 'restart', scenario + ': skipped full stability window');
+		assert(result.ok == (scenario == 'controlled-ok' || scenario == 'controlled-switch'), scenario + ': incorrect verification');
+		if (scenario == 'controlled-timeout') assert(result.preserve && !result.unchanged && result.recovery_rc == 124,
+			'timed-out action mislabeled untouched');
+		if (dispatched) {
+			assert(now <= 8, scenario + ': exceeded first observation budget');
+			let again = policy.verify(ctx, {}, before, true, '2.0.0-3', { ready: () => true });
+			assert(length(actions) == 1, scenario + ': recovery replenished shared action budget');
+		}
+	}
+	else if (index(scenario, 'runtime-') == 0) {
 		let success = index([ 'runtime-match', 'runtime-opkg', 'runtime-apk', 'runtime-legacy', 'runtime-recovery-match' ], scenario) >= 0;
 		assert(result.ok == success, scenario + ': running version verification bypassed');
 		let recovering = index(scenario, 'runtime-recovery-') == 0;
@@ -322,7 +355,70 @@ for (let scenario in [ 'handoff', 'stop-timeout', 'stop-cancelled', 'hook', 'hea
 		else if (scenario == 'stopped' || scenario == 'disabled' || scenario == 'manual-stop') assert(length(actions) == 1 && actions[0] == 'check', 'stopped/disabled activated');
 		else assert(!length(actions), scenario + ': redundant activation');
 	}
-	assert(now <= 8, scenario + ': exceeded observation budget');
+	if (scenario == 'controlled-ok') push(integration_checks, (bridge_env, bridge_factory, bridge_names) => {
+		for (let pm in [ 'opkg', 'apk' ]) {
+		for (let entry in [ 'aether-proxy', 'luci-app-aether-proxy', 'bridge' ]) {
+		for (let outcome in [ 'controlled-ok', 'hook', 'controlled-timeout', 'controlled-wrong-version',
+			'controlled-switch', 'controlled-stopping', 'controlled-unregistered', 'controlled-manual',
+			'controlled-disabled', 'controlled-budget', 'controlled-final-race', 'install-failed', 'target-mismatch' ]) {
+			scenario = outcome;
+			now = 0; actions = []; pid = 100; ticks = '1000'; state = old; final_samples = 0;
+			let io = policy_factory(env), files = {}, writes = 0, companions = 0;
+			let transaction_ctx = { root: '/fixture', run_dir: '/run', download_dir: '/dl' };
+			let target = { ...current, version: '2.0.0-r3' }, previous = { ...prior, version: '1.0.0-3' };
+			let installed_version = () => ({ ok: true, version: writes && outcome != 'target-mismatch' ? target.version : previous.version });
+			let transaction_env = {
+				C: production_constants, config: env.config, uci: env.uci,
+				version_newer: (a, b) => a == target.version && b == previous.version,
+				budget_ready: () => outcome != 'controlled-budget' || now < 1,
+				incomplete: () => die('unexpected admission failure'), installed_version,
+				service_state: () => state, backend_instance: io.observe, backend_verify: io.verify,
+				backend_same: recovery.backend_same, backend_preserve: recovery.backend_preserve,
+				backend_healthy: recovery.backend_healthy, backend_diagnostic: diagnostic,
+				package_asset: (m, n, a, p, prev) => prev ? previous : target,
+				download_asset: (opts, urls, asset, name) => {
+					files['/dl/' + name] = { type: 'file', size: asset.size };
+					return { ok: true, path: '/dl/' + name };
+				},
+				discard_asset: path => { if (path != null) delete files[path]; },
+				install_package: () => {
+					writes++;
+					if (outcome == 'hook') make_new(true);
+					return { ok: outcome != 'install-failed', code: outcome == 'install-failed' ? 7 : 0 };
+				},
+				file_sha256: () => hash,
+				fs: { stat: path => files[path], unlink: path => { delete files[path]; return true; } },
+				log: { event: () => {} }
+			};
+			let transaction = factory(...map(dependencies, key => transaction_env[key]));
+			let together_factory = loadstring('(function(C, installed_version, version_newer, install_with_rollback, update_companion, log) {' +
+				substr(source, index(source, 'function update_together('), index(source, '\n// Only an exact, validated bridge terminal') - index(source, 'function update_together(')) +
+				' return update_together; })')();
+			let together = together_factory(production_constants, installed_version, transaction_env.version_newer, transaction,
+				() => { companions++; return { status: 'installed' }; }, transaction_env.log);
+			let hop = entry == 'bridge';
+			let selected_env = { ...bridge_env, C: production_constants, installed_version,
+				platform: () => ({ ok: true, arch: 'all', pm }),
+				bridge_plan: () => ({ ok: true, active: true, remaining: 1, next: { version: target.version, asset: target } }),
+				package_asset: transaction_env.package_asset,
+				install_target: (opts, selected, plat, version, install) => install(),
+				update_together: together, install_with_rollback: transaction };
+			let entrypoint = bridge_factory(...map(bridge_names, key => selected_env[key]));
+			let result = entrypoint({}, hop ? 'luci-app-aether-proxy' : entry, false,
+				{ ok: true, ctx: transaction_ctx, urls: [], manifest: {
+					...(hop ? { compatibility: {} } : {}), packages: { 'aether-proxy': { current: target, previous } } } });
+			let success = index([ 'controlled-ok', 'hook', 'controlled-switch' ], outcome) >= 0;
+			assert(result.ok == success && writes == 1, pm + '/' + entry + '/' + outcome + ': transaction result');
+			assert(length(actions) == (index([ 'controlled-ok', 'controlled-timeout', 'controlled-wrong-version' ], outcome) >= 0 ? 1 : 0),
+				pm + '/' + entry + '/' + outcome + ': unexpected init action');
+			assert(companions == (success ? 2 : 0) && !length(keys(files)), 'companions/cache escaped backend decision');
+			if (outcome == 'controlled-timeout') assert(index(result.detail, 'INSTANCE_UNCONFIRMED:') == 0, 'timeout called untouched');
+			print('PASS backend integrated: ', pm, ' ', entry, ' ', outcome, '\n');
+		}
+		}
+		}
+	});
+	assert(now <= (controlled ? 16 : 8), scenario + ': exceeded observation budget');
 	print('PASS backend instance: ', scenario, '\n');
 }
 
@@ -446,3 +542,4 @@ let stopped = bridge({}, 'aether-proxy', false, { ok: true, ctx: {}, manifest: {
 	compatibility: {}, packages: { 'aether-proxy': { current: {}, previous: { version: '1' } } } } });
 assert(!stopped.ok && index(stopped.detail, 'INSTANCE_UNCHANGED:') == 0, 'bridge swallowed protected failure');
 print('PASS backend caller: bridge handoff suppressed\n');
+for (let check in integration_checks) check(bridge_env, bridge_factory, bridge_names);

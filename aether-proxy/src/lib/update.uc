@@ -1014,6 +1014,10 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 		return incomplete();
 	}
 	let before_instance = name == C.PROG ? backend_instance(ctx) : null;
+	// Capture enablement before the flash write; admission alone grants no restart.
+	let forward_config = before_instance != null && previous != true && from.version != null &&
+		version_newer(asset.version, from.version) ? config.load(uci.cursor(opts.confdir)) : null;
+	let forward_restart = forward_config?.ok == true && forward_config.snapshot?.main?.enabled == true;
 	if (before_instance != null) {
 		before_state = before_instance.state;
 		before_probe = before_state?.last_probe?.at ?? 0;
@@ -1044,7 +1048,9 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 	if (name == C.PROG) {
 		actual = installed_version(ctx, pm, name);
 		activation = backend_verify(ctx, opts, before_instance,
-			installed.ok && actual.ok && actual.version == asset.version, asset.version);
+			installed.ok && actual.ok && actual.version == asset.version, asset.version,
+			forward_restart && installed.ok && actual.ok && actual.version == asset.version
+				? { ready: budget_ready } : null);
 		if (activation.preserve)
 			return protected_result(activation);
 	}
