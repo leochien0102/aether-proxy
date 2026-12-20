@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Quick scheduler checks with disposable trees and substitute suites, never a full gate."""
+from collections import defaultdict
 import copy
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -11,6 +13,8 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+
+import yaml
 
 sys.dont_write_bytecode = True
 import full
@@ -33,6 +37,101 @@ print('Ran 2 tests in 0.1s', file=sys.stderr)
 event('end')
 sys.exit(int(rc))
 '''
+
+
+class WorkflowCoverageTests(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[2] / '.github/workflows/test.yml'
+        self.workflow = yaml.safe_load(path.read_text())
+
+    @staticmethod
+    def normalize(argv):
+        argv = list(argv)
+        if argv[0] in ('python3', sys.executable):
+            argv[0] = 'python3'
+            if argv[1:2] == ['-B']:
+                del argv[1]
+        return tuple(argv)
+
+    def assert_coverage(self, workflow, plan):
+        # Preparation is not suite execution; --revs only computes a cache key.
+        pin = next(step['with']['ref'] for step in workflow['jobs']['host-tests']['steps']
+                   if step.get('with', {}).get('path') == '.ci-channel')
+        preparation = {
+            'python3 -m pip install PyYAML',
+            'sudo apt-get update && sudo apt-get install -y cmake pkg-config libjson-c-dev',
+            'set -euo pipefail',
+            'test -d "$CHANNEL_WORKTREE"',
+            f'test "$(git -C "$CHANNEL_WORKTREE" rev-parse HEAD)" = {pin}',
+            'test -f "$CHANNEL_WORKTREE/.github/workflows/publish-channel.yml"',
+            'echo "revs=$(bash tests/host/bootstrap.sh --revs)" >> "$GITHUB_OUTPUT"',
+        }
+        expected = defaultdict(list)
+        for job in ('host-tests', 'validate-xray'):
+            for index, step in enumerate(workflow['jobs'][job]['steps'], 1):
+                for line_number, line in enumerate(step.get('run', '').splitlines(), 1):
+                    line = line.strip()
+                    if line in preparation:
+                        continue
+                    argv = shlex.split(line, comments=True)
+                    if argv:
+                        location = f'{job} step {index} ({step.get("name", "unnamed")}) line {line_number}'
+                        expected[self.normalize(argv)].append(location)
+
+        # Local-only prerequisites/regressions are not a second CI suite manifest.
+        local_only = {
+            ('bash', 'tests/review.sh', '--lint-only', 'origin/main'),
+            *(('python3', f'tests/ci/test_{name}.py')
+              for name in ('review', 'isolation', 'full', 'daemon_plan')),
+        }
+        actual = defaultdict(list)
+        # Compare entry points before daemon expansion, not individual scenarios.
+        for name, argv in plan:
+            actual[self.normalize(argv)].append(name)
+        errors = []
+        for command in sorted(expected.keys() | actual.keys() | local_only):
+            wanted = 1 if command in expected or command in local_only else 0
+            if len(expected.get(command, [])) > 1 or len(actual.get(command, [])) != wanted:
+                errors.append(f'{shlex.join(command)}: expected {wanted}, '
+                              f'workflow={expected.get(command, [])}, tasks={actual.get(command, [])}')
+        self.assertFalse(errors, '\n'.join(errors))
+
+    def test_real_workflow_commands_are_covered_exactly_once(self):
+        self.assert_coverage(self.workflow, full.tasks())
+
+    def test_missing_added_and_duplicate_commands_fail_with_locations(self):
+        plan = full.tasks()
+        for name in ('build_scope', 'component_assets', 'release_paths', 'data', 'channel',
+                     'bootstrap', 'daemon', 'xray'):
+            with self.subTest(missing=name):
+                argv = next(argv for task, argv in plan if task == name)
+                with self.assertRaisesRegex(AssertionError, 'expected 1.*tasks=\\[\\]') as caught:
+                    self.assert_coverage(self.workflow, [(n, a) for n, a in plan if n != name])
+                self.assertIn(shlex.join(self.normalize(argv)), str(caught.exception))
+                self.assertIn('step ', str(caught.exception))
+
+        for job in ('host-tests', 'validate-xray'):
+            with self.subTest(added=job):
+                workflow = copy.deepcopy(self.workflow)
+                workflow['jobs'][job]['steps'].append(
+                    {'name': 'New unknown suite', 'run': 'python3 tests/new_suite.py'})
+                with self.assertRaisesRegex(AssertionError, 'tests/new_suite.py.*New unknown suite'):
+                    self.assert_coverage(workflow, plan)
+
+        with self.assertRaisesRegex(AssertionError, 'tests/new_suite.py: expected 0.*unexpected'):
+            self.assert_coverage(self.workflow, plan + [('unexpected', ['python3', 'tests/new_suite.py'])])
+
+        for side in ('workflow', 'tasks'):
+            with self.subTest(duplicate=side):
+                workflow = copy.deepcopy(self.workflow)
+                duplicate_plan = list(plan)
+                if side == 'workflow':
+                    workflow['jobs']['host-tests']['steps'].append(
+                        {'name': 'Duplicate daemon', 'run': 'bash tests/daemon/run.sh'})
+                else:
+                    duplicate_plan.append(('duplicate_daemon', ['bash', 'tests/daemon/run.sh']))
+                with self.assertRaisesRegex(AssertionError, 'tests/daemon/run.sh.*daemon'):
+                    self.assert_coverage(workflow, duplicate_plan)
 
 
 class FullTests(unittest.TestCase):
