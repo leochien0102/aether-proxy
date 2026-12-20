@@ -3,12 +3,18 @@
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 UCODE="$ROOT/tests/host/ucode"; ENTRY="$ROOT/aether-proxy/src/aether-proxy"; USIGN="$ROOT/tests/host/prefix/bin/usign"
-T=$(mktemp -d "$ROOT/tests/update/tmp.XXXXXX"); PIDS=(); pass=0; fail=0
+# The supervisor owns daemon descendants and scratch space even on INT/TERM.
+if [ "${1:-}" != --isolated ]; then
+ exec python3 -B "$ROOT/tests/ci/isolation.py" run 1800 bash "${BASH_SOURCE[0]}" --isolated "$@"
+fi
+shift
+T=$(mktemp -d "${TMPDIR:-/tmp}/aether-update.XXXXXX") || exit 1
+PIDS=(); pass=0; fail=0
 export PATH="$ROOT/tests/stubs/update-bin:$PATH"
-PORT1=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
-PORT2=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done; if [ "${KEEP_TMP:-0}" = 1 ]; then echo "kept $T"; else rm -rf "$T"; fi; }
-trap cleanup EXIT INT TERM
+# Do not kill saved numeric PIDs here: a failed/reaped service may have its PID
+# reused. The outer subreaper kills only pinned descendants, then removes TMPDIR.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 ok() { pass=$((pass+1)); echo "PASS  $1"; }; bad() { fail=$((fail+1)); echo "FAIL  $1${2:+: $2}"; }
 expect() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "expected '$2', got '$3'"; }
 get() { python3 -c 'import json,sys
@@ -29,27 +35,16 @@ fp=$("$USIGN" -F -p "$T/pub"); cp "$T/pub" "$T/root/etc/aether-proxy/keys/$fp"
 cp "$ROOT/tests/stubs/update-bin/opkg" "$T/bin/opkg"; cp "$ROOT/tests/stubs/update-bin/apk" "$T/bin/apk"; chmod +x "$T/bin"/*
 cp "$USIGN" "$T/bin/usign"
 printf "DISTRIB_ARCH='aarch64_generic'\n" > "$T/root/etc/openwrt_release"
+source "$ROOT/tests/update/servers.sh"
+start_http http1 "$T/ch1" || exit 1
+start_http http2 "$T/ch2" || exit 1
+# Like GitHub releases: every path answers 302 to the real file on the first server.
+start_http http3 "$T/ch1" "$PORT1" || exit 1
 cat > "$T/conf/aetherproxy" <<UCI
 config update 'update'
  list channel_urls 'http://127.0.0.1:$PORT1/'
  list channel_urls 'http://127.0.0.1:$PORT2/'
 UCI
-python3 -m http.server "$PORT1" --bind 127.0.0.1 --directory "$T/ch1" >"$T/http1" 2>&1 & PIDS+=("$!")
-python3 -m http.server "$PORT2" --bind 127.0.0.1 --directory "$T/ch2" >"$T/http2" 2>&1 & PIDS+=("$!")
-# Like GitHub releases: every path answers 302 to the real file on the first server.
-PORT3=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
-python3 - "$PORT3" "$PORT1" >"$T/http3" 2>&1 <<'PY' & PIDS+=("$!")
-import http.server, sys
-port, target = int(sys.argv[1]), sys.argv[2]
-class Redirect(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(302)
-        self.send_header("Location", f"http://127.0.0.1:{target}{self.path}")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-http.server.HTTPServer(("127.0.0.1", port), Redirect).serve_forever()
-PY
-for _ in {1..100}; do curl -fsS "http://127.0.0.1:$PORT1/" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$PORT2/" >/dev/null 2>&1 && break; sleep .05; done
 make_manifest() {
  python3 - "$T" <<'PY'
 import hashlib,json,os,sys
@@ -794,7 +789,7 @@ cat > "$T/fake-worker" <<'SH'
 #!/bin/sh
 sleep 8
 SH
-chmod +x "$T/fake-worker"; "$T/fake-worker" job run fake & fake_pid=$!; PIDS+=("$fake_pid")
+chmod +x "$T/fake-worker"; "$T/fake-worker" job run fake & fake_pid=$!
 python3 - "$T/run/jobs/fake.json" "$fake_pid" <<'PY'
 import json,sys
 json.dump({'id':'fake','kind':'update_package','state':'running','pid':int(sys.argv[2]),'started':1,'finished':None},open(sys.argv[1],'w'))
@@ -911,7 +906,7 @@ expect 'T8.16 bin-dir excludes PATH managers' 1 "$?"
 expect 'T8.16 bin-dir missing manager error' 'neither apk nor opkg is available' "$(get "$out" detail)"
 expect 'T8.16 bin-dir never calls PATH managers' '' "$(< "$UPDATE_PM_PATH_CALLS")"
 # Relative and empty PATH entries must still produce absolute invocation paths.
-relative_dir=${T#"$ROOT/"}/path-later
+relative_dir=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$T/path-later" "$ROOT")
 out=$(cd "$ROOT" && path_check "$T/path-tools:$relative_dir")
 expect 'T8.16 relative PATH entry works' 0 "$?"
 expect 'T8.16 relative PATH command is called absolutely' "$T/path-later/opkg status aether-xray" \

@@ -106,7 +106,7 @@ function with_exclusive_dir(preferred, fn) {
 
 function with_sandbox(tag, fn) {
 	let pid = fs.readlink('/proc/self') ?? 'x';
-	let preferred = `/tmp/aether-proxy-t1683-${tag}-${pid}`;
+	let preferred = `${getenv('TMPDIR') || '/tmp'}/aether-proxy-t1683-${tag}-${pid}`;
 	return with_exclusive_dir(preferred, base => {
 		let tmp_root = `${base}/tmp`;
 		if (!fs.mkdir(tmp_root, 0700))
@@ -115,7 +115,7 @@ function with_sandbox(tag, fn) {
 	});
 }
 
-function build_modules(base, tmp_dir) {
+function build_modules(base, tmp_dir, mkdir_audit) {
 	let mod_root = `${base}/modules`;
 	let pkg_dir = `${mod_root}/aetherproxy`;
 	if (!fs.mkdir(mod_root, 0700) || !fs.mkdir(pkg_dir, 0700))
@@ -126,6 +126,18 @@ function build_modules(base, tmp_dir) {
 			continue;
 		let src = `${LIB_DIR}/${entry}`;
 		let dst = `${pkg_dir}/${entry}`;
+		if (entry == 'sys.uc' && mkdir_audit != null) {
+			// Instrument only the copied module; every mkdir still hits the real fs.
+			let source = replace(fs.readfile(src), /fs\.mkdir\(/g, 'observed_mkdir(');
+			let observer = 'function observed_mkdir(path, mode) { ' +
+				`let fp = fs.open(${sprintf('%.J', mkdir_audit)}, 'a'); ` +
+				"if (fp == null) die('cannot open mkdir audit'); " +
+				"fp.write(path + '\\n'); fp.close(); return fs.mkdir(path, mode); }\n";
+			source = replace(source, 'function create_run_dir() {', observer + 'function create_run_dir() {');
+			if (fs.writefile(dst, source) == null)
+				die('cannot write observed sys module');
+			continue;
+		}
 		if (!fs.symlink(src, dst))
 			die(`cannot symlink ${src} -> ${dst}: ${fs.error() ?? 'unknown error'}`);
 	}
@@ -392,11 +404,9 @@ function mkdir_fail_case() {
 		for (let item in bad_roots) {
 			let sub = `${sb.base}/case-${item.label}`;
 			fs.mkdir(sub, 0700);
-			let mod_root = build_modules(sub, item.path);
+			let mkdir_audit = `${sub}/mkdir-audit`;
+			let mod_root = build_modules(sub, item.path, mkdir_audit);
 			let marker = `${sub}/target-ran`;
-
-			let before_tmp = sort(fs.glob('/tmp/aether-proxy-run.*') ?? []);
-			let before_sys = sort(fs.glob('/tmp/aether-proxy-sys.*') ?? []);
 
 			let uc = "import * as sys from 'aetherproxy.sys'; " +
 				`let r = sys.run([ 'sh', '-c', 'printf ran >"$1"; echo SHOULD_NOT_RUN', 'sh', ${sprintf('%.J', marker)} ], { timeout: 5, quiet: true }); ` +
@@ -413,10 +423,24 @@ function mkdir_fail_case() {
 			if (fs.lstat(marker) != null)
 				return failed(`${item.label}: target command was started despite mkdir failure`);
 
-			let after_tmp = sort(fs.glob('/tmp/aether-proxy-run.*') ?? []);
-			let after_sys = sort(fs.glob('/tmp/aether-proxy-sys.*') ?? []);
-			if (sprintf('%.J', after_tmp) != sprintf('%.J', before_tmp) || sprintf('%.J', after_sys) != sprintf('%.J', before_sys))
-				return failed(`${item.label}: fell back to /tmp public paths`);
+			// Observe only this invocation: a fallback that executes the real target
+			// cannot satisfy both not_started and the absent marker. Global /tmp
+			// snapshots race unrelated callers and miss a fallback that cleans up.
+			if (index(r.wrapper_stderr, item.path) < 0)
+				return failed(`${item.label}: failure does not identify configured tmp root`);
+			let attempts = filter(split(fs.readfile(mkdir_audit) ?? '', '\n'), x => x != '');
+			if (length(attempts) != 1 || index(attempts[0], item.path + '/aether-proxy-run.') != 0)
+				return failed(`${item.label}: unexpected mkdir/fallback attempts: ${sprintf('%.J', attempts)}`);
+			let good_sub = `${sub}/positive`;
+			fs.mkdir(good_sub, 0700);
+			let good_modules = build_modules(good_sub, sb.tmp_root);
+			let control = run_isolated_ucode(good_modules, uc, '0000');
+			if (control.code != 0)
+				return failed(`${item.label}: positive control runner failed`);
+			let good = json(control.stdout);
+			if (good.code != 0 || good.not_started || good.wrapper_failed ||
+			    good.stdout != 'SHOULD_NOT_RUN\n' || fs.readfile(marker) != 'ran')
+				return failed(`${item.label}: same target did not run with writable tmp root`);
 		}
 
 		return 'PASS';
