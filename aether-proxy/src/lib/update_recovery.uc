@@ -222,9 +222,29 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 	let stable = () => before.known && before.registered_running == true && !before.unregistered && !before.manual_stop &&
 		backend_healthy(before) && backend_same(before, after) && after.registered_running == true && !after.unregistered &&
 		!after.manual_stop && backend_healthy(after);
+	let fresh = sample => sample.known && sample.registered_running == true && !sample.unregistered &&
+		sample.pid != null && !backend_same(before, sample) &&
+		backend_healthy(sample) && type(sample.state.started_at) == 'int' && type(sample.state.last_probe.at) == 'int' &&
+		sample.state.started_at > (before.state?.started_at ?? 0) &&
+		sample.state.last_probe.at >= sample.state.started_at &&
+		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0) && backend_version(sample, target);
+	let handoff = () => after.unregistered || after.state?.state == 'stopping' || !backend_same(before, after);
+	let finish_handoff = () => {
+		// A hook may begin during either recheck. Observe it, never add a restart.
+		wait_for(ctx, remaining(), () => {
+			if (fresh(after) || !after.known || after.manual_stop || !enabled() ||
+				backend_same(before, after) && !after.unregistered && after.state?.state != 'stopping' && backend_healthy(after))
+				return true;
+			after = backend_instance(ctx, before);
+			return fresh(after) || !after.known || after.manual_stop || !enabled();
+		});
+		return fresh(after) && !after.manual_stop && enabled() ? { ok: true, after } : protected_result();
+	};
 	let controlled = false;
+	let window_observed = false;
 	if (admissible && forward_restart != null && !draining && stable() && enabled() &&
 		!ctx.backend_actions && forward_restart.ready()) {
+		window_observed = true;
 		let window_start = monotonic_seconds();
 		let interrupted = false;
 		let completed = wait_for(ctx, min(2, remaining()), () => {
@@ -238,6 +258,10 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 		controlled = completed && !interrupted && window_start != null &&
 			(monotonic_seconds() ?? window_start) - window_start >= 2;
 	}
+	if (window_observed && (after.manual_stop || !enabled()))
+		return protected_result();
+	if (window_observed && !controlled && handoff())
+		return finish_handoff();
 	if (!controlled && backend_preserve(before, after))
 		return protected_result();
 	if (!admissible)
@@ -252,11 +276,6 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 		return { ok: backend_check(ctx, opts), after };
 	if (!before.known || !after.known)
 		return protected_result();
-	let fresh = sample => sample.known && sample.pid != null && !backend_same(before, sample) &&
-		backend_healthy(sample) && type(sample.state.started_at) == 'int' && type(sample.state.last_probe.at) == 'int' &&
-		sample.state.started_at > (before.state?.started_at ?? 0) &&
-		sample.state.last_probe.at >= sample.state.started_at &&
-		sample.state.last_probe.at > (before.state?.last_probe?.at ?? 0) && backend_version(sample, target);
 	if (after.pid == null) {
 		wait_for(ctx, min((draining ? 2 : 1) * poll_seconds(), remaining()), () => {
 			after = backend_instance(ctx, before);
@@ -280,6 +299,7 @@ export function backend_verify(ctx, opts, before, admissible, target, forward_re
 	if (controlled) {
 		// Recheck immediately before dispatch, not merely at the window boundary.
 		after = backend_instance(ctx, before);
+		if (handoff()) return finish_handoff();
 		if (!stable() || !enabled() || !forward_restart.ready() || remaining() <= 0)
 			return protected_result();
 	}

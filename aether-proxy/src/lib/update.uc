@@ -1027,6 +1027,8 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 			return incomplete();
 		}
 	}
+	// Each actual backend installation starts a new verification/action scope.
+	if (name == C.PROG) ctx.backend_actions = 0;
 	log.event('notice', 'UPDATE_STARTED', { package: name, version: asset.version });
 	let installed = install_package(ctx, pm, downloaded.path, previous == true);
 	if (fs.stat(downloaded.path) != null && !fs.unlink(downloaded.path))
@@ -1092,6 +1094,8 @@ function install_with_rollback(opts, ctx, selected, name, arch, pm, asset, previ
 			!rollback_before.unregistered && backend_same(before_instance, rollback_before) &&
 				backend_healthy(before_instance) && backend_healthy(rollback_before) });
 	}
+	// Reinstalling the old bytes needs its own fault recovery, not forward permission.
+	if (name == C.PROG) ctx.backend_actions = 0;
 	let rolled = install_package(ctx, pm, rollback_file.path, true);
 	if (fs.stat(rollback_file.path) != null && !fs.unlink(rollback_file.path))
 		log.event('error', 'FS_FAILED', { op: 'unlink', path: rollback_file.path, detail: fs_error() });
