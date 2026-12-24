@@ -1,6 +1,6 @@
 import { open, readfile, rename, unlink, readlink } from 'fs';
 import { cursor } from 'uci';
-import { normalize } from '/usr/share/aether-proxy-ui/name.uc';
+import { normalize } from './name.uc';
 
 const target = '/usr/share/luci/menu.d/luci-app-aether-proxy.json';
 const template = '/usr/share/aether-proxy-ui/menu.json';

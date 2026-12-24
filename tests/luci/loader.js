@@ -154,7 +154,7 @@ function loadModule(file, modules, env) {
 		if (r.name === 'aether-proxy.product-name' && !(r.name in modules))
 			return loadModule(require('node:path').resolve(__dirname,
 				'../../luci-app-aether-proxy/htdocs/luci-static/resources/aether-proxy/product-name.js'),
-			{ baseclass: { extend: object => object } }, { ...env, window: {} });
+			{ baseclass: { extend: object => object }, ui: {} }, { ...env, window: {} });
 		/* Always exercise the real shared save adapter in older page tests too.
 		 * It has no runtime dependency beyond baseclass, unlike form/uci doubles. */
 		if (r.name == 'aether-proxy.form-defaults' && !(r.name in modules))

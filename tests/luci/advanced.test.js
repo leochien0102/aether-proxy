@@ -501,7 +501,9 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 			continue; // Composite credentials are tested against their effective pair in explicit-ui.test.js.
 		calls.length = 0;
 		assert.equal(o.validate('main', 'SAMPLE'), true);
-		assert.deepEqual(calls.map(args => args.slice(0, 2)), [ [ o.field, 'SAMPLE' ] ], o.field + ': validator calls the model');
+		assert.deepEqual(calls.map(args => args.slice(0, 2)),
+			[ [ o.field, o.field === 'revoke_transparent_tcp' ? o.formvalue('main') : 'SAMPLE' ] ],
+			o.field + ': validator calls the model (Flag uses checked state, not raw input.value)');
 	}
 
 	const source = fs.readFileSync(VIEW, 'utf8');

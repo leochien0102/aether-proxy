@@ -147,7 +147,8 @@ return view.extend({
 		revokeOption.rmempty = false;
 		// A saved 1 stays interactive so an unsupported installation can turn it off.
 		revokeOption.readonly = revokeSaved !== '1' && !model.revoke_supported(this.tcpCapability);
-		revokeOption.validate = (section_id, value) => model.revoke_validate(value, revokeSaved, this.tcpCapability);
+		// SDK validates input.value ('1') even when unchecked; use the checked state.
+		revokeOption.validate = (section_id) => model.revoke_validate(revokeOption.formvalue(section_id), revokeSaved, this.tcpCapability);
 		const recheckRevoke = () => {
 			if (revokeOption.formvalue('main') !== '1' || revokeSaved === '1') return Promise.resolve();
 			return ap.call('status').then(reply => {

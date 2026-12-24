@@ -61,7 +61,6 @@ if (ui.menu?.flushCache)
    leave the second rejection untouched so persistent faults remain visible. */
 var config_generation = 0;
 async function load_config(lifetime) {
-	if (product_ready) await product_ready;
 	var retried = false;
 	for (;;) {
 		await document_ready(lifetime);
@@ -70,7 +69,10 @@ async function load_config(lifetime) {
 		if (departing)
 			continue;
 		var epoch = navigation_epoch, generation = config_generation, result;
-		try { result = await uci.load('aetherproxy'); }
+		try {
+			const loading = uci.load('aetherproxy');
+			result = product_ready ? (await Promise.all([loading, product_ready]))[0] : await loading;
+		}
 		catch (error) {
 			while (departing && (!lifetime || lifetime.active()))
 				await document_ready(lifetime);

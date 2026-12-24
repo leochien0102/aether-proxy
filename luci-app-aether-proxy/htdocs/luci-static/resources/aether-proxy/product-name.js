@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require ui';
 
 let custom = '', pending;
 const marker = '\u2060';
@@ -21,12 +22,9 @@ function title() {
 	if (typeof document?.title !== 'string') return;
 	const route = L.env.dispatchpath;
 	if (route?.length && route[2] !== 'aether-proxy') return;
-	const parts = document.title.split(' | ');
-	// Never replace the hostname (first segment), page names or LuCI branding.
-	for (let i = 1; i < parts.length; i++)
-		if (parts[i] === 'Aether Proxy' || parts[i] === _('Aether Proxy', 'aether-proxy')) parts[i] = name();
-	if (!parts.slice(1).includes(name())) parts.push(name());
-	document.title = parts.join(' | ');
+	// Theme ordering differs; no existing segment can safely be identified as a product name.
+	const suffix = ' | ' + name();
+	if (!document.title.endsWith(suffix)) document.title += suffix;
 }
 
 window?.addEventListener?.('proton-spa-navigated', title);
@@ -38,20 +36,14 @@ return baseclass.extend({
 	format: (template, ...args) => template.replace(/%s/g, () => String(args.shift())),
 	load: function() {
 		if (pending) return pending;
-		if (!window?.fetch) return;
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), 5000);
-		pending = window.fetch(L.url('admin/menu'), { cache: 'no-store', signal: controller.signal })
-			.then(response => {
-				if (!response.ok) throw new Error('menu HTTP ' + response.status);
-				return response.json();
-			}).then(tree => {
-				const value = tree?.children?.admin?.children?.services?.children?.['aether-proxy']?.title;
-				custom = typeof value === 'string' && value.startsWith(marker)
-					? normalize(value.slice(1)) || '' : '';
-				title();
-			}).catch(error => { console.warn('aether-proxy: product name unavailable', error); })
-			.finally(() => clearTimeout(timer));
+		if (!ui.menu?.load) return;
+		// Reuse the theme's in-flight/cached menu, including SDK scrubMenu processing.
+		pending = Promise.resolve().then(() => ui.menu.load()).then(tree => {
+			const value = tree?.children?.admin?.children?.services?.children?.['aether-proxy']?.title;
+			custom = typeof value === 'string' && value.startsWith(marker)
+				? normalize(value.slice(1)) || '' : '';
+			title();
+		}).catch(error => { console.warn('aether-proxy: product name unavailable', error); });
 		return pending;
 	}
 });

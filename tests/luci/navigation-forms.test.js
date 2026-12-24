@@ -6,7 +6,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { loadModule, createRpc, element } = require('./loader');
 const COMMON = path.resolve(__dirname, '../../luci-app-aether-proxy/htdocs/luci-static/resources/aether-proxy/common.js');
-const SDK = '/workspace/openwrt/openwrt-actions/shared/feeds/luci/modules/luci-base/htdocs/luci-static/resources/';
+const SDK = require('./sdk-paths').resources;
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
 	let resolve, reject;
@@ -152,7 +152,7 @@ function nativeErrorReporter(notifications) {
 
 for (const page of ['subscriptions', 'nodes', 'advanced', 'access', 'updates', 'rules']) {
 	test(`${page}: initial native Map session.access cannot reach LuCI's danger notification during navigation`,
-		{ skip: !fs.existsSync(path.join(SDK, 'form.js')) || !fs.existsSync(path.join(SDK, 'luci.js')) }, async t => {
+		async t => {
 		const h = setup(t), first = deferred(), notifications = [], maps = [];
 		let checks = 0;
 		const sdk = nativeForm(() => ++checks === 1 ? first.promise : Promise.resolve(false));
@@ -187,7 +187,7 @@ for (const page of ['subscriptions', 'nodes', 'advanced', 'access', 'updates', '
 }
 
 test('native save is not replayed when its permission reload fails during navigation',
-	{ skip: !fs.existsSync(path.join(SDK, 'form.js')) }, async t => {
+	async t => {
 	const h = setup(t), reload = deferred(), error = new Error('save reload aborted');
 	let checks = 0, writes = 0;
 	const sdk = nativeForm(() => ++checks === 1 ? Promise.resolve(true) : reload.promise);
@@ -208,7 +208,7 @@ test('native save is not replayed when its permission reload fails during naviga
 });
 
 test('framework-owned uci.changes rejection still reaches LuCI while plugin form rendering is held',
-	{ skip: !fs.existsSync(path.join(SDK, 'luci.js')) }, async t => {
+	async t => {
 	const h = setup(t), notifications = [], nav = h.navigate();
 	const error = new Error('No related RPC reply');
 	const frameworkChanges = () => Promise.reject(error);
@@ -219,7 +219,7 @@ test('framework-owned uci.changes rejection still reaches LuCI while plugin form
 });
 
 test('native permission transport error while staying on the page still reaches the unchanged LuCI danger reporter',
-	{ skip: !fs.existsSync(path.join(SDK, 'form.js')) || !fs.existsSync(path.join(SDK, 'luci.js')) }, async t => {
+	async t => {
 	const h = setup(t), notifications = [], error = new Error('No related RPC reply');
 	const sdk = nativeForm(() => Promise.reject(error));
 	const map = { config: 'aetherproxy', data: { load: () => Promise.resolve() }, loadChildren() {}, renderContents() {},
