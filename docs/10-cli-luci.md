@@ -10,9 +10,17 @@
 - 自定义菜单标题仅在生成的标题键前加 U+2060 WORD JOINER，避免四主题再次翻译 `System`、`Network`、`Aether Proxy` 等撞名；标记不进入 UCI、概览标题、提示或浏览器标题。空值使用无标记的默认菜单标题，恢复翻译。名称不会作为格式串；相关提示先翻译带占位符的模板，再一次性替换参数。
 - 插件公共层监听 document 的 `uci-applied`，调用原生 `ui.menu.flushCache()` 清掉浏览器持久菜单，随后 LuCI 的普通刷新会重新请求菜单；其他页面不需要加载插件视图即可显示服务端生成的菜单。不能只改当前页 DOM。名称读取复用 `ui.menu.load()` 与主题共享的现有 promise 和 `scrubMenu` 处理后的菜单树，不新增整棵菜单请求、定时器或独立五秒等待；UCI 与菜单并行读取，不从含待应用变更的浏览器 UCI 缓存推断名称。读取失败降级默认名。概览标题按文本节点渲染，浏览器标题只追加一次名称，不猜测或改写任何已有片段，因此兼容 Proton 的「页面 | 主机 | LuCI」顺序，也不误改名为 Aether Proxy 的主机。
 
-快测编译实际 `sync.uc` 文件并按未改写的 `./name.uc` 相对导入执行临时安装树，覆盖前后端 Unicode 一致性（含 Emoji/非法 UTF-8）、原子替换与幂等、失败保护、UI-only 保存和清空、仅 apply 清理缓存、真实 SDK 持久菜单在后续非产品页面重读，以及 bootstrap/design/proton2025/argon-plus 的实际菜单渲染。原生 Flag / Checkbox / Validator 回归确认未勾选 checkbox 的 DOM `value` 仍为 `1`：主动断连开关按 `formvalue()` 的真实勾选态校验，未设置或为 `0` 的关闭/只读项不再阻塞名称保存；未知能力仍拒绝新开启，保存前重新读取能力的保护不变。
+常规快测不需要 SDK、实包参考目录或任何外部绝对路径，独立 clone 按现有宿主机测试引导准备后即可执行 `bash tests/luci/run.sh`。常规测试编译实际 `sync.uc` 并保留 `./name.uc` 相对导入执行临时安装树，覆盖 Unicode（含 Emoji/非法 UTF-8）、原子替换与幂等、失败保护、UI-only 保存/清空、仅 apply 清理持久缓存及下一页面重读。无 SDK 的模拟测试保留菜单 promise 复用、撞译名文本边界、Map 权限/保存异常，以及 checkbox 的 raw `value='1'` 与真实勾选态不一致的回归；未设置或为 `0` 的关闭/只读项不阻塞名称保存，未知能力仍拒绝新开启。RPC 测试精确约束两个 UCI grant，postinst 中 UI hook 的 enable/start 与 rpcd reload 分别重定向到独立 mock，保留离线、失败、缺失 rpcd 和未知宿主路径拒绝等断言，绝不执行宿主 hook。
 
-SDK / 四主题参考资源为这些回归的必需输入，不存在时测试失败而非静默跳过。CI 可用 `AP_LUCI_SDK_RESOURCES` 指向含 `form.js`、`ui.js`、`validation.js`、`luci.js` 的只读资源目录，`AP_LUCI_THEME_RESOURCES` 指向含四个 `menu-*.js` 的实包资源目录；未设置时按本地 linked-worktree 的相对目录寻找参考树，没有硬编码绝对工作区路径。快测不替代完整 SDK 构建、浏览器交互、开机/升级和设备服务 PID 验收。
+真实 SDK 的 8 个专项测试已独立放到非自动发现的 `tests/luci/product-name-sdk.cjs`，不加入常规门禁，也不新增 skip。显式执行方式：
+
+```sh
+AP_LUCI_SDK_RESOURCES="<含 form.js、ui.js、validation.js 的只读 SDK 资源目录>" \
+AP_LUCI_THEME_RESOURCES="<含四个 menu-*.js 的实包资源目录>" \
+node --test tests/luci/product-name-sdk.cjs
+```
+
+专项包含 3 个原生 Flag / Checkbox / Validator 场景、1 个原生菜单 promise / scrubMenu / 持久缓存场景，以及 bootstrap/design/proton2025/argon-plus 四个实际菜单脚本场景。仅该专项需要明确提供两个环境变量；缺环境或参考文件时报错，不自动探测外部路径、不静默跳过。常规快测及显式专项均不替代完整 SDK 构建、浏览器交互、开机/升级和设备服务 PID 验收。
 
 ## 更新页同标签任务恢复（T16.152）
 

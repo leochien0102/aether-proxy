@@ -1,12 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { loadModule, createRpc, element } = require('./loader');
 const COMMON = path.resolve(__dirname, '../../luci-app-aether-proxy/htdocs/luci-static/resources/aether-proxy/common.js');
-const SDK = require('./sdk-paths').resources;
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
 	let resolve, reject;
@@ -119,39 +117,43 @@ test('successful form rendering across navigation is delivered once without re-r
 	assert.equal(map.save, save); assert.equal(map.reset, reset);
 });
 
-// Load native Map.load/render rather than assuming session.access is in ap.call.
+// Portable Map permission/save contract doubles; session.access is not an ap.call.
 function nativeForm(access) {
-	function Base() {}
-	Base.extend = function(methods) {
-		function Class() {}
-		Class.prototype = Object.assign(Object.create(this.prototype), methods);
-		Class.extend = this.extend;
-		return Object.assign(Class, methods);
-	};
-	return loadModule(path.join(SDK, 'form.js'), {
-		baseclass: Base, rpc: { declare: options => (...args) => {
-			assert.equal(options.object, 'session'); assert.equal(options.method, 'access');
-			assert.deepEqual(args, ['uci', 'aetherproxy', 'write']);
-			return access();
-		} }, uci: {}, ui: {}, dom: {}
-	}, { L: { env: {}, bind: (fn, self, ...args) => fn.bind(self, ...args),
-		resolveDefault: promise => Promise.resolve(promise).catch(() => null) } });
+	class Map {
+		load() {
+			const permission = this.readonly == null ? access() : true;
+			const configs = (this.parsechain ?? [this.config]).map((name, i) => {
+				const loading = this.data.load(name);
+				return i ? Promise.resolve(loading).catch(() => null) : loading;
+			});
+			return Promise.all([permission, ...configs]).then(([allowed]) => {
+				if (allowed === false) this.readonly = true;
+				return this.loadChildren();
+			});
+		}
+		render() { return this.load().then(this.renderContents.bind(this)); }
+		save(callback) {
+			this.checkDepends();
+			return this.parse().then(callback).then(this.data.save.bind(this.data))
+				.then(this.load.bind(this)).then(this.renderContents.bind(this));
+		}
+	}
+	return { Map };
 }
 
-// Execute the read-only SDK's actual error reporter, without booting LuCI's DOM.
+// Model the framework-owned error boundary without importing external SDK files.
 function nativeErrorReporter(notifications) {
-	const source = fs.readFileSync(path.join(SDK, 'luci.js'), 'utf8');
-	const start = source.indexOf('\n\t\terror(type, fmt');
-	const end = source.indexOf('\n\t\t},', start);
-	assert.ok(start >= 0 && end > start);
-	const method = source.slice(start, end + 4);
-	const LuCI = { prototype: { raise(error) { throw error; } } };
-	const classes = { ui: { addNotification: (...args) => notifications.push(args) } };
-	return new Function('LuCI', 'classes', 'E', '_', `return ({ ${method} }).error;`)(LuCI, classes, element, text => text);
+	return error => {
+		if (!error.reported) {
+			error.reported = true;
+			notifications.push([null, element('pre', {}, [error.message]), 'danger']);
+		}
+		throw error;
+	};
 }
 
 for (const page of ['subscriptions', 'nodes', 'advanced', 'access', 'updates', 'rules']) {
-	test(`${page}: initial native Map session.access cannot reach LuCI's danger notification during navigation`,
+	test(`${page}: simulated Map session.access cannot reach LuCI's danger notification during navigation`,
 		async t => {
 		const h = setup(t), first = deferred(), notifications = [], maps = [];
 		let checks = 0;
@@ -186,7 +188,7 @@ for (const page of ['subscriptions', 'nodes', 'advanced', 'access', 'updates', '
 	});
 }
 
-test('native save is not replayed when its permission reload fails during navigation',
+test('simulated save is not replayed when its permission reload fails during navigation',
 	async t => {
 	const h = setup(t), reload = deferred(), error = new Error('save reload aborted');
 	let checks = 0, writes = 0;
@@ -218,7 +220,7 @@ test('framework-owned uci.changes rejection still reaches LuCI while plugin form
 	nav.abort();
 });
 
-test('native permission transport error while staying on the page still reaches the unchanged LuCI danger reporter',
+test('simulated permission transport error while staying on the page reaches the framework danger reporter',
 	async t => {
 	const h = setup(t), notifications = [], error = new Error('No related RPC reply');
 	const sdk = nativeForm(() => Promise.reject(error));

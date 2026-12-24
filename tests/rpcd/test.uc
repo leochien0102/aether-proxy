@@ -499,10 +499,10 @@ function scenario_10() {
 		show([ 'check', 'job_start', 'log_clear', 'log_truncate', 'mode_use', 'node_import', 'node_use',
 			'probe_now', 'probe_url', 'save_file', 'service', 'stats_quota' ]),
 		show(sort(app?.write?.ubus?.aetherproxy ?? [])));
-	check('10. ACL read keeps the aetherproxy UCI grant',
-		deep_eq(app?.read?.uci, [ 'aetherproxy' ]), show(app?.read?.uci));
-	check('10. ACL write keeps the aetherproxy UCI grant',
-		deep_eq(app?.write?.uci, [ 'aetherproxy' ]), show(app?.write?.uci));
+	check('10. ACL read grants exactly proxy and independent UI UCI configs',
+		deep_eq(app?.read?.uci, [ 'aetherproxy', 'aetherproxy_ui' ]), show(app?.read?.uci));
+	check('10. ACL write grants exactly proxy and independent UI UCI configs',
+		deep_eq(app?.write?.uci, [ 'aetherproxy', 'aetherproxy_ui' ]), show(app?.write?.uci));
 
 	let names = sort(keys(methods));
 	expect_eq('10. plugin exposes exactly the current methods',

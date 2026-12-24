@@ -227,79 +227,57 @@ test('product name: native apply flushes persisted menu; Save/revert do not publ
 		/\/etc\/config\/aetherproxy_ui/);
 });
 
-const sdkPaths = require('./sdk-paths');
-const SDK = path.join(sdkPaths.resources, 'ui.js');
-const installedResources = sdkPaths.themes;
-
-test('product name: actual SDK persisted menu reloads on an unrelated page after native apply',
-	async () => {
-	const source = fs.readFileSync(SDK, 'utf8');
-	const start = source.indexOf('function scrubMenu(node)');
-	const end = source.indexOf('const UITable =', start);
-	assert.ok(start >= 0 && end > start);
-	let persisted = null, backend = await menuFor('Aether Proxy').load(), requests = 0, releaseFirst;
-	const menuTitle = tree => tree.children.admin.children.services.children['aether-proxy'].title;
-	const session = { getLocalData: () => persisted, setLocalData: (key, value) => {
-		assert.equal(key, 'menu'); persisted = value && JSON.parse(JSON.stringify(value));
-	} };
-	const make = () => new Function('baseclass', 'session', 'request', 'L',
-		source.slice(start, end) + '\nreturn UIMenu;')({ singleton: props => props }, session,
-		{ get: () => {
-			requests++;
-			return requests === 1 ? new Promise(resolve => { releaseFirst = () => resolve({ json: () => backend }); })
-				: Promise.resolve({ json: () => backend });
-		} },
-		{ isObject: value => value != null && typeof value === 'object', bind: (fn, ctx) => fn.bind(ctx), url: () => '/admin/menu' });
-	const first = make();
-	const themeLoading = first.load();
-	const p = product(first);
-	const productLoading = p.load();
-	await new Promise(resolve => setImmediate(resolve));
-	assert.equal(requests, 1, 'the actual SDK in-flight menu promise is reused before its reply');
-	releaseFirst();
-	await productLoading;
-	assert.equal(p.name(), global._('Aether Proxy'));
-	assert.equal(menuTitle(await themeLoading), 'Aether Proxy');
-	assert.equal(requests, 1, 'product and theme share the actual SDK request and scrubMenu tree');
+test('product name: simulated persisted menu survives refresh until apply, then reloads on another page', async () => {
+	let persisted = null, backend = await menuFor('Aether Proxy').load(), requests = 0;
+	const title = tree => tree.children.admin.children.services.children['aether-proxy'].title;
+	function make() {
+		let current;
+		return {
+			load() {
+				if (current) return Promise.resolve(current);
+				if (persisted) return Promise.resolve(current = persisted);
+				requests++;
+				return current = Promise.resolve().then(() => {
+					persisted = JSON.parse(JSON.stringify(backend));
+					return current = persisted;
+				});
+			},
+			flushCache() { persisted = null; }
+		};
+	}
+	const first = make(), themeLoading = first.load(), p = product(first);
+	await p.load();
+	assert.equal(title(await themeLoading), 'Aether Proxy');
+	assert.equal(requests, 1, 'theme and product share one in-flight menu request');
 	backend = await menuFor('\u2060System').load();
-	assert.equal(menuTitle(await make().load()), 'Aether Proxy', 'ordinary reload alone really does retain stale SDK cache');
+	assert.equal(title(await make().load()), 'Aether Proxy', 'old-red: a plain refresh retains the stale cache');
 	const document = createDocument();
 	loadModule(path.join(resources, 'aether-proxy/common.js'), {
 		baseclass, rpc: { declare: () => () => {} }, uci: {}, ui: { menu: first }
 	}, { window: {}, document });
+	document.emit('uci-saved');
+	assert.equal(title(await make().load()), 'Aether Proxy', 'Save does not publish the name');
 	document.emit('uci-applied');
-	// Fresh document uses only native ui.menu, without loading any product view.
 	const fresh = make();
-	assert.equal(menuTitle(await fresh.load()), '\u2060System');
+	assert.equal(title(await fresh.load()), '\u2060System');
 	const applied = product(fresh);
 	await applied.load();
 	assert.equal(applied.name(), 'System');
 	assert.equal(requests, 2);
 });
 
-for (const theme of ['bootstrap', 'design', 'proton2025', 'argon-plus']) {
-	const file = path.join(installedResources, 'menu-' + theme + '.js');
-	test('product name: actual ' + theme + ' menu preserves System/Network/Aether Proxy as literal custom text',
-		t => {
-		const oldE = global.E, oldTranslate = global._, oldFormat = String.prototype.format;
-		t.after(() => { global.E = oldE; global._ = oldTranslate; String.prototype.format = oldFormat; });
-		const renderElement = (...args) => { const node = element(...args); node.style ??= {}; return node; };
-		global.E = renderElement;
-		String.prototype.format = function(...args) { return this.replace(/%[sd]/g, () => String(args.shift())); };
-		const translate = value => ({ System: '系统', Network: '网络', 'Aether Proxy': '以太跃迁' })[value] || value;
-		global._ = translate;
-		const menu = loadModule(file, { baseclass, ui: { menu: { getChildren: node =>
-			Object.entries(node.children || {}).map(([name, child]) => ({ ...child, name })) } }, fs: {}, request: {}, dom: { create: renderElement } },
-		{ window: { _: translate }, document: {}, L: { env: { dispatchpath: ['admin', 'status', 'overview'] } } });
-		menu.dynamicMenuTargets = {};
-		for (const name of ['System', 'Network', 'Aether Proxy', '中文 123 🚀']) {
-			const root = menu.renderMainMenu({ name: 'services', children: {
-				'aether-proxy': { title: '\u2060' + name, children: {} }
-			} }, 'admin/services', 1);
-			assert.ok(root.textContent.includes('\u2060' + name), root.textContent);
-		}
-	});
-}
+test('product name: simulated theme translation boundary leaves colliding custom names literal', async () => {
+	const translate = value => ({ System: '系统', Network: '网络', 'Aether Proxy': '以太跃迁' })[value] || value;
+	for (const name of ['System', 'Network', 'Aether Proxy', '中文 123 🚀']) {
+		const tree = await menuFor('\u2060' + name).load();
+		const menuTitle = tree.children.admin.children.services.children['aether-proxy'].title;
+		const link = element('a', {}, [translate(menuTitle)]);
+		assert.equal(link.textContent, '\u2060' + name);
+		const p = product({ load: async () => tree });
+		await p.load();
+		assert.equal(p.name(), name, 'the menu-only marker never reaches product text');
+	}
+});
 
 test('product name: all user-facing product references go through the shared name', () => {
 	const errors = [];

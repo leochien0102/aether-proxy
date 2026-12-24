@@ -80,22 +80,34 @@ else
 fi
 
 # T16.11 / T16.61: inspect the shipped hooks, then run them in an isolated root.
-# Replacing absolute /etc/init.d/rpcd and /tmp/ paths keeps these tests away from
-# host services and real /tmp caches.
+# Redirect each owned init path independently; never run a host service or UI hook.
+# Unknown /etc paths are still rejected before any script is written/executed.
 prepare_isolated_hook() {
 	local hook="$1" body="$2" hook_root="$3" out_script="$4"
 	local hook_rpcd="$hook_root/etc/init.d/rpcd"
+	local hook_ui="$hook_root/etc/init.d/aether-proxy-ui"
 	local hook_tmp="$hook_root/tmp"
 	local isolated stripped
 	mkdir -p "$hook_root/etc/init.d" "$hook_tmp"
 	isolated="${body//\/tmp\//$hook_tmp\/}"
 	isolated="${isolated//\/etc\/init.d\/rpcd/$hook_rpcd}"
+	# Include the following space so similarly named, unowned hooks cannot match.
+	isolated="${isolated//\/etc\/init.d\/aether-proxy-ui /$hook_ui }"
 	stripped="${isolated//"$hook_root"/__ISOLATED_ROOT__}"
 	if printf '%s\n' "$stripped" | grep -qE '(^|[[:space:]"'"'"'])/(tmp|etc)/'; then
 		printf 'refusing to execute %s: unrewritten host /tmp or /etc path detected\n' "$hook" >&2
 		return 1
 	fi
 	printf '%s\n' "$isolated" >"$out_script"
+}
+
+ui_hook_called_as_expected() {
+	if [ "$hook" = postinst ]; then
+		[ -f "$ui_log" ] && [ "$(wc -l <"$ui_log")" -eq 2 ] &&
+			[ "$(<"$ui_log")" = $'enable\nstart' ]
+	else
+		[ ! -e "$ui_log" ]
+	fi
 }
 
 LUCI_MAKEFILE="${AETHER_PROXY_TEST_LUCI_MAKEFILE:-$ROOT/luci-app-aether-proxy/Makefile}"
@@ -116,6 +128,8 @@ for hook in postinst postrm; do
 	body="${body//\$\$/\$}"
 	hook_root="$T/root-$hook"
 	hook_rpcd="$hook_root/etc/init.d/rpcd"
+	hook_ui="$hook_root/etc/init.d/aether-proxy-ui"
+	ui_log="$T/ui-$hook.log"
 	hook_tmp="$hook_root/tmp"
 	rm -f "$T/$hook" "$T/isolate.err"
 	if prepare_isolated_hook "$hook" "$body" "$hook_root" "$T/$hook" 2>"$T/isolate.err"; then
@@ -125,33 +139,47 @@ for hook in postinst postrm; do
 		continue
 	fi
 	printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexit 7\n' "$T/reload.log" >"$hook_rpcd"
-	chmod +x "$hook_rpcd"
-	rm -f "$T/reload.log"
+	printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\ncase "$1" in\n enable) exit 0;;\n start) exit "${RPCD_TEST_UI_START_RC:-0}";;\n *) exit 99;;\nesac\n' "$ui_log" >"$hook_ui"
+	chmod +x "$hook_rpcd" "$hook_ui"
+	rm -f "$T/reload.log" "$ui_log"
 	if IPKG_INSTROOT="$T/image" sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
-		[ ! -e "$T/reload.log" ] && [ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
+		[ ! -e "$T/reload.log" ] && [ ! -e "$ui_log" ] && [ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
 		ok "T16.11 $hook skips rpcd silently during image builds"
 	else
 		bad "T16.11 $hook skips rpcd silently during image builds"
 	fi
-	rm -f "$T/reload.log"
+	rm -f "$T/reload.log" "$ui_log"
 	if IPKG_INSTROOT= sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
 		[ -f "$T/reload.log" ] && [ "$(wc -l <"$T/reload.log")" -eq 1 ] &&
 		[ "$(<"$T/reload.log")" = reload ] && [ ! -s "$T/hook.out" ] &&
-		[ "$(<"$T/hook.err")" = 'luci-app-aether-proxy: rpcd reload failed (rc=7)' ]; then
+		[ "$(<"$T/hook.err")" = 'luci-app-aether-proxy: rpcd reload failed (rc=7)' ] &&
+		ui_hook_called_as_expected; then
 		ok "T16.11 $hook reports reload failure once and exits successfully"
 	else
 		bad "T16.11 $hook reports reload failure once and exits successfully"
 	fi
 	printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$T/reload.log" >"$hook_rpcd"
-	rm -f "$T/reload.log"
+	rm -f "$T/reload.log" "$ui_log"
 	if IPKG_INSTROOT= sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
 		[ -f "$T/reload.log" ] && [ "$(wc -l <"$T/reload.log")" -eq 1 ] &&
-		[ "$(<"$T/reload.log")" = reload ] && [ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
+		[ "$(<"$T/reload.log")" = reload ] && [ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ] &&
+		ui_hook_called_as_expected; then
 		ok "T16.11 $hook reloads rpcd silently on success"
+		ok "UI hook $hook: postinst enables then starts once; postrm never calls it"
 	else
 		bad "T16.11 $hook reloads rpcd silently on success"
 	fi
 	if [ "$hook" = postinst ]; then
+		rm -f "$T/reload.log" "$ui_log"
+		if RPCD_TEST_UI_START_RC=9 IPKG_INSTROOT= sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
+			ui_hook_called_as_expected && [ ! -s "$T/hook.out" ] &&
+			[ "$(<"$T/hook.err")" = 'luci-app-aether-proxy: menu sync failed' ] &&
+			[ -f "$T/reload.log" ] && [ "$(wc -l <"$T/reload.log")" -eq 1 ] &&
+			[ "$(<"$T/reload.log")" = reload ]; then
+			ok "UI hook postinst reports start failure without restarting services or skipping rpcd reload"
+		else
+			bad "UI hook postinst reports start failure without restarting services or skipping rpcd reload"
+		fi
 		if [[ "$body" == *'rm -f /tmp/luci-indexcache.*'* ]] &&
 			[[ "$body" == *'rm -rf /tmp/luci-modulecache/'* ]] &&
 			[[ "$body" != *default_postinst* ]]; then
@@ -169,7 +197,7 @@ for hook in postinst postrm; do
 		printf 'keep-nodot\n' >"$hook_tmp/luci-indexcache"
 		printf 'keep-other\n' >"$hook_tmp/luci-other.tmp"
 		printf 'keep-dir\n' >"$hook_tmp/unrelated-dir/keep.txt"
-		rm -f "$T/reload.log"
+		rm -f "$T/reload.log" "$ui_log"
 		if IPKG_INSTROOT= sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
 			[ ! -e "$hook_tmp/luci-indexcache.en.json" ] &&
 			[ ! -e "$hook_tmp/luci-indexcache.zh-cn.json" ] &&
@@ -179,18 +207,18 @@ for hook in postinst postrm; do
 			[ "$(<"$hook_tmp/unrelated-dir/keep.txt")" = "keep-dir" ] &&
 			[ -f "$T/reload.log" ] && [ "$(wc -l <"$T/reload.log")" -eq 1 ] &&
 			[ "$(<"$T/reload.log")" = reload ] &&
-			[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
+			[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ] && ui_hook_called_as_expected; then
 			ok "T16.61 postinst clears stale LuCI caches, preserves unrelated files, and reloads rpcd once"
 		else
 			bad "T16.61 postinst clears stale LuCI caches, preserves unrelated files, and reloads rpcd once"
 		fi
 		# Online upgrade when caches do not exist.
-		rm -f "$T/reload.log"
+		rm -f "$T/reload.log" "$ui_log"
 		if IPKG_INSTROOT= sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
 			[ "$(<"$hook_tmp/luci-other.tmp")" = "keep-other" ] &&
 			[ -f "$T/reload.log" ] && [ "$(wc -l <"$T/reload.log")" -eq 1 ] &&
 			[ "$(<"$T/reload.log")" = reload ] &&
-			[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
+			[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ] && ui_hook_called_as_expected; then
 			ok "T16.61 postinst succeeds when LuCI caches are absent and reloads rpcd once"
 		else
 			bad "T16.61 postinst succeeds when LuCI caches are absent and reloads rpcd once"
@@ -199,11 +227,11 @@ for hook in postinst postrm; do
 		mkdir -p "$hook_tmp/luci-modulecache"
 		printf 'host-idx\n' >"$hook_tmp/luci-indexcache.en.json"
 		printf 'host-mod\n' >"$hook_tmp/luci-modulecache/stale.uc"
-		rm -f "$T/reload.log"
+		rm -f "$T/reload.log" "$ui_log"
 		if IPKG_INSTROOT="$T/image" sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
 			[ "$(<"$hook_tmp/luci-indexcache.en.json")" = "host-idx" ] &&
 			[ "$(<"$hook_tmp/luci-modulecache/stale.uc")" = "host-mod" ] &&
-			[ ! -e "$T/reload.log" ] &&
+			[ ! -e "$T/reload.log" ] && [ ! -e "$ui_log" ] &&
 			[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
 			ok "T16.61 postinst skips cache cleanup and rpcd reload when IPKG_INSTROOT is set"
 		else
@@ -216,9 +244,9 @@ for hook in postinst postrm; do
 			bad "T16.61 postrm does not touch LuCI caches"
 		fi
 	fi
-	rm -f "$hook_rpcd" "$T/reload.log"
+	rm -f "$hook_rpcd" "$T/reload.log" "$ui_log"
 	if IPKG_INSTROOT= sh "$T/$hook" >"$T/hook.out" 2>"$T/hook.err" &&
-		[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ]; then
+		[ ! -s "$T/hook.out" ] && [ ! -s "$T/hook.err" ] && ui_hook_called_as_expected; then
 		ok "T16.11 $hook skips missing rpcd silently"
 	else
 		bad "T16.11 $hook skips missing rpcd silently"
@@ -251,6 +279,17 @@ if [ "$neg_rc" -ne 0 ] &&
 	ok "T16.61 isolation guard aborts before executing hook with unrewritten host path"
 else
 	bad "T16.61 isolation guard aborts before executing hook with unrewritten host path" "rc=$neg_rc err=$(cat "$T/neg.err")"
+fi
+
+# A similarly named init hook is not owned by this package and must remain rejected.
+if prepare_isolated_hook "ui-neighbor-negative" $'#!/bin/sh\n/etc/init.d/aether-proxy-ui-unowned start\n' \
+	"$T/root-ui-neg" "$T/ui-neg-hook" >"$T/ui-neg.out" 2>"$T/ui-neg.err"; then
+	bad "UI hook isolation rejects similarly named unowned init paths"
+elif [ ! -e "$T/ui-neg-hook" ] &&
+	grep -q 'refusing to execute ui-neighbor-negative' "$T/ui-neg.err"; then
+	ok "UI hook isolation rejects similarly named unowned init paths"
+else
+	bad "UI hook isolation rejects similarly named unowned init paths"
 fi
 
 echo
