@@ -5,6 +5,22 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 
 msgctxt "aether-proxy"
+msgid "Interface settings"
+msgstr "界面设置"
+
+msgctxt "aether-proxy"
+msgid "Product name"
+msgstr "产品名称"
+
+msgctxt "aether-proxy"
+msgid "Leave empty to use the translated default name. Up to 24 Unicode code points; no controls, angle brackets or ampersands. Apply, then refresh once. This does not restart the proxy."
+msgstr "留空使用默认译名。最多 24 个 Unicode 码点，不能包含控制字符、尖括号或 &amp; 符号。保存并应用后刷新一次生效，不会重启代理。"
+
+msgctxt "aether-proxy"
+msgid "Use at most 24 Unicode code points, without controls, angle brackets or ampersands."
+msgstr "最多 24 个 Unicode 码点，不能包含控制字符、尖括号或 & 符号。"
+
+msgctxt "aether-proxy"
 msgid "The update did not take effect. The original service is still running normally; it was not restarted or rolled back. Please check the installation result."
 msgstr "更新未生效，原服务仍正常运行，未重启、未回滚，请检查安装结果。"
 
@@ -453,8 +469,8 @@ msgid "Retry %s is about to start."
 msgstr "即将第 %s 次重试。"
 
 msgctxt "aether-proxy"
-msgid "%s is not running but is still enabled. A configuration change or router restart may start it again and conflict with Aether Proxy."
-msgstr "%s 没在运行，但仍处于启用状态，配置变化或重启路由器时可能被重新拉起，与 Aether Proxy 冲突。"
+msgid "%s is not running but is still enabled. A configuration change or router restart may start it again and conflict with %s."
+msgstr "%s 没在运行，但仍处于启用状态，配置变化或重启路由器时可能被重新拉起，与 %s 冲突。"
 
 msgctxt "aether-proxy"
 msgid "Disable it on its page."

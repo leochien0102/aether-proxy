@@ -10,6 +10,7 @@
 'require aether-proxy.subscriptions-block as subscriptions';
 /* Start transitive requests now; LuCI reuses the in-flight module promises. */
 'require aether-proxy.model.latency as preload_latency';
+'require aether-proxy.product-name as preload_product';
 'require aether-proxy.model.subscriptions as preload_subscriptions';
 
 /*

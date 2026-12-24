@@ -354,9 +354,10 @@ test('T10.12 scenario 6: source placeholders and prepare hook stamp both package
 	try {
 		const resources = path.join(dir, 'htdocs', 'luci-static', 'resources', 'aether-proxy');
 		fs.cpSync(HTDOCS, path.dirname(resources), { recursive: true });
+		fs.cpSync(path.join(APP, 'root'), path.join(dir, 'root'), { recursive: true });
 		const driver = path.join(dir, 'Makefile');
 		fs.writeFileSync(driver, 'CURDIR:=' + APP + '\nPKG_BUILD_DIR:=' + dir + '\n'
-			+ 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=42\n' + hook + '\n'
+			+ 'PKG_VERSION:=1.2.3\nPKG_RELEASE:=42\nINSTALL_DIR:=mkdir -p\nCP:=cp -fpR\n' + hook + '\n'
 			+ 'prepare:\n\t$(Build/Prepare/luci-app-aether-proxy)\n');
 		execFileSync('make', [ '--no-print-directory', '-f', driver, 'prepare' ], { cwd: dir });
 		const stamped = read(path.join(resources, 'common.js'));

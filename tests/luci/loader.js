@@ -151,6 +151,10 @@ function loadModule(file, modules, env) {
 	const factory = new Function(params.join(', '), source);
 
 	const instances = requires.map(function(r) {
+		if (r.name === 'aether-proxy.product-name' && !(r.name in modules))
+			return loadModule(require('node:path').resolve(__dirname,
+				'../../luci-app-aether-proxy/htdocs/luci-static/resources/aether-proxy/product-name.js'),
+			{ baseclass: { extend: object => object } }, { ...env, window: {} });
 		/* Always exercise the real shared save adapter in older page tests too.
 		 * It has no runtime dependency beyond baseclass, unlike form/uci doubles. */
 		if (r.name == 'aether-proxy.form-defaults' && !(r.name in modules))
@@ -195,6 +199,8 @@ function loadModule(file, modules, env) {
 			for (const method of shared)
 				modules[r.name][method] ??= common[method];
 		}
+		if (r.name === 'form' && modules.form?.Map?.prototype && !modules.form.Map.prototype.chain)
+			modules.form.Map.prototype.chain = function(config) { (this.parsechain ??= [this.config]).push(config); };
 		if (!(r.name in modules))
 			throw new Error('loader: no double provided for require "' + r.name + '"');
 

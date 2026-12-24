@@ -140,6 +140,11 @@ const LIST_HINTS = [ 'updates: update.channel_urls' ];
 function check_options(h, page) {
 	const checked = [];
 	for (const option of h.options) {
+		if (option.uciconfig === 'aetherproxy_ui') {
+			assert.equal(option.option, 'display_name');
+			assert.equal(option.default, undefined, 'UI name never enters backend defaults');
+			continue;
+		}
 		const section = option.ucisection ?? option.section.name;
 		const key = option.ucioption ?? option.option;
 		const field = schema[section]?.find(field => field.name == (section === 'main' && key === 'revoke_transparent_tcp' ? 'tcp_revoke' : key));

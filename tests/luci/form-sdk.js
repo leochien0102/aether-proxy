@@ -21,7 +21,7 @@ class Value {
 	depends(field, value) { this.deplist.push(typeof field == 'string' ? { [field]: value } : field); }
 	cfgvalue(id) {
 		return this.loaded && Object.hasOwn(this.loaded, id) ? this.loaded[id]
-			: this.map.data.get(this.map.config, this.ucisection ?? id, this.ucioption ?? this.option);
+			: this.map.data.get(this.uciconfig ?? this.map.config, this.ucisection ?? id, this.ucioption ?? this.option);
 	}
 	formvalue(id) { return this.inputs[id] ?? this.cfgvalue(id) ?? this.default ?? ''; }
 	getUIElement() { return null; }
@@ -66,7 +66,7 @@ class Value {
 		return Promise.resolve(this.forcewrite || !equal(this.cfgvalue(id), value) ? this.write(id, value) : undefined);
 	}
 	write(id, value) {
-		return this.map.data.set(this.map.config, this.ucisection ?? id, this.ucioption ?? this.option, value);
+		return this.map.data.set(this.uciconfig ?? this.map.config, this.ucisection ?? id, this.ucioption ?? this.option, value);
 	}
 	remove(id) {
 		// SDK aliases share storage: another active alias prevents a hidden sibling deleting it.
@@ -74,7 +74,7 @@ class Value {
 		if (this.section.children?.some(sibling => sibling !== this && sibling.ucioption != null
 			&& (sibling.ucioption ?? sibling.option) === field && sibling.isActive(id)))
 			return;
-		return this.map.data.unset(this.map.config, this.ucisection ?? id, field);
+		return this.map.data.unset(this.uciconfig ?? this.map.config, this.ucisection ?? id, field);
 	}
 }
 class Flag extends Value {

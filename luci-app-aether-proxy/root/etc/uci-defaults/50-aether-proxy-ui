@@ -1,0 +1,4 @@
+#!/bin/sh
+# Initial firmware boot also needs the independent UI-only apply trigger.
+/etc/init.d/aether-proxy-ui enable
+/etc/init.d/aether-proxy-ui start

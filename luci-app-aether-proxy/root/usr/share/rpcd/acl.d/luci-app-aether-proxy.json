@@ -9,7 +9,7 @@
 				],
 				"luci-rpc": [ "getHostHints" ]
 			},
-			"uci": [ "aetherproxy" ]
+			"uci": [ "aetherproxy", "aetherproxy_ui" ]
 		},
 		"write": {
 			"ubus": {
@@ -17,7 +17,7 @@
 					"stats_quota", "log_clear", "log_truncate", "service", "check", "job_start", "node_import", "save_file", "probe_now", "node_use", "mode_use", "probe_url"
 				]
 			},
-			"uci": [ "aetherproxy" ]
+			"uci": [ "aetherproxy", "aetherproxy_ui" ]
 		}
 	}
 }

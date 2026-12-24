@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+
+START=81
+USE_PROCD=1
+
+start_service() {
+	/usr/bin/ucode /usr/share/aether-proxy-ui/sync.uc
+}
+
+reload_service() {
+	/usr/bin/ucode /usr/share/aether-proxy-ui/sync.uc
+}
+
+service_triggers() {
+	procd_add_reload_trigger aetherproxy_ui
+}

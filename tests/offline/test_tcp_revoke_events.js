@@ -12,9 +12,9 @@ const conflicts = new Function('baseclass', '_', fs.readFileSync(
 const logs = new Function('baseclass', '_', 'conflicts', fs.readFileSync(
     path.join(resources, 'aether-proxy/model/logs.js'), 'utf8'))(baseclass, translate, conflicts);
 let payload;
-const ap = new Function('baseclass', 'rpc', 'ui', 'uci', fs.readFileSync(
-    path.join(resources, 'aether-proxy/common.js'), 'utf8'))(
-    baseclass, { declare: () => () => Promise.resolve(payload) }, {}, {});
+const ap = require('../luci/loader').loadModule(path.join(resources, 'aether-proxy/common.js'), {
+    baseclass, rpc: { declare: () => () => Promise.resolve(payload) }, ui: {}, uci: {}
+}, {});
 const event = (code, ts = 1, level = 'notice') => ({ code, ts, level, args: {} });
 
 (async () => {

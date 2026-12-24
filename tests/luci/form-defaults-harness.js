@@ -186,11 +186,13 @@ async function renderPage(page, explicit = false, adapter, fixture = {}) {
 	};
 	const calls = [], options = [], sections = [];
 	const data = configData(explicit);
+	const uiData = fixture.uiData ?? { main: {} };
+	const config = name => name === 'aetherproxy_ui' ? uiData : data;
 	for (const [section, fields] of Object.entries(fixture.data || {}))
 		Object.assign(data[section] ??= {}, fields);
 	const uci = {
 		load: async () => {},
-		get: (config, id, field) => field == null ? data[id] : data[id]?.[field],
+		get: (name, id, field) => field == null ? config(name)[id] : config(name)[id]?.[field],
 		sections: (config, type) => type === 'host' || type === 'subscription' || type === 'node'
 			? [{ '.name': type, '.type': type, ...data[type] }] : [],
 		/* uci.add(conf, type, name) records a pending named-section create; uci.get
@@ -231,6 +233,6 @@ async function renderPage(page, explicit = false, adapter, fixture = {}) {
 			o.loaded[o.section.name] = value;
 	};
 	const modal = type => cloneModal(form, sections.find(s => s.name == type), type);
-	return { options, calls, data, parse, form, view, sections, setSaved, modal };
+	return { options, calls, data, uiData, parse, form, view, sections, setSaved, modal };
 }
 module.exports = { renderPage, schema, version, RES };

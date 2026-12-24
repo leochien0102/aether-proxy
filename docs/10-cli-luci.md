@@ -1,5 +1,17 @@
 # 10 命令行、rpcd 与 LuCI
 
+## 产品显示名
+
+高级页「界面设置」仅有「产品名称」一项，写入独立 `aetherproxy_ui.main.display_name`；沿用原生保存、应用、撤销。空值恢复默认 i18n；非空使用去首尾空白后的纯文本，最多 24 个 Unicode 码点，不加后缀。中文、英文、数字、空格、Emoji 均可，禁止控制字符、非法 Unicode、双向文本控制、尖括号与 `&`。前后端分别校验，服务端拒绝非法配置的显示值并回退默认名称，不改写用户配置。
+
+- 表单以 `Map.chain('aetherproxy_ui')` 和选项的 `uciconfig` 隔离存储，ACL 只增加该文件的 read/write，没有文件系统执行或通配授权。只改名称不会改动 `aetherproxy`，因此不会触发代理启停或重载。若同次应用还包括真实代理配置变更，那些变更仍按原有流程生效。
+- 包内 `aether-proxy-ui` 是只有触发器、没有常驻实例的独立 procd 服务，只订阅 `aetherproxy_ui`。配置应用经 `reload_config` 的 `config.change` 调用 `reload_service()`；仅保存的 rpcd session delta 不可见。开机、首次固件启动及包 postinst 同步已提交名称，升级保留独立 conffile。
+- 构建时从原始菜单生成包内只读模板；同步器只原子替换本包 `/usr/share/luci/menu.d/luci-app-aether-proxy.json` 的产品标题，其他节点、路径、动作和 ACL 不变。内容未变不写；替换改变 inode，真实 SDK dispatcher 的 inode/mtime/size 文件列表缓存键自然失效，无需手清缓存。生成或改名失败保留原有有效入口。
+- 自定义菜单标题仅在生成的标题键前加 U+2060 WORD JOINER，避免四主题再次翻译 `System`、`Network`、`Aether Proxy` 等撞名；标记不进入 UCI、概览标题、提示或浏览器标题。空值使用无标记的默认菜单标题，恢复翻译。名称不会作为格式串；相关提示先翻译带占位符的模板，再一次性替换参数。
+- 插件公共层监听 document 的 `uci-applied`，调用原生 `ui.menu.flushCache()` 清掉浏览器持久菜单，随后 LuCI 的普通刷新会重新请求菜单；其他页面不需要加载插件视图即可显示服务端生成的菜单。不能只改当前页 DOM。名称读取从无缓存的已应用 `/admin/menu` 获取，不从含待应用变更的浏览器 UCI 缓存推断；失败降级默认名，不阻断页面。概览标题按文本节点渲染，浏览器标题保留主机、页面与 LuCI 分段，只替换产品分段或追加名称。
+
+快测覆盖前后端 Unicode 一致性（含 Emoji/非法 UTF-8）、原子替换与幂等、失败保护、UI-only 保存和清空、仅 apply 清理缓存、真实 SDK 持久菜单在后续非产品页面重读，以及 bootstrap/design/proton2025/argon-plus 的实际菜单渲染。四主题与原生 SDK 测试在只读参考文件不存在时显式 skip；这不替代完整 SDK 构建、浏览器交互、开机/升级和设备服务 PID 验收。
+
 ## 更新页同标签任务恢复（T16.152）
 
 更新页仅在当前标签的 `sessionStorage` 键 `aether-proxy.updates.task` 保存一个任务：ID、类型、包名、开始时间（毫秒）和四个受管包的已装 / 可用 / 上一版摘要。摘要每个版本最多 128 字符；恢复记录最多 4096 字符、最长 620 秒，拒绝非法 ID、类型、包名、未来时间和损坏记录。不会保存通道 URL、资产地址、路径、凭据或后端诊断；存储不可用时降级为当前页跟踪，不能保证离页恢复。

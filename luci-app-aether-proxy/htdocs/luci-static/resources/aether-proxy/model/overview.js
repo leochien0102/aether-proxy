@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require aether-proxy.product-name as product';
 'require aether-proxy.model.latency as latency';
 'require aether-proxy.model.logs as logs';
 'require aether-proxy.model.conflicts as conflicts';
@@ -249,8 +250,8 @@ function notice_text(n) {
 
 		case 'CONFLICT_ENABLED': {
 			const name = conflicts.display_name(args.plugin ?? '?');
-			const parts = [ fmt(_('%s is not running but is still enabled. A configuration change or router restart '
-				+ 'may start it again and conflict with Aether Proxy.', 'aether-proxy'), name) ];
+			const parts = [ product.format(_('%s is not running but is still enabled. A configuration change or router restart '
+				+ 'may start it again and conflict with %s.', 'aether-proxy'), name, product.name()) ];
 			/* LuCI Startup omits traditional rc scripts; boot alone has no
 			   actionable advice, including notices from older backends (r16). */
 			if (args.configured === true)

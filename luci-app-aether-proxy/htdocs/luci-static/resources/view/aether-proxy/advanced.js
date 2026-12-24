@@ -6,6 +6,7 @@
 'require uci';
 'require tools.widgets as widgets';
 'require aether-proxy.model.advanced as model';
+'require aether-proxy.product-name as product';
 
 /*
  * Advanced page (docs/10 「高级页」, docs/tasks/m8.md T8.11b).
@@ -62,6 +63,7 @@ return view.extend({
 	},
 	render: function() {
 		const m = new form.Map('aetherproxy', _('Advanced', 'aether-proxy'));
+		m.chain('aetherproxy_ui');
 		const s = m.section(form.NamedSection, 'main', 'global');
 		ap.form_section(s, {
 			description: _('Interception, logging, boot and health-check settings.', 'aether-proxy')
@@ -72,6 +74,7 @@ return view.extend({
 			_('Clients must explicitly configure the router LAN IPv4 address and port. HTTP supports CONNECT to HTTPS destinations, not TLS to the proxy. Use only on controlled networks; reachability is determined by the existing firewall.', 'aether-proxy')
 			+ ' ' + _('Authentication is shared by both proxies. When disabled, any client that can reach the port can use the proxy. Clearing credentials does not disable authentication.', 'aether-proxy')
 			+ ' ' + _('After clicking Save, anyone authorized to view LuCI Pending Changes may see modified proxy usernames and passwords until you apply or revert the changes.', 'aether-proxy'));
+		s.tab('interface', _('Interface settings', 'aether-proxy'));
 		s.tab('log', _('Logging', 'aether-proxy'));
 		s.tab('boot', _('Boot and health checks', 'aether-proxy'));
 		s.tab('components', _('Components and DNS instance', 'aether-proxy'));
@@ -80,6 +83,21 @@ return view.extend({
 				+ 'All are disabled by default; when disabled, the interface matches the stable version.', 'aether-proxy'));
 
 		let o;
+
+		o = s.taboption('interface', form.Value, 'display_name', _('Product name', 'aether-proxy'),
+			_('Leave empty to use the translated default name. Up to 24 Unicode code points; no controls, angle brackets or ampersands. Apply, then refresh once. This does not restart the proxy.', 'aether-proxy'));
+		o.uciconfig = 'aetherproxy_ui';
+		o.validate = (section_id, value) => product.normalize(value || '') !== null ||
+			_('Use at most 24 Unicode code points, without controls, angle brackets or ampersands.', 'aether-proxy');
+		o.write = (section_id, value) => {
+			const name = product.normalize(value);
+			if (name === null) throw new TypeError('Invalid product name');
+			if (name) {
+				if (uci.get('aetherproxy_ui', 'main') == null) uci.add('aetherproxy_ui', 'ui', 'main');
+				uci.set('aetherproxy_ui', 'main', 'display_name', name);
+			}
+			else uci.unset('aetherproxy_ui', 'main', 'display_name');
+		};
 
 		o = option(s, 'intercept', widgets.DeviceSelect, 'lan_ifaces', _('Interfaces', 'aether-proxy'));
 		o.multiple = true;

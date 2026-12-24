@@ -5,6 +5,16 @@ UCI 文件 `/etc/config/aetherproxy`。下面是**完整的字段表**，渲染�
 
 类型约定：`bool` 为 `0/1`；`list` 为 UCI list；`enum(a|b)` 表示只能取列出的值；校验失败即配置错误（退出码 2）。
 
+## 独立界面配置 `/etc/config/aetherproxy_ui`
+
+此文件由 `luci-app-aether-proxy` 管理并列为 conffile，不属于代理运行配置 `/etc/config/aetherproxy`，不会进入渲染、服务重载或配置快照。默认只有 `config ui 'main'`，没有名称选项。
+
+| 段 / 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `ui.main.display_name` | UTF-8 纯文本，最多 24 个 Unicode 码点 | 空 | 高级 → 界面设置 → 产品名称。中文、英文、数字、空格及 Emoji；去首尾 Unicode 空白，非空不追加产品后缀。拒绝非法 UTF-8、孤立代理项、C0/C1 控制字符、换行、双向文本控制与菜单保护标记，以及尖括号和 `&`，避免主题把名称解释为 HTML。Emoji 的 ZWJ 与变体选择符保留。空值恢复 Aether Proxy / 以太跃迁的 i18n 默认名 |
+
+LuCI 保存规范化值；服务端应用 hook 再独立校验已提交配置，手改非法值不会出现在菜单中，而是回退默认入口并向 stderr 报告。只保存不发布名称；保存并应用后普通刷新一次，原子生成的本包菜单可在其他 LuCI 页面直接打开时显示。内部路径、包名、服务、日志和 ACL 标识不变；开机与包升级重新同步，名称随配置保留。详见 [10 界面显示名](10-cli-luci.md#产品显示名)。
+
 ## `config global 'main'`
 
 | 字段 | 类型 | 默认值 | 说明 |

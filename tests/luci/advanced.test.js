@@ -418,13 +418,14 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	const section = state.map.sections[0];
 	assert.equal(section.kind, 'NamedSection');
 	assert.equal(section.section, 'main');
-	assert.deepEqual(section.tabs, [ 'intercept', 'explicit', 'log', 'boot', 'components', 'experimental' ]);
+	assert.deepEqual(section.tabs, [ 'intercept', 'explicit', 'interface', 'log', 'boot', 'components', 'experimental' ]);
 
 	const expected = {
 		intercept: [ 'lan_ifaces', 'extra_ports', 'quic_block', 'dns_hijack', 'ipv6_filter', 'filter_https_rr',
 			'fail_open', 'degrade_gfw', 'sniffing' ],
 		explicit: [ '_proxy_lan', 'socks_enabled', 'socks_port', 'http_enabled', 'http_port',
 			'proxy_auth_enabled', 'proxy_username', 'proxy_password', '_proxy_clear_credentials' ],
+		interface: [ 'display_name' ],
 		log: [ 'log_level', 'xray_log_level' ],
 		boot: [ 'boot_wait_timeout', 'boot_check_targets', 'url', 'expect_code', 'timeout',
 			'fail_threshold', 'recover_threshold', 'node_timeout', 'node_concurrency' ],
@@ -458,6 +459,11 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	   absent, otherwise a checked-by-default switch would look disabled. */
 	assert.deepEqual(lan.default, [ 'br-lan' ]);
 	for (const o of created) {
+		if (o.field === 'display_name') {
+			assert.equal(o.uciconfig, 'aetherproxy_ui');
+			assert.equal(o.default, undefined);
+			continue;
+		}
 		if (/^(socks|http)_port$/.test(o.field)) {
 			assert.equal(o.default, o.field === 'socks_port' ? '1080' : '8080');
 			continue;
@@ -491,7 +497,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 	for (const o of created) {
 		if (o.field.startsWith('_')) continue; // Read-only presentation has no model validator.
 		assert.equal(typeof o.validate, 'function', o.field + ': has a validator');
-		if (o.field === 'extra_ports' || o.field.startsWith('proxy_'))
+		if (o.field === 'display_name' || o.field === 'extra_ports' || o.field.startsWith('proxy_'))
 			continue; // Composite credentials are tested against their effective pair in explicit-ui.test.js.
 		calls.length = 0;
 		assert.equal(o.validate('main', 'SAMPLE'), true);
@@ -500,7 +506,7 @@ test('T8.11b scenario 5: form shape, field set, DeviceSelect, validators and wir
 
 	const source = fs.readFileSync(VIEW, 'utf8');
 	assert.match(source, /new form\.Map\('aetherproxy'/);
-	assert.equal((source.match(/s\.tab\(/g) ?? []).length, 6, 'six tabs');
+	assert.equal((source.match(/s\.tab\(/g) ?? []).length, 7, 'seven tabs');
 	assert.doesNotMatch(source, /rpc\.declare|cbi-button-reset|innerHTML/);
 	assert.doesNotMatch(source, /\.depends\s*=/);
 
@@ -862,7 +868,7 @@ test('T16.4 view: experimental tab keeps its notice and has one TCP Flag and one
 	}, { window: {}, document: {} });
 	await view.render();
 	const section = state.map.sections[0];
-	assert.deepEqual(section.tabs, ['intercept', 'explicit', 'log', 'boot', 'components', 'experimental']);
+	assert.deepEqual(section.tabs, ['intercept', 'explicit', 'interface', 'log', 'boot', 'components', 'experimental']);
 	assert.deepEqual(section.tabDetails.experimental, {
 		title: '实验性功能',
 		description: '以下功能仍在验证中，可能随版本变化或移除；默认全部关闭，关闭时界面与正式版一致。'

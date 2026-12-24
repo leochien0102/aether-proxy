@@ -3,6 +3,7 @@
 'require rpc';
 'require ui';
 'require uci';
+'require aether-proxy.product-name as product';
 
 /*
  * Shared helpers for the aether-proxy LuCI pages (docs/10 「公共模块与菜单」).
@@ -51,10 +52,16 @@ function check_script_version() {
 
 check_script_version();
 
+const product_ready = product.load();
+// Native apply reloads this document. Flush the browser's persisted menu first.
+if (ui.menu?.flushCache)
+	document?.addEventListener?.('uci-applied', function() { ui.menu.flushCache(); });
+
 /* uci.load caches rejected promises too. Clear that cache before one retry;
    leave the second rejection untouched so persistent faults remain visible. */
 var config_generation = 0;
 async function load_config(lifetime) {
+	if (product_ready) await product_ready;
 	var retried = false;
 	for (;;) {
 		await document_ready(lifetime);

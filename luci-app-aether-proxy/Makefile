@@ -18,6 +18,10 @@ PKG_FILE_DEPENDS += $(CURDIR)/../docs/releases $(CURDIR)/tools/build-changelog.p
 
 # docs/10 T10.12: stamp both files from this package, not the backend version.
 define Build/Prepare/luci-app-aether-proxy
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)/root/usr/share/aether-proxy-ui
+	$(CP) $(PKG_BUILD_DIR)/root/usr/share/luci/menu.d/luci-app-aether-proxy.json \
+		$(PKG_BUILD_DIR)/root/usr/share/aether-proxy-ui/menu.json
+	chmod 0755 $(PKG_BUILD_DIR)/root/etc/init.d/aether-proxy-ui
 	python3 $(CURDIR)/tools/build-changelog.py $(CURDIR)/../docs/releases \
 		$(PKG_BUILD_DIR)/htdocs/luci-static/resources/aether-proxy/changelog.js
 	sed -i 's|@@VERSION@@|$(PKG_VERSION)-r$(PKG_RELEASE)|g' \
@@ -30,12 +34,18 @@ endef
 define Package/luci-app-aether-proxy/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+/etc/init.d/aether-proxy-ui enable
+/etc/init.d/aether-proxy-ui start || echo "luci-app-aether-proxy: menu sync failed" >&2
 rm -f /tmp/luci-indexcache.*
 rm -rf /tmp/luci-modulecache/
 if [ -x /etc/init.d/rpcd ]; then
 	/etc/init.d/rpcd reload || echo "luci-app-aether-proxy: rpcd reload failed (rc=$$?)" >&2
 fi
 exit 0
+endef
+
+define Package/luci-app-aether-proxy/conffiles
+/etc/config/aetherproxy_ui
 endef
 
 define Package/luci-app-aether-proxy/postrm

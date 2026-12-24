@@ -402,10 +402,12 @@ function assert_clean(result) {
 
 test('T10.2 scenario 1: menu and overview titles use Aether Proxy with their own Chinese contexts', () => {
 	const menu_file = MENU_DIR + '/luci-app-aether-proxy.json';
-	const view_file = APP + '/htdocs/luci-static/resources/view/aether-proxy/overview.js';
+	const view_file = APP + '/htdocs/luci-static/resources/aether-proxy/product-name.js';
 	const menu = JSON.parse(menus.get(menu_file));
 	assert.equal(menu['admin/services/aether-proxy'].title, 'Aether Proxy');
-	assert.match(sources.get(view_file), /E\('h2', \{\}, _\('Aether Proxy', 'aether-proxy'\)\)/);
+	assert.match(sources.get(view_file), /custom \|\| _\('Aether Proxy', 'aether-proxy'\)/);
+	assert.match(sources.get(APP + '/htdocs/luci-static/resources/view/aether-proxy/overview.js'),
+		/E\('h2', \{\}, \[product.name\(\)\]\)/);
 	const catalog = parse_po(real_po);
 	for (const [ file, context ] of [ [ menu_file, '' ], [ view_file, 'aether-proxy' ] ]) {
 		const entry = real.entries.find(item => item.file === file && item.msgid === 'Aether Proxy');

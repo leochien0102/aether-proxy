@@ -5,6 +5,7 @@
 'require dom';
 'require aether-proxy.common as ap';
 'require aether-proxy.model.overview as model';
+'require aether-proxy.product-name as product';
 /* Start transitive requests now; LuCI reuses the in-flight module promises. */
 'require aether-proxy.model.latency as preload_latency';
 'require aether-proxy.model.logs as preload_logs';
@@ -1381,7 +1382,7 @@ return view.extend({
 				+ 'flex-wrap:wrap; margin-bottom:1em'
 		}, [
 			E('div', { style: 'display:flex; align-items:center; gap:1em; flex-wrap:wrap' }, [
-				E('h2', {}, _('Aether Proxy', 'aether-proxy')), this.enableControl
+				E('h2', {}, [product.name()]), this.enableControl
 			]),
 			E('div', { 'style': 'display:flex; align-items:center; gap:0.5em; flex-wrap:wrap' }, [
 				E('label', { style: 'display:flex; align-items:center; gap:0.5em' }, [

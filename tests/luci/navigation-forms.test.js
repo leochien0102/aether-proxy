@@ -134,7 +134,8 @@ function nativeForm(access) {
 			assert.deepEqual(args, ['uci', 'aetherproxy', 'write']);
 			return access();
 		} }, uci: {}, ui: {}, dom: {}
-	}, { L: { env: {}, bind: (fn, self, ...args) => fn.bind(self, ...args) } });
+	}, { L: { env: {}, bind: (fn, self, ...args) => fn.bind(self, ...args),
+		resolveDefault: promise => Promise.resolve(promise).catch(() => null) } });
 }
 
 // Execute the read-only SDK's actual error reporter, without booting LuCI's DOM.

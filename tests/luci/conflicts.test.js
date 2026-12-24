@@ -120,7 +120,7 @@ function notice(plugin, boot, configured) {
 
 test('T10.52 scenario 4 / T10.55 scenario 4: CONFLICT_ENABLED ignores boot and advises only configured plugins', () => {
 	const base = 'PassWall 没在运行，但仍处于启用状态，配置变化或重启路由器时可能被重新拉起，'
-		+ '与 Aether Proxy 冲突。';
+		+ '与 以太跃迁 冲突。';
 	const configured = '请在它的页面里停用。';
 	assert.equal(notice('passwall', false, false), base);
 	assert.equal(notice('passwall', true, false), base);
